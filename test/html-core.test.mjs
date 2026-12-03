@@ -12,6 +12,8 @@ import {
   isContiguous,
   lineRange,
   lineStarts,
+  parseSource,
+  respell,
 } from '../html-core/index.mjs'
 
 const locOf = (src, needle) => src.indexOf(needle)
@@ -31,6 +33,44 @@ test('a self-closing slash is kept, a slash inside an unquoted value is not spli
   assert.match(out, /<path d="M0" data-rh-loc="\d+"\/>/)
   assert.match(out, /<circle r=1 data-rh-loc="\d+"\/>/)
   assert.match(out, /<a href=\/x\/ data-rh-loc="\d+">/)
+})
+
+test('a BOM keeps its position and does not hide the doctype from the source index', () => {
+  const src = '\uFEFF<!doctype html><html><head></head><body><p>Text</p></body></html>'
+  const out = instrument(src, { inject: '<script src="/rt.js"></script>' })
+  assert.equal(parseSource(src).mode, 'no-quirks')
+  assert.ok(out.startsWith('\uFEFF<!doctype html>'))
+  assert.match(out, new RegExp(`<p data-rh-loc="${src.indexOf('<p>')}">`))
+})
+
+test('instrumentation does not attach its attribute to an unquoted value ending in NBSP', () => {
+  const src = '<div title=abc\u00a0>Text</div>'
+  const { node } = indexElements(instrument(src)).list[0]
+  assert.deepEqual(node.attrs, [{ name: 'title', value: 'abc\u00a0' }, { name: 'data-rh-loc', value: '0' }])
+})
+
+test('an existing location attribute is replaced in the preview and kept in the source', () => {
+  const src = '<p>First</p><p data-rh-loc="0">Second</p>'
+  const out = instrument(src)
+  assert.equal(out, `<p data-rh-loc="0">First</p><p data-rh-loc="${src.indexOf('<p data')}">Second</p>`)
+})
+
+test('a text edit preserves CRLF and entity spelling in the unchanged prefix', () => {
+  assert.equal(respell('one\r\n&copy; two', 'one\n© two', 'one\n© new'), 'one\r\n&copy; new')
+})
+
+test('a newly typed digit cannot extend an existing semicolonless entity', () => {
+  const src = '<p>&#65</p>'
+  const edited = applyEdit(src, { type: 'content', loc: 0, items: [{ kind: 'text', value: 'A6' }] })
+  assert.equal(indexElements(edited).list[0].node.childNodes[0].value, 'A6')
+})
+
+test('a newly typed word cannot turn an existing less-than sign into markup', () => {
+  assert.equal(respell('price < 5', 'price < 5', 'price <b>'), 'price &lt;b>')
+})
+
+test('line starts match the parser for mixed CRLF, LF and CR', () => {
+  assert.deepEqual(lineStarts('a\r\nb\nc\rd'), [0, 3, 5, 7])
 })
 
 test('a content edit keeps original spellings of unchanged text and child elements', () => {

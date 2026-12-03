@@ -14,7 +14,10 @@ const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'iframe
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr', 'param', 'keygen'])
 
 export function parseSource(source) {
-  return parse(source, { sourceCodeLocationInfo: true })
+  // The browser removes a UTF-8 BOM before parsing. Use a single ignored
+  // character in its place to keep every reported offset in the original text.
+  const input = source.startsWith('\uFEFF') ? ' ' + source.slice(1) : source
+  return parse(input, { sourceCodeLocationInfo: true })
 }
 
 const childrenOf = (node) => (node.tagName === 'template' && node.content ? node.content.childNodes : node.childNodes) || []
@@ -80,16 +83,25 @@ export function attrInsertPoint(source, node) {
   return end - 1
 }
 
+function attrPadding(source, point) {
+  return /[ \t\n\f\r]/.test(source[point - 1]) ? '' : ' '
+}
+
+function locationPatch(source, entry, offset = 0) {
+  const attr = entry.node.sourceCodeLocation.startTag.attrs?.[LOC_ATTR]
+  const text = LOC_ATTR + '="' + entry.loc + '"'
+  if (attr) return [attr.startOffset - offset, text, attr.endOffset - offset]
+  const at = attrInsertPoint(source, entry.node)
+  return [at - offset, attrPadding(source, at) + text]
+}
+
 // The preview copy: data-rh-loc on every source element, plus an injected head
 // snippet (the runtime). The original source is never written from here.
 export function instrument(source, { inject = '', index = indexElements(source) } = {}) {
   const inserts = []
   for (const e of index.list) {
     if (RAW_TEXT.has(e.tag) && e.tag !== 'iframe' && e.tag !== 'textarea') continue
-    if (e.node.attrs?.some((a) => a.name === LOC_ATTR)) continue
-    const at = attrInsertPoint(source, e.node)
-    const pad = /\s/.test(source[at - 1]) ? '' : ' '
-    inserts.push([at, `${pad}${LOC_ATTR}="${e.loc}"`])
+    inserts.push(locationPatch(source, e))
   }
   if (inject) inserts.push([injectPoint(source, index), inject])
   return splice(source, inserts)
@@ -102,9 +114,7 @@ export function instrumentRange(source, from, to, index = indexElements(source))
   for (const e of index.list) {
     if (e.loc < from || e.tagEnd > to) continue
     if (RAW_TEXT.has(e.tag) && e.tag !== 'iframe' && e.tag !== 'textarea') continue
-    const at = attrInsertPoint(source, e.node)
-    const pad = /\s/.test(source[at - 1]) ? '' : ' '
-    inserts.push([at - from, `${pad}${LOC_ATTR}="${e.loc}"`])
+    inserts.push(locationPatch(source, e, from))
   }
   return splice(source.slice(from, to), inserts)
 }
@@ -133,16 +143,17 @@ function injectPoint(source, index) {
   const html = index.list.find((e) => e.tag === 'html')
   if (html) return html.tagEnd
   const doctype = index.doc.childNodes.find((n) => n.nodeName === '#documentType')
-  return doctype?.sourceCodeLocation?.endOffset ?? 0
+  return doctype?.sourceCodeLocation?.endOffset ?? (source.startsWith('\uFEFF') ? 1 : 0)
 }
 
 function splice(source, inserts) {
   inserts.sort((a, b) => a[0] - b[0])
   let out = ''
   let last = 0
-  for (const [at, text] of inserts) {
+  for (const [at, text, end = at] of inserts) {
+    if (at < last) continue // parser-created copies can share a start tag
     out += source.slice(last, at) + text
-    last = at
+    last = end
   }
   return out + source.slice(last)
 }
@@ -194,7 +205,7 @@ export function applyEdit(source, op, index = indexElements(source)) {
     const text = `${op.name}="${escapeAttr(op.value)}"`
     if (at) return source.slice(0, at.startOffset) + text + source.slice(at.endOffset)
     const point = attrInsertPoint(source, e.node)
-    const pad = /\s/.test(source[point - 1]) ? '' : ' '
+    const pad = attrPadding(source, point)
     return source.slice(0, point) + pad + text + source.slice(point)
   }
   throw new EditError(`unknown edit type ${op.type}`)
@@ -265,11 +276,13 @@ export function serializeItems(source, index, parentEntry, items) {
 
 // The new text, keeping the original raw spelling (entities, nbsp form, line
 // breaks) for the parts before and after the change.
-const UNIT = /&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;?)|[\s\S]/g
+const UNIT = /&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;?)|\r\n|[\s\S]/g
+const normalizeNewlines = (text) => text.replace(/\r\n?/g, '\n')
+
 export function respell(raw, oldValue, newValue) {
   if (oldValue === newValue) return raw
   const units = raw.match(UNIT) || []
-  const decoded = units.map((u) => (u.length > 1 && u[0] === '&' ? decodeHTML(u) : u))
+  const decoded = units.map((u) => (u[0] === '&' ? decodeHTML(u) : normalizeNewlines(u)))
   if (decoded.join('') !== oldValue) return escapeText(newValue)
   // common prefix and suffix, in whole units
   let p = 0
@@ -278,7 +291,17 @@ export function respell(raw, oldValue, newValue) {
   let q = units.length
   let qc = 0
   while (q > p && pc + qc + decoded[q - 1].length <= newValue.length && newValue.endsWith(decoded[q - 1], newValue.length - qc)) qc += decoded[--q].length
-  return units.slice(0, p).join('') + escapeText(newValue.slice(pc, newValue.length - qc)) + units.slice(q).join('')
+  const prefix = units.slice(0, p).join('')
+  const suffix = units.slice(q).join('')
+  const valid = (text) => !/<[A-Za-z/!?]/.test(text) && decodeHTML(normalizeNewlines(text)) === newValue
+  const joined = prefix + escapeText(newValue.slice(pc, newValue.length - qc)) + suffix
+  if (valid(joined)) return joined
+  // Adjacent text can complete a tag opener or extend a semicolonless entity.
+  // Keep the other side's spelling if only one splice boundary is unsafe.
+  const keepStart = prefix + escapeText(newValue.slice(pc))
+  if (valid(keepStart)) return keepStart
+  const keepEnd = escapeText(newValue.slice(0, newValue.length - qc)) + suffix
+  return valid(keepEnd) ? keepEnd : escapeText(newValue)
 }
 
 function serializeNew(item) {
@@ -296,7 +319,7 @@ function serializeNew(item) {
 
 export function lineStarts(source) {
   const starts = [0]
-  for (let i = 0; i < source.length; i++) if (source.charCodeAt(i) === 10) starts.push(i + 1)
+  for (const match of source.matchAll(/\r\n?|\n/g)) starts.push(match.index + match[0].length)
   return starts
 }
 

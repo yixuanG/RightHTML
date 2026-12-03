@@ -583,6 +583,10 @@ test('keep-alive relay on an assigned preview port gates access and forwards quo
     })
     assert.equal(claim.status, 204)
     const cookie = claim.cookie.split(';')[0]
+    for (const context of [{ origin: 'null' }, { 'sec-fetch-site': 'cross-site' }]) {
+      const state = await fetch(`http://127.0.0.1:${relayPort}/api/state`, { headers: { cookie, ...context } })
+      assert.equal(state.status, 403)
+    }
     const q = await fetch(`http://127.0.0.1:${relayPort}/api/quote`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-righthtml': '1', cookie },

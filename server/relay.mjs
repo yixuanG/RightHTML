@@ -9,7 +9,7 @@ import http from 'node:http'
 
 import { HOST, PORT, PREVIEW_ARM_MS, tokenFile } from './config.mjs'
 import { httpError } from './errors.mjs'
-import { readRawBody, send, serveStatic } from './http.mjs'
+import { guard, readRawBody, send, serveStatic } from './http.mjs'
 import { BRIDGE_ENV_PREFIX, BRIDGE_TOKEN_HEADER, BRIDGE_WRITE_HEADER, bridgeCookie } from './product.mjs'
 import { getRoot } from './store.mjs'
 
@@ -60,9 +60,7 @@ export function startRelay(relayPort) {
       const p = url.pathname
       const isApi = p.startsWith('/api/')
       const mutating = isApi && req.method !== 'GET' && req.method !== 'HEAD'
-      const host = (req.headers.host || '').toLowerCase()
-      if (host !== `127.0.0.1:${relayPort}` && host !== `localhost:${relayPort}`) throw httpError(403, 'bad host')
-      if (mutating && req.headers[BRIDGE_WRITE_HEADER] !== '1') throw httpError(403, `missing ${BRIDGE_WRITE_HEADER} header`)
+      guard(req, mutating, isApi, relayPort)
       if (!isApi) {
         const site = req.headers['sec-fetch-site']
         if (

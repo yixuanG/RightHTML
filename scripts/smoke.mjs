@@ -55,6 +55,7 @@ const PAGE = `<!doctype html>
   <ul><li>Supply delays</li><li>FX exposure</li></ul>
 </section>
 <a id="link" href="https://example.com/">External link</a>
+<p>First <span> second</span></p>
 <div id="gen"></div>
 <script>
   document.getElementById('gen').innerHTML = '<p class="made">Drawn by a script</p>'
@@ -68,7 +69,7 @@ const PAGE = `<!doctype html>
 </script>
 </body>
 </html>
-`
+`.replace('\n<html', '\r\n<html')
 
 function connect(wsUrl) {
   return new Promise((resolve, reject) => {
@@ -252,6 +253,8 @@ async function main() {
     await sleep(150)
     await key('l', MOD)
     await waitFor(() => evalTop(`!!document.querySelector('.qp textarea')`), 'quote popover')
+    const unsubmitted = await fetch(`http://127.0.0.1:${PORT}/api/quotes/pending`, { headers: { 'x-righthtml-token': TOKEN } }).then((x) => x.json())
+    check(unsubmitted.quotes.length === 0, 'opening the quote popover does not queue a passage')
     await evalTop(`(() => { const t = document.querySelector('.qp textarea'); t.value = 'Rename this'; t.dispatchEvent(new Event('input')) })()`)
     await evalTop(`document.querySelector('.qp .primary').click()`)
     const quotes = await waitFor(async () => {
@@ -287,6 +290,65 @@ async function main() {
     await evalTop(`document.querySelector('#btn-source').click()`)
     await sleep(500)
     check((await fs.readFile(file, 'utf8')) === before, 'opening and closing source mode changes nothing')
+
+    await waitFor(() => evalPage(`!document.querySelector('rh-overlay')?.shadowRoot.querySelector('.flash')`), 'previous locate flash cleared')
+    await fetch(`http://127.0.0.1:${PORT}/api/locate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-righthtml': '1', 'x-righthtml-token': TOKEN },
+      body: JSON.stringify({ path: file, text: 'First second' }),
+    })
+    const inlineMatch = await waitFor(() => evalPage(`!!document.querySelector('rh-overlay')?.shadowRoot.querySelector('.flash')`), 'inline text locate', 2000).catch(() => false)
+    check(inlineMatch, 'locate matches rendered whitespace across inline elements')
+
+    // Both models must address the same element even when source lines use CRLF.
+    await click(await pointOf('section h2'))
+    await waitFor(() => evalTop(`document.querySelector('#selinfo').textContent.startsWith('h2 ')`), 'h2 selection')
+    await evalTop(`document.querySelector('#btn-source').click()`)
+    await send('Input.insertText', { text: '<!-- reviewed -->' })
+    await key('s', MOD)
+    const sourceEdited = before.replace('<h2>Risks', '<!-- reviewed --><h2>Risks')
+    await waitFor(async () => (await fs.readFile(file, 'utf8')) !== before, 'source edit written')
+    check((await fs.readFile(file, 'utf8')) === sourceEdited, 'source edit maps the preview selection and preserves mixed line endings')
+
+    // Let the server finish a force-save while the browser is still waiting for its response.
+    await evalTop(`(() => {
+      const fetchNow = window.fetch
+      window.fetch = async (url, init) => {
+        const response = await fetchNow(url, init)
+        if (init?.method !== 'PUT' || !JSON.parse(init.body).force) return response
+        return new Promise((resolve) => { window.releaseForceSave = () => resolve(response) })
+      }
+    })()`)
+    await send('Input.insertText', { text: '<!-- local draft -->' })
+    await fs.writeFile(file, sourceEdited.replace('Changed outside', 'First external change'))
+    await waitFor(() => evalTop(`!!document.querySelector('#banner:not([hidden]) button.primary')`), 'initial conflict')
+    await evalTop(`document.querySelector('#banner button.primary').click()`)
+    await waitFor(() => evalTop(`!!window.releaseForceSave`), 'force-save response held')
+    await evalTop(`(() => {
+      window.bannerUpdated = false
+      new MutationObserver(() => { window.bannerUpdated = true }).observe(document.querySelector('#banner'), { childList: true })
+    })()`)
+    await fs.writeFile(file, sourceEdited.replace('Changed outside', 'Second external change'))
+    await waitFor(() => evalTop(`window.bannerUpdated`), 'new conflict during force-save')
+    await evalTop(`window.releaseForceSave()`)
+    await waitFor(() => evalTop(`document.querySelector('#status').classList.contains('ok')`), 'force-save response processed')
+    check(await evalTop(`!document.querySelector('#banner').hidden`), 'a force-save response preserves a newer external conflict')
+
+    await evalTop(`document.querySelector('#btn-files').click()`)
+    await waitFor(() => evalTop(`!!document.querySelector('.pick-item')`), 'file picker loaded')
+    await send('Input.insertText', { text: 'new-page.htm' })
+    const createOption = await evalTop(`!!document.querySelector('.pick-item.create')`)
+    if (createOption) await evalTop(`document.querySelector('.pick-item.create').click()`)
+    const fileCreated = createOption && await waitFor(async () => {
+      return fs.stat(path.join(ROOT, 'new-page.htm')).then((st) => st.isFile(), () => false)
+    }, 'new HTML file created', 2000).catch(() => false)
+    check(fileCreated, 'the file picker creates a new HTML document')
+    if (fileCreated) {
+      await waitFor(() => evalTop(`document.querySelector('#fname').textContent === 'new-page.htm'`), 'new document opened')
+      await evalTop(`document.querySelector('#source .cm-content').focus()`)
+      await key('z', MOD)
+      check(await evalTop(`document.querySelector('#source .cm-content').textContent === ''`), 'undo cannot copy the previous file into a new document')
+    }
 
     const realErrors = errors.filter((e) => !/Failed to fetch|ERR_|net::|blocked|CORS/i.test(e))
     check(realErrors.length === 0, `no script errors${realErrors.length ? `: ${realErrors.join(' | ')}` : ''}`)
