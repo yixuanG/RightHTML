@@ -16,7 +16,7 @@ export async function handle(req, res) {
   }
   const isApi = p.startsWith('/api/')
   const mutating = isApi && req.method !== 'GET' && req.method !== 'HEAD'
-  guard(req, mutating)
+  guard(req, mutating, isApi)
 
   if (!isApi) {
     // /?t=<token>: trade the link's token for a cookie, then drop it from the address bar

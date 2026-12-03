@@ -13,7 +13,8 @@ import { MAX_BYTES, PREVIEW_ARM_MS } from './config.mjs'
 import { httpError } from './errors.mjs'
 import { readBody, send } from './http.mjs'
 import { readFile, writeFile } from './files.mjs'
-import { listMarkdown, resolveFilePath, resolvePath } from './paths.mjs'
+import { previewUrl } from './preview.mjs'
+import { listDocs, resolveFilePath, resolvePath } from './paths.mjs'
 import {
   ackQuotes,
   composerActive,
@@ -149,7 +150,7 @@ export const routes = [
     method: 'GET',
     path: '/api/files',
     handler: async ({ res }) => {
-      const files = await listMarkdown(getRoot())
+      const files = await listDocs(getRoot())
       return send(res, 200, {
         root: getRoot(),
         files: files.map((a) => ({ path: a, rel: rel(a), name: path.basename(a) })),
@@ -169,7 +170,7 @@ export const routes = [
       state.lastHash.set(abs, info.hash)
       touchRecent(abs)
       watchFile(abs, real)
-      return send(res, 200, { path: abs, rel: rel(abs), name: path.basename(abs), ...info })
+      return send(res, 200, { path: abs, rel: rel(abs), name: path.basename(abs), ...info, preview: previewUrl(abs) })
     },
   },
   {
@@ -220,11 +221,12 @@ export const routes = [
       const mode = ['send', 'clipboard'].includes(b.mode) ? b.mode : 'insert'
       if (mode !== 'clipboard' && composerQueueFull()) throw httpError(429, 'too many selections are waiting for the chat; send or clear them first')
       const q = enqueueQuote({
-        source: b.source ? rel(resolvePath(b.source)) : 'untitled.md',
+        source: b.source ? rel(resolvePath(b.source)) : 'untitled.html',
         text: b.text,
         prompt: typeof b.prompt === 'string' ? b.prompt : '',
         lines: typeof b.lines === 'string' ? b.lines : undefined,
         heading: typeof b.heading === 'string' ? b.heading : undefined,
+        selector: typeof b.selector === 'string' && b.selector.length <= 500 ? b.selector : undefined,
         mode,
       })
       if (q.mode !== 'clipboard') broadcast({ type: 'quote-queued', id: q.id })

@@ -1,5 +1,3 @@
-@import '@milkdown/crepe/theme/common/style.css';
-@import '@milkdown/crepe/theme/frame.css';
 
 /* ------------------------------------------------------------ tokens */
 /* Two independent axes on <html>, both set before first paint (index.html, prefs.js):
@@ -280,40 +278,7 @@
 }
 
 /* Crepe reads only these; they all point at the tokens above. */
-.milkdown {
-  --crepe-color-background: var(--bg);
-  --crepe-color-on-background: var(--fg);
-  --crepe-color-surface: var(--bg-soft);
-  --crepe-color-surface-low: var(--surface-low);
-  --crepe-color-on-surface: var(--fg);
-  --crepe-color-on-surface-variant: var(--fg-2);
-  --crepe-color-outline: var(--outline);
-  --crepe-color-primary: var(--accent);
-  --crepe-color-secondary: var(--secondary);
-  --crepe-color-on-secondary: var(--fg);
-  --crepe-color-inverse: var(--inverse);
-  --crepe-color-on-inverse: var(--on-inverse);
-  --crepe-color-inline-code: var(--inline-code);
-  --crepe-color-error: var(--err);
-  --crepe-color-hover: var(--hover);
-  --crepe-color-selected: var(--selected);
-  --crepe-color-inline-area: var(--inline-area);
-  /* headings stay in the body sans */
-  --crepe-font-title: var(--font);
-  --crepe-font-default: var(--font);
-  --crepe-font-code: var(--mono);
-  --crepe-shadow-1: var(--shadow-1);
-  --crepe-shadow-2: var(--shadow-2);
-}
 /* CodeMirror paints its own caret, active line and selection; follow the scheme. */
-.milkdown .milkdown-code-block .cm-cursor { border-left-color: var(--accent); }
-.milkdown .milkdown-code-block .cm-activeLine,
-.milkdown .milkdown-code-block .cm-activeLineGutter { background: var(--code-line); }
-.milkdown .milkdown-code-block .cm-selectionBackground,
-.milkdown .milkdown-code-block .cm-focused .cm-selectionBackground { background: var(--selected) !important; }
-.milkdown .ProseMirror h1,
-.milkdown .ProseMirror h2,
-.milkdown .ProseMirror h3 { font-weight: 600; }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: var(--font); }
@@ -406,50 +371,21 @@ button.primary:focus-visible { outline: 2px solid var(--accent); outline-offset:
 :root[data-width='wide'] { --doc-width: 1120px; }
 /* full keeps a left gutter wide enough for the block handle (add and drag, 66px and its gap) */
 :root[data-width='full'] { --doc-width: none; --doc-right: 40px; --doc-left: 96px; }
-#editor { max-width: var(--doc-width); margin: 0 auto; padding: 8px 0 30vh; }
+#scroller { display: flex; flex-direction: column; overflow: hidden; }
+#editor { flex: 1; min-height: 0; display: flex; }
+#editor[hidden], #source[hidden] { display: none; }
+#page { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; display: block; }
+.page-error { margin: 40px auto; max-width: 420px; color: var(--fg-2); text-align: center; line-height: 1.6; }
+#selinfo { font: 12px/20px var(--mono); color: var(--fg-2); max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 560px) { #selinfo { display: none; } }
+#btn-mode.on { color: var(--accent); background: var(--selected); }
 #editor.synced { animation: synced 1.2s ease-out; }
 @keyframes synced { from { box-shadow: inset 2px 0 0 var(--accent); } to { box-shadow: inset 2px 0 0 transparent; } }
-#source {
-  max-width: var(--doc-width); margin: 0 auto; padding: 24px var(--doc-right, 40px) 30vh var(--doc-left, 40px); white-space: pre-wrap; word-break: break-word;
-  font: calc(var(--doc-size) * 13 / 15)/1.65 var(--mono); color: var(--fg-2);
-}
-@media (max-width: 560px) {
-  #source { padding-inline: 20px; }
-}
+#source { flex: 1; min-height: 0; overflow: hidden; }
+#source .cm-editor { height: 100%; font-size: calc(var(--doc-size) * 13 / 15); }
+#source .cm-scroller { font-family: var(--mono); line-height: 1.6; }
+#source .cm-editor.cm-focused { outline: none; }
 
-/* ------------------------------------------------------------ milkdown tuning */
-.milkdown { background: transparent !important; }
-.milkdown .ProseMirror { padding: 28px var(--doc-right, 60px) 40px var(--doc-left, 80px) !important; font-size: var(--doc-size); line-height: 1.75; }
-.milkdown .ProseMirror h1 { font-size: calc(var(--doc-size) * 26 / 15); margin-top: 18px; }
-.milkdown .ProseMirror h2 { font-size: calc(var(--doc-size) * 21 / 15); margin-top: 16px; }
-.milkdown .ProseMirror h3 { font-size: calc(var(--doc-size) * 18 / 15); }
-.milkdown .ProseMirror p { margin: 6px 0; }
-.milkdown .ProseMirror table { font-size: calc(var(--doc-size) * 14 / 15); }
-@media (max-width: 560px) {
-  .milkdown .ProseMirror { padding: 20px 20px 40px 44px !important; }
-  .milkdown .milkdown-block-handle { flex-direction: column; }
-  .milkdown .milkdown-block-handle .operation-item { width: 28px; height: 28px; padding: 2px; }
-}
-
-.milkdown .milkdown-code-block .milkdown-code-block-placeholder { font-size: calc(var(--doc-size) * 14 / 15); }
-.mermaid-preview { padding: 10px 0; color: var(--fg-2); overflow: auto; font: calc(var(--doc-size) * 13 / 15)/1.5 var(--font); }
-.mermaid-preview img { display: block; max-width: 100%; height: auto; margin-inline: auto; }
-.mermaid-preview-error { color: var(--fg); }
-
-.milkdown .milkdown-toolbar {
-  max-width: calc(100vw - 16px); overflow-x: auto;
-}
-body:has(.qp) .milkdown .milkdown-toolbar { visibility: hidden; }
-.milkdown .milkdown-toolbar .toolbar-item { flex-shrink: 0; }
-.milkdown .milkdown-toolbar .divider { flex: none; }
-.milkdown .milkdown-toolbar .divider:last-of-type { display: none; }
-.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='mir-quote'] {
-  order: -1; width: auto; display: inline-flex; align-items: center; gap: 5px;
-  padding: 0 9px 0 7px; background: var(--accent-soft); color: var(--fg); font-size: 12px; font-weight: 500; white-space: nowrap;
-}
-.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='mir-quote']::after { content: var(--mir-ai-label, 'AI'); }
-.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='mir-quote'] svg { width: 16px; height: 16px; color: var(--accent); fill: currentColor; }
-.milkdown .milkdown-toolbar .toolbar-item[data-toolbar-item='mir-quote']:hover { background: var(--hover); }
 
 .mir-hl { background: var(--hl); border-radius: 2px; }
 .mir-flash, .mir-flash-block { background: var(--flash); border-radius: 3px; animation: flash 1.8s ease-out; }

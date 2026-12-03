@@ -78,7 +78,7 @@ export function createEvents(ctx) {
       if (ev.path !== app.path || ctx.files.opening()) await ctx.files.openFile(ev.path)
       if (ev.path !== app.path || app.loading) return
       requestAnimationFrame(() => {
-        if (ev.path === app.path && !app.loading) ctx.locate.locate(ev.text, ev.lines)
+        if (ev.path === app.path && !app.loading) ctx.locate.locate(ev.text, ev.lines, ev.selector)
       })
     } else if (ev.type === 'quote-delivered') {
       setStatus(t('status.delivered'), 'ok')

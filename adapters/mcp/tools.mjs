@@ -113,6 +113,7 @@ const attr = (value) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').rep
 function formatQuote(quote) {
   const attributes = [`source="${attr(quote.source)}"`]
   if (quote.heading) attributes.push(`heading="${attr(quote.heading)}"`)
+  if (quote.selector) attributes.push(`selector="${attr(quote.selector)}"`)
   if (quote.lines) attributes.push(`lines="${attr(quote.lines)}"`)
   const excerpt = quote.text.replace(/<\/selection_quote>/g, '&lt;/selection_quote>')
   return `<selection_quote ${attributes.join(' ')}>\n${excerpt}\n</selection_quote>\n${quote.prompt}`

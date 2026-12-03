@@ -12,6 +12,7 @@ export const BRIDGE_ENV = {
   port: `${BRIDGE_ENV_PREFIX}_PORT`,
   root: `${BRIDGE_ENV_PREFIX}_ROOT`,
   token: `${BRIDGE_ENV_PREFIX}_TOKEN`,
+  previewPort: `${BRIDGE_ENV_PREFIX}_PREVIEW_PORT`,
 }
 export const BRIDGE_WRITE_HEADER = `x-${PRODUCT_SLUG}`
 export const BRIDGE_TOKEN_HEADER = `${BRIDGE_WRITE_HEADER}-token`

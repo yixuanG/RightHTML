@@ -1,0 +1,485 @@
+// RightHTML preview runtime. Injected at the top of <head> of the page being
+// edited, inside a sandboxed iframe (opaque origin). It talks to the editor
+// shell through postMessage only; the shell owns the source and decides every
+// write. Page scripts share this realm and could forge messages, so the shell
+// treats them as requests about this one file, never as authority over others.
+;(() => {
+  if (window.__rhRuntime) return
+  window.__rhRuntime = true
+  const LOC = 'data-rh-loc'
+  const parentWin = window.parent
+  if (!parentWin || parentWin === window) return
+  const post = (type, data = {}) => parentWin.postMessage({ rh: 1, type, ...data }, '*')
+
+  let mode = 'edit' // 'edit': clicks select, page handlers are held back; 'interact': the page works as is
+  let hovered = null
+  let selected = null
+  let editing = null // { el, loc, snapshot, childLocs }
+  const flashes = new Set()
+
+  // ---------- overlay (in a shadow root so page CSS cannot reach it) ----------
+  let host
+  let boxes = {}
+  function overlay() {
+    if (host?.isConnected) return
+    host = document.createElement('rh-overlay')
+    host.setAttribute('style', 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647')
+    const root = host.attachShadow({ mode: 'open' })
+    root.innerHTML = `<style>
+      .b{position:fixed;pointer-events:none;box-sizing:border-box;border-radius:3px;display:none}
+      .hover{outline:1.5px solid rgba(59,130,246,.9);background:rgba(59,130,246,.06)}
+      .sel{outline:2px solid #f97316;background:rgba(249,115,22,.07)}
+      .edit{outline:2px dashed #16a34a}
+      .flash{outline:3px solid #f59e0b;background:rgba(245,158,11,.18);transition:opacity .9s ease .7s}
+      .tag{position:fixed;display:none;font:600 11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#fff;background:#2563eb;padding:0 5px;border-radius:3px;white-space:nowrap}
+      .tag.s{background:#ea580c}
+    </style><div class="b hover"></div><div class="b sel"></div><div class="b edit"></div><div class="tag"></div>`
+    boxes = {
+      hover: root.querySelector('.hover'),
+      sel: root.querySelector('.sel'),
+      edit: root.querySelector('.edit'),
+      tag: root.querySelector('.tag'),
+      root,
+    }
+    document.documentElement.appendChild(host)
+  }
+  function place(box, el) {
+    if (!el || !el.isConnected) {
+      box.style.display = 'none'
+      return null
+    }
+    const r = el.getBoundingClientRect()
+    Object.assign(box.style, { display: 'block', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` })
+    return r
+  }
+  const label = (el) => {
+    const id = el.id ? `#${el.id}` : ''
+    const cls = typeof el.className === 'string' && el.className.trim() ? `.${el.className.trim().split(/\s+/).slice(0, 2).join('.')}` : ''
+    return `${el.tagName.toLowerCase()}${id}${cls}`
+  }
+  function paint() {
+    if (!document.documentElement) return
+    overlay()
+    place(boxes.edit, editing?.el)
+    const sr = place(boxes.sel, editing ? null : selected)
+    const hr = place(boxes.hover, mode === 'edit' && !editing && hovered !== selected ? hovered : null)
+    const tagFor = hr ? hovered : sr ? selected : null
+    const r = hr || sr
+    if (tagFor && r) {
+      boxes.tag.textContent = label(tagFor)
+      boxes.tag.className = hr ? 'tag' : 'tag s'
+      Object.assign(boxes.tag.style, { display: 'block', left: `${Math.max(0, r.left)}px`, top: `${r.top > 18 ? r.top - 18 : r.bottom + 2}px` })
+    } else boxes.tag.style.display = 'none'
+    for (const f of flashes) place(f.box, f.el)
+  }
+  let raf = 0
+  const repaint = () => {
+    if (!raf) raf = requestAnimationFrame(() => ((raf = 0), paint()))
+  }
+  addEventListener('scroll', repaint, true)
+  addEventListener('resize', repaint)
+
+  // ---------- element facts ----------
+  const isOurs = (el) => el === host || el?.closest?.('rh-overlay')
+  const locOf = (el) => {
+    const v = el?.getAttribute?.(LOC)
+    return v == null ? null : Number(v)
+  }
+  const anchorOf = (el) => (el?.closest ? el.closest(`[${LOC}]`) : null)
+
+  function selectorOf(el) {
+    const parts = []
+    let n = el
+    while (n && n.nodeType === 1 && n !== document.documentElement && parts.length < 8) {
+      if (n.id && /^[A-Za-z][\w-]*$/.test(n.id) && document.querySelectorAll(`#${CSS.escape(n.id)}`).length === 1) {
+        parts.unshift(`#${n.id}`)
+        break
+      }
+      const tag = n.tagName.toLowerCase()
+      if (tag === 'body') {
+        parts.unshift('body')
+        break
+      }
+      let part = tag
+      const parent = n.parentElement
+      if (parent) {
+        const same = [...parent.children].filter((c) => c.tagName === n.tagName)
+        if (same.length > 1) part += `:nth-of-type(${same.indexOf(n) + 1})`
+      }
+      parts.unshift(part)
+      n = parent
+    }
+    return parts.join(' > ')
+  }
+
+  function describe(el) {
+    const anchor = anchorOf(el)
+    const r = el.getBoundingClientRect()
+    return {
+      loc: locOf(anchor),
+      exact: anchor === el,
+      tag: el.tagName.toLowerCase(),
+      selector: selectorOf(el),
+      label: label(el),
+      text: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 400),
+      rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+    }
+  }
+
+  // ---------- pointer: hover, select, edit ----------
+  const held = ['click', 'auxclick', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'contextmenu', 'submit']
+  function holdBack(e) {
+    if (mode !== 'edit' || isOurs(e.target)) return
+    if (editing && editing.el.contains(e.target)) {
+      e.stopImmediatePropagation()
+      return // typing, caret moves and selection inside the edited element stay native
+    }
+    e.stopImmediatePropagation()
+    // keep text selection by dragging; stop navigation, form submits and the like
+    if (e.type === 'click' || e.type === 'auxclick' || e.type === 'submit' || e.type === 'contextmenu') e.preventDefault()
+  }
+
+  addEventListener(
+    'mousemove',
+    (e) => {
+      if (mode !== 'edit' || editing) return
+      const el = e.target?.nodeType === 1 && !isOurs(e.target) ? e.target : null
+      if (el !== hovered) {
+        hovered = el === document.documentElement || el === document.body ? null : el
+        repaint()
+      }
+    },
+    true,
+  )
+  document.addEventListener('mouseleave', () => {
+    hovered = null
+    repaint()
+  })
+
+  addEventListener(
+    'click',
+    (e) => {
+      if (mode !== 'edit' || editing?.el.contains(e.target) || isOurs(e.target)) return
+      if (editing) commitEdit()
+      const s = getSelection()
+      if (s && !s.isCollapsed && s.toString().trim()) return // a drag that selected text
+      const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement
+      if (!el || el === document.documentElement || el === document.body) {
+        selected = null
+        post('select', { element: null })
+      } else {
+        selected = el
+        post('select', { element: describe(el) })
+      }
+      repaint()
+    },
+    true,
+  )
+
+  addEventListener(
+    'dblclick',
+    (e) => {
+      if (mode !== 'edit' || editing || isOurs(e.target)) return
+      const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement
+      requestEdit(el)
+    },
+    true,
+  )
+
+  // Registered after the select/edit listeners above: stopImmediatePropagation
+  // here must only keep the page's own listeners from running.
+  for (const t of held) addEventListener(t, holdBack, true)
+
+  function requestEdit(el) {
+    if (!el) return
+    const loc = locOf(el)
+    if (loc == null) {
+      post('edit-denied', { reason: 'generated', element: describe(el) })
+      return
+    }
+    post('edit-request', { loc, element: describe(el) })
+  }
+
+  // ---------- direct text edit ----------
+  function beginEdit(loc) {
+    const el = document.querySelector(`[${LOC}="${loc}"]`)
+    if (!el) return
+    getSelection()?.removeAllRanges()
+    const childLocs = new Set()
+    const snapshot = new Map()
+    for (const d of el.querySelectorAll(`[${LOC}]`)) snapshot.set(locOf(d), d.innerHTML)
+    for (const c of el.children) if (locOf(c) != null) childLocs.add(locOf(c))
+    editing = { el, loc, before: el.innerHTML, snapshot, childLocs }
+    selected = el
+    try {
+      el.contentEditable = 'plaintext-only'
+    } catch {}
+    if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true'
+    el.focus({ preventScroll: true })
+    // caret at the click point when possible, else at the end
+    const r = document.createRange()
+    r.selectNodeContents(el)
+    r.collapse(false)
+    const s = getSelection()
+    s.removeAllRanges()
+    s.addRange(r)
+    el.addEventListener('blur', onBlur)
+    el.addEventListener('keydown', onEditKey)
+    repaint()
+  }
+  function onBlur() {
+    // a blur caused by the shell taking focus (e.g. the quote popover) commits too
+    if (editing) commitEdit()
+  }
+  function onEditKey(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      cancelEdit()
+    } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault()
+      commitEdit()
+    }
+  }
+  function stopEditing() {
+    const { el } = editing
+    el.removeEventListener('blur', onBlur)
+    el.removeEventListener('keydown', onEditKey)
+    el.removeAttribute('contenteditable')
+    const s = getSelection()
+    if (s && el.contains(s.anchorNode)) s.removeAllRanges()
+    editing = null
+    repaint()
+  }
+  function cancelEdit() {
+    if (!editing) return
+    const { el, before, loc } = editing
+    el.innerHTML = before
+    stopEditing()
+    post('edit-cancel', { loc })
+  }
+  function itemsOf(el, snapshot, isRoot) {
+    const out = []
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) {
+        if (out.length && out[out.length - 1].kind === 'text') out[out.length - 1].value += n.data
+        else out.push({ kind: 'text', value: n.data })
+      } else if (n.nodeType === 1) {
+        const tag = n.tagName.toLowerCase()
+        const loc = locOf(n)
+        if (loc != null && snapshot.has(loc) && (!isRoot || editing.childLocs.has(loc))) {
+          if (n.innerHTML === snapshot.get(loc)) out.push({ kind: 'el', loc })
+          else out.push({ kind: 'el', loc, children: itemsOf(n, snapshot, false) })
+        } else if (tag === 'br') {
+          out.push({ kind: 'new', tag: 'br' })
+        } else {
+          out.push({ kind: 'new', tag, href: tag === 'a' ? n.getAttribute('href') || '' : undefined, children: itemsOf(n, snapshot, false) })
+        }
+      }
+    }
+    return out
+  }
+  function commitEdit() {
+    if (!editing) return
+    const { el, loc, before, snapshot } = editing
+    // a trailing <br> is the browser's placeholder for an empty last line
+    const last = el.lastChild
+    if (last?.nodeType === 1 && last.tagName === 'BR' && locOf(last) == null) last.remove()
+    const changed = el.innerHTML !== before
+    const items = changed ? itemsOf(el, snapshot, true) : null
+    stopEditing()
+    if (changed) post('edit-commit', { loc, items })
+    else post('edit-cancel', { loc })
+  }
+
+  // After the shell wrote an edit: shift every later location, and put the
+  // instrumented new content in place so nested elements get their locations.
+  function reloc({ from, delta, inner }) {
+    if (delta) {
+      for (const el of document.querySelectorAll(`[${LOC}]`)) {
+        const v = locOf(el)
+        if (v >= from) el.setAttribute(LOC, String(v + delta))
+      }
+    }
+    if (inner) {
+      const el = document.querySelector(`[${LOC}="${inner.loc}"]`)
+      if (el && el.innerHTML !== inner.html) el.innerHTML = inner.html
+    }
+    repaint()
+  }
+
+  // ---------- quote ----------
+  function currentQuote() {
+    const s = getSelection()
+    if (s && !s.isCollapsed && s.toString().trim() && !(editing && editing.el.contains(s.anchorNode))) {
+      const range = s.getRangeAt(0)
+      let common = range.commonAncestorContainer
+      if (common.nodeType !== 1) common = common.parentElement
+      const d = describe(common)
+      const r = range.getBoundingClientRect()
+      return { kind: 'text', ...d, text: s.toString().trim().slice(0, 4000), rect: { left: r.left, top: r.top, width: r.width, height: r.height } }
+    }
+    const el = editing?.el || selected
+    if (el?.isConnected) {
+      const d = describe(el)
+      const html = el.outerHTML.replace(/ data-rh-loc="\d+"/g, '')
+      return { kind: 'element', ...d, html: html.length > 4000 ? `${html.slice(0, 4000)}…` : html }
+    }
+    return null
+  }
+
+  // ---------- keys ----------
+  addEventListener(
+    'keydown',
+    (e) => {
+      const mod = e.metaKey || e.ctrlKey
+      const k = e.key.toLowerCase()
+      if (mod && !e.altKey && (k === 'l' || k === 's' || k === 'p' || k === 'z' || k === 'e')) {
+        if (k === 'z' && editing) return // native undo inside the edited text
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        if (k === 'l') {
+          if (editing) commitEdit()
+          post('quote', { quote: currentQuote() })
+        } else post('key', { key: k, shift: e.shiftKey })
+        return
+      }
+      if (mode === 'edit' && !editing) {
+        if (e.key === 'Enter' && selected) {
+          e.preventDefault()
+          requestEdit(selected)
+          return
+        }
+        if (e.key === 'Escape' && selected) {
+          selected = null
+          post('select', { element: null })
+          repaint()
+          return
+        }
+        // the page's own shortcuts (slide keys and the like) wait for interact mode
+        if (!isEditable(e.target)) e.stopImmediatePropagation()
+      }
+    },
+    true,
+  )
+  const isEditable = (t) => t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName || '')
+
+  // ---------- locate / flash ----------
+  function findText(excerpt) {
+    const want = excerpt.replace(/\s+/g, ' ').trim().slice(0, 120)
+    if (!want) return null
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT)
+    let joined = ''
+    const marks = []
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.parentElement?.closest('script,style,noscript,template,rh-overlay')) continue
+      marks.push([joined.length, n])
+      joined += n.data.replace(/\s+/g, ' ')
+    }
+    const norm = joined.replace(/\s+/g, ' ')
+    const at = norm.indexOf(want) >= 0 ? joined.indexOf(want) : -1
+    if (at < 0) return null
+    let node = marks[0][1]
+    for (const [start, n] of marks) {
+      if (start > at) break
+      node = n
+    }
+    return node.parentElement
+  }
+  function flash(el, { persist = false } = {}) {
+    if (!el) return false
+    overlay()
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const box = document.createElement('div')
+    box.className = 'b flash'
+    boxes.root.appendChild(box)
+    const f = { box, el }
+    flashes.add(f)
+    paint()
+    if (!persist) {
+      requestAnimationFrame(() => requestAnimationFrame(() => (box.style.opacity = '0')))
+      setTimeout(() => {
+        flashes.delete(f)
+        box.remove()
+      }, 1800)
+    }
+    return true
+  }
+
+  function target({ loc, selector, text }) {
+    if (loc != null) {
+      const el = document.querySelector(`[${LOC}="${loc}"]`)
+      if (el) return el
+    }
+    if (selector) {
+      try {
+        const el = document.querySelector(selector)
+        if (el) return el
+      } catch {}
+    }
+    if (text) return findText(text)
+    return null
+  }
+
+  // ---------- messages from the shell ----------
+  addEventListener('message', (e) => {
+    if (e.source !== parentWin) return
+    const m = e.data
+    if (!m || m.rh !== 1) return
+    switch (m.type) {
+      case 'mode':
+        mode = m.mode === 'interact' ? 'interact' : 'edit'
+        if (mode === 'interact') {
+          if (editing) commitEdit()
+          hovered = null
+        }
+        repaint()
+        break
+      case 'edit-begin':
+        beginEdit(m.loc)
+        break
+      case 'reloc':
+        reloc(m)
+        break
+      case 'locate': {
+        const el = target(m)
+        if (el && el !== document.body) {
+          selected = el
+          repaint()
+        }
+        post('located', { id: m.id, ok: flash(el) })
+        break
+      }
+      case 'select-loc': {
+        const el = target(m)
+        selected = el || null
+        if (el && m.scroll) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        repaint()
+        break
+      }
+      case 'clear':
+        selected = null
+        repaint()
+        break
+      case 'get-quote':
+        post('quote', { id: m.id, quote: currentQuote(), silent: !!m.silent })
+        break
+      case 'scroll-to':
+        scrollTo(0, m.y || 0)
+        break
+    }
+  })
+
+  let scrollTimer = 0
+  addEventListener(
+    'scroll',
+    () => {
+      clearTimeout(scrollTimer)
+      scrollTimer = setTimeout(() => post('scroll', { y: scrollY }), 150)
+    },
+    { passive: true },
+  )
+
+  const ready = () => post('ready', { title: document.title, y: scrollY })
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready)
+  else ready()
+})()

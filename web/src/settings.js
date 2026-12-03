@@ -35,23 +35,8 @@ export function createSettings(ctx) {
   // Size and width reflow the page; keep the top visible block where it was.
   function setReading(key, value) {
     if (prefs[key] === value) return
-    const scroller = $('#scroller')
-    const top = scroller.getBoundingClientRect().top
-    let anchor
-    if (scroller.scrollTop && !$('#source').hidden) {
-      anchor = ctx.source.firstVisible(top)
-    } else if (scroller.scrollTop) {
-      for (const block of $('#editor .ProseMirror')?.children ?? []) {
-        if (block.getBoundingClientRect().bottom > top) {
-          anchor = block
-          break
-        }
-      }
-    }
-    const before = anchor?.getBoundingClientRect().top
     savePrefs({ [key]: value })
     applyReadingPrefs()
-    if (anchor) scroller.scrollTop += anchor.getBoundingClientRect().top - before
   }
 
   function setLang(lang) {

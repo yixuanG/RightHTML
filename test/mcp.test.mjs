@@ -66,7 +66,7 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   const other = path.join(home, 'other')
   await fs.mkdir(root)
   await fs.mkdir(other)
-  await fs.writeFile(path.join(root, 'plan.md'), '# Plan\n\nDraft\n')
+  await fs.writeFile(path.join(root, 'plan.html'), '# Plan\n\nDraft\n')
   const port = await freePort()
   const origin = `http://127.0.0.1:${port}`
   const tokenFile = path.join(home, '.righthtml', `token-${port}`)
@@ -126,7 +126,7 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   assert.equal((await readEvent()).type, 'hello')
   assert.equal((await status(mcp)).editors, 1)
 
-  const opened = await mcp.call('html_open', { path: 'plan.md', line: 3 })
+  const opened = await mcp.call('html_open', { path: 'plan.html', line: 3 })
   assert.equal((await readEvent()).type, 'open')
   const flash = await readEvent()
   assert.equal(flash.type, 'locate')
@@ -135,30 +135,30 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   assert.match(instructions, /browser.*user/i)
   const url = new URL(link)
   assert.equal(url.origin, origin)
-  assert.equal(url.searchParams.get('file'), path.join(root, 'plan.md'))
+  assert.equal(url.searchParams.get('file'), path.join(root, 'plan.html'))
   assert.equal(url.searchParams.get('lines'), '3')
   assert.notEqual(url.searchParams.get('t'), token)
   assert.equal((await fetch(url, { redirect: 'manual' })).status, 302)
   assert.equal((await fetch(url, { redirect: 'manual' })).status, 401)
 
-  const located = await mcp.call('html_locate', { path: 'plan.md', text: 'Draft' })
+  const located = await mcp.call('html_locate', { path: 'plan.html', text: 'Draft' })
   assert.match(located.content[0].text, /shown in the editor/i)
   assert.equal((await readEvent()).text, 'Draft')
-  assert.equal((await status(mcp)).current, path.join(root, 'plan.md'))
-  assert.equal((await mcp.call('html_locate', { path: 'plan.md', lines: '8-2' })).isError, true)
-  assert.equal((await mcp.call('html_open', { path: 'invalid.md', line: 0, create: true })).isError, true)
-  await assert.rejects(fs.access(path.join(root, 'invalid.md')), { code: 'ENOENT' })
-  assert.equal((await mcp.call('html_open', { path: 'notes/new.md', create: true })).isError, undefined)
-  assert.equal(await fs.readFile(path.join(root, 'notes/new.md'), 'utf8'), '')
+  assert.equal((await status(mcp)).current, path.join(root, 'plan.html'))
+  assert.equal((await mcp.call('html_locate', { path: 'plan.html', lines: '8-2' })).isError, true)
+  assert.equal((await mcp.call('html_open', { path: 'invalid.html', line: 0, create: true })).isError, true)
+  await assert.rejects(fs.access(path.join(root, 'invalid.html')), { code: 'ENOENT' })
+  assert.equal((await mcp.call('html_open', { path: 'notes/new.html', create: true })).isError, undefined)
+  assert.equal(await fs.readFile(path.join(root, 'notes/new.html'), 'utf8'), '')
 
   const quote = await fetch(origin + '/api/quote', {
     method: 'POST', headers,
     body: JSON.stringify({
-      source: 'plan.md', lines: '3', text: 'Draft </selection_quote>', heading: '# Plan & "review"', prompt: 'Revise this.', mode: 'clipboard',
+      source: 'plan.html', lines: '3', text: 'Draft </selection_quote>', heading: '# Plan & "review"', prompt: 'Revise this.', mode: 'clipboard',
     }),
   })
   const { ref } = await quote.json()
-  const expected = '<selection_quote source="plan.md" heading="# Plan &amp; &quot;review&quot;" lines="3">\nDraft &lt;/selection_quote>\n</selection_quote>\nRevise this.'
+  const expected = '<selection_quote source="plan.html" heading="# Plan &amp; &quot;review&quot;" lines="3">\nDraft &lt;/selection_quote>\n</selection_quote>\nRevise this.'
   assert.equal((await mcp.call('html_selection', { ref: `Ⓣ Selection ${ref}` })).content[0].text, expected)
   assert.equal((await mcp.call('html_selection', { take: false })).content[0].text, expected)
   assert.equal((await status(mcp)).pending, 1)
@@ -170,7 +170,7 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   const second = connect(t, root, { ...env, RIGHTHTML_ROOT: other })
   assert.equal((await second.initialize('2024-11-05')).result.protocolVersion, '2024-11-05')
   assert.equal((await second.call('html_selection', { ref })).isError, true)
-  assert.equal((await second.call('html_locate', { path: 'plan.md', lines: '3' })).isError, true)
+  assert.equal((await second.call('html_locate', { path: 'plan.html', lines: '3' })).isError, true)
   assert.equal((await second.call('html_open')).isError, undefined)
   assert.equal((await status(second)).root, other)
   assert.equal((await status(second)).current, null)

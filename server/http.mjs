@@ -45,9 +45,11 @@ export const readRawBody = collect
 
 // Guard against DNS rebinding and cross-site requests: the Host must be ours, and
 // state-changing calls must carry a custom header (forces a CORS preflight we never answer).
-export function guard(req, mutating) {
+export function guard(req, mutating, isApi = mutating) {
   const host = (req.headers.host || '').toLowerCase()
   if (host !== `127.0.0.1:${PORT}` && host !== `localhost:${PORT}`) throw httpError(403, 'bad host')
+  // A sandboxed preview page has the opaque origin "null"; nothing cross-site may call in.
+  if (isApi && (req.headers.origin === 'null' || req.headers['sec-fetch-site'] === 'cross-site')) throw httpError(403, 'cross-site request')
   if (mutating && req.headers[BRIDGE_WRITE_HEADER] !== '1') throw httpError(403, `missing ${BRIDGE_WRITE_HEADER} header`)
 }
 

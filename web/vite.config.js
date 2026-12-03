@@ -8,6 +8,7 @@ export default defineConfig({
   build: { outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 4000 },
   server: {
     port: 4528,
+    fs: { allow: ['..'] },
     proxy: { '/api': { target: 'http://127.0.0.1:4527', changeOrigin: true } },
   },
 })

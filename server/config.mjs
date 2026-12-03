@@ -16,7 +16,8 @@ export const TOKEN = readBridgeEnv(BRIDGE_ENV.token) || ''
 // Desktop Preview may hand us its own PORT and pass --keep-alive; see relay.mjs.
 export const KEEP_ALIVE = process.argv.includes('--keep-alive')
 
-export const MD_EXT = new Set(['.md', '.markdown', '.mdx', '.txt'])
+export const DOC_EXT = new Set(['.html', '.htm'])
+export const PREVIEW_PORT = Number(readBridgeEnv(BRIDGE_ENV.previewPort) || PORT + 2)
 export const MAX_BYTES = 8 * 1024 * 1024
 // A write we made ourselves must not echo back as an external change.
 export const SELF_WRITE_TTL = 15_000

@@ -1,5 +1,5 @@
 // Global shortcuts. They fire before the editor sees the key, so ⌘S / ⌘P / ⌘L
-// work while the caret is inside the document.
+// work in source mode too. Inside the page the runtime forwards them.
 import { isMac } from './dom.js'
 import { app } from './state.js'
 
@@ -14,6 +14,7 @@ export function bindKeys(ctx) {
       if (k === 's') e.preventDefault(), ctx.files.save()
       else if (k === 'p') e.preventDefault(), ctx.picker.open()
       else if (k === 'l') e.preventDefault(), ctx.quote.open()
+      else if (k === 'e' && !ctx.source.shown()) e.preventDefault(), ctx.editor.setMode(app.mode === 'edit' ? 'interact' : 'edit')
     },
     true,
   )

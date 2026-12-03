@@ -198,6 +198,7 @@ type Quote = {
   prompt: string
   lines?: string
   heading?: string
+  selector?: string
   mode: 'insert' | 'send'
   // the bridge's root when the quote was made (older bridges leave it out)
   root?: string
@@ -226,6 +227,7 @@ const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').rep
 export function formatQuote(q: Quote, ref?: string): string {
   const a = [`source="${attr(q.source)}"`]
   if (q.heading) a.push(`heading="${attr(q.heading)}"`)
+  if (q.selector) a.push(`selector="${attr(q.selector)}"`)
   if (q.lines) a.push(`lines="${attr(q.lines)}"`)
   if (ref) a.push(`ref="${attr(ref)}"`)
   const body = `<selection_quote ${a.join(' ')}>\n${q.text.replace(/<\/selection_quote>/g, '&lt;/selection_quote>')}\n</selection_quote>`

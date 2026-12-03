@@ -2,7 +2,7 @@
 // It offers the three ways out of a conflict: see the diff, take the disk
 // version, or force the editor's version.
 import { h, modal } from './dom.js'
-import { lineDiff } from './preserve.js'
+import { lineDiff } from './diff.js'
 import { app } from './state.js'
 import { t } from './i18n.js'
 

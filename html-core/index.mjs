@@ -4,6 +4,7 @@
 // An element is identified by `loc`: the offset of its start tag in the source.
 // The preview copy carries it as data-rh-loc, so a click in the page names the
 // exact bytes to change. Bytes outside an edited range are never touched.
+import { decodeHTML } from 'entities'
 import { parse } from 'parse5'
 
 export const LOC_ATTR = 'data-rh-loc'
@@ -94,6 +95,37 @@ export function instrument(source, { inject = '', index = indexElements(source) 
   return splice(source, inserts)
 }
 
+// The instrumented text of source[from, to): what the preview should hold for a
+// piece of content after an edit (the edited element's new inner HTML).
+export function instrumentRange(source, from, to, index = indexElements(source)) {
+  const inserts = []
+  for (const e of index.list) {
+    if (e.loc < from || e.tagEnd > to) continue
+    if (RAW_TEXT.has(e.tag) && e.tag !== 'iframe' && e.tag !== 'textarea') continue
+    const at = attrInsertPoint(source, e.node)
+    const pad = /\s/.test(source[at - 1]) ? '' : ' '
+    inserts.push([at - from, `${pad}${LOC_ATTR}="${e.loc}"`])
+  }
+  return splice(source.slice(from, to), inserts)
+}
+
+// Can this element be edited in place as text? Its content must sit in the
+// source as parsed, and hold only text and inline elements that do too.
+export function textEditable(entry, index) {
+  if (!isContiguous(entry) || VOID.has(entry.tag) || RAW_TEXT.has(entry.tag)) return false
+  if (['html', 'head', 'body', 'svg', 'math', 'table', 'tbody', 'thead', 'tr', 'ul', 'ol', 'select', 'template'].includes(entry.tag)) return false
+  const ok = (node) =>
+    childrenOf(node).every((n) => {
+      if (n.nodeName === '#text') return true
+      if (!n.tagName) return false // comments and the like
+      const l = n.sourceCodeLocation?.startTag?.startOffset
+      const e = l != null && index.byLoc.get(l)
+      if (!e || !INLINE_OK.has(n.tagName)) return false
+      return n.tagName === 'br' || (isContiguous(e) && ok(n))
+    })
+  return ok(entry.node) && childrenOf(entry.node).some((n) => n.nodeName === '#text' && n.value.trim())
+}
+
 // Right after <head ...>, else after <html ...>, else after a doctype, else at 0.
 function injectPoint(source, index) {
   const head = index.list.find((e) => e.tag === 'head')
@@ -175,8 +207,9 @@ export const INLINE_OK = new Set(['a', 'b', 'strong', 'i', 'em', 'u', 's', 'code
 // Turn the edited element's new children into source text, reusing original
 // bytes wherever the content did not change.
 //
-// items: [{ kind: 'text', value } | { kind: 'el', loc } (an original child left
-//         as it was) | { kind: 'new', tag, children: items } (created by editing)]
+// items: [{ kind: 'text', value } | { kind: 'el', loc, children? } (an original
+//         child, kept byte-for-byte, or with its own content rebuilt from
+//         children) | { kind: 'new', tag, children: items } (created by editing)]
 // A text item keeps its original raw spelling (entities, nbsp form) when its
 // decoded value equals the original text at the same position between anchors.
 export function serializeItems(source, index, parentEntry, items) {
@@ -205,14 +238,19 @@ export function serializeItems(source, index, parentEntry, items) {
       const pos = anchorPos.get(item.loc)
       if (pos == null) throw new EditError(`element ${item.loc} is not a child of ${parentEntry.loc}`)
       const child = index.byLoc.get(item.loc)
-      out += source.slice(child.start, child.end)
+      if (item.children) {
+        if (!isContiguous(child)) throw new EditError(`<${child.tag}> at ${child.loc} was rearranged by the parser`)
+        out += source.slice(child.start, child.innerStart) + serializeItems(source, index, child, item.children) + source.slice(child.innerEnd, child.end)
+      } else {
+        out += source.slice(child.start, child.end)
+      }
       cursor = pos + 1
       texts = segmentTexts(cursor)
       textSeen = 0
     } else if (item.kind === 'text') {
       const orig = texts[textSeen++]
-      if (orig && orig.value === item.value) {
-        out += source.slice(orig.sourceCodeLocation.startOffset, orig.sourceCodeLocation.endOffset)
+      if (orig) {
+        out += respell(source.slice(orig.sourceCodeLocation.startOffset, orig.sourceCodeLocation.endOffset), orig.value, item.value)
       } else {
         out += escapeText(item.value)
       }
@@ -223,6 +261,24 @@ export function serializeItems(source, index, parentEntry, items) {
     }
   }
   return out
+}
+
+// The new text, keeping the original raw spelling (entities, nbsp form, line
+// breaks) for the parts before and after the change.
+const UNIT = /&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;?)|[\s\S]/g
+export function respell(raw, oldValue, newValue) {
+  if (oldValue === newValue) return raw
+  const units = raw.match(UNIT) || []
+  const decoded = units.map((u) => (u.length > 1 && u[0] === '&' ? decodeHTML(u) : u))
+  if (decoded.join('') !== oldValue) return escapeText(newValue)
+  // common prefix and suffix, in whole units
+  let p = 0
+  let pc = 0
+  while (p < units.length && newValue.startsWith(decoded[p], pc)) pc += decoded[p++].length
+  let q = units.length
+  let qc = 0
+  while (q > p && pc + qc + decoded[q - 1].length <= newValue.length && newValue.endsWith(decoded[q - 1], newValue.length - qc)) qc += decoded[--q].length
+  return units.slice(0, p).join('') + escapeText(newValue.slice(pc, newValue.length - qc)) + units.slice(q).join('')
 }
 
 function serializeNew(item) {

@@ -8,7 +8,6 @@
 //   the conflict bar decides what happens next.
 import { $, MOD, h, toast } from './dom.js'
 import { api } from './api.js'
-import { splitFrontmatter } from './preserve.js'
 import { app } from './state.js'
 import { setDirty, setStatus } from './status.js'
 import { t } from './i18n.js'
@@ -44,7 +43,7 @@ export function createFiles(ctx) {
     if (options.refresh && app.path !== path) return false
     const file = await api.get(`/api/file?path=${encodeURIComponent(path)}`)
     if (opening !== request) return false
-    const sameFile = app.path === file.path && app.crepe
+    const sameFile = app.path === file.path && app.text != null
     if (options.refresh && sameFile && ctx.editor.hasLocalEdits()) {
       app.pendingDisk = { content: file.content, hash: file.hash }
       clearTimeout(app.saveTimer)
@@ -59,19 +58,12 @@ export function createFiles(ctx) {
         return false
       }
     }
-    const scrollTop = $('#scroller').scrollTop
     if (!options.refresh) ctx.quote.close()
     clearTimeout(dirtyTimer)
     clearTimeout(app.saveTimer)
     ctx.empty.hide()
     app.loading = true
     try {
-      // The code editor inside a code block counts a line break as one character.
-      const body = splitFrontmatter(file.content).body.replace(/\r\n/g, '\n')
-      if (sameFile) ctx.editor.replace(body)
-      else await ctx.editor.mount(body, file.path)
-      app.preserver = app.preserver && sameFile ? app.preserver : ctx.editor.makePreserver()
-      app.preserver.rebase(file.content, ctx.editor.view().state.doc)
       Object.assign(app, {
         path: file.path,
         rel: file.rel,
@@ -80,8 +72,12 @@ export function createFiles(ctx) {
         savedText: file.content,
         pendingDisk: null,
         readOnly: file.readOnly || null,
+        selected: null,
+        selectedInfo: null,
       })
-      app.crepe.setReadonly(!!file.readOnly)
+      if (sameFile) ctx.editor.replace(file.content, { keepScroll: options.keepScroll !== false })
+      else await ctx.editor.mount(file.content, file.path, file)
+      ctx.source.load?.(file.content)
     } finally {
       app.loading = false
     }
@@ -91,13 +87,11 @@ export function createFiles(ctx) {
     if (file.readOnly) ctx.banner.show([h('span', {}, t('file.notUtf8'))], 'warn')
     $('#fname').textContent = file.name
     $('#btn-files').title = `${file.rel} · ${t('file.open')} (${MOD}P)`
-    setStatus(app.preserver.isMapped ? '' : t('status.wholeFile'), app.preserver.isMapped ? '' : 'warn')
+    setStatus('')
     const u = new URL(location.href)
     u.searchParams.set('file', file.path)
     history.replaceState(null, '', u)
     ctx.events.connect()
-    $('#scroller').scrollTop = options.keepScroll ? scrollTop : 0
-    if (!$('#source').hidden) ctx.source.render()
     ctx.outline.render()
     ctx.tabs.add(file)
     if (options.notify && opening === request) {
@@ -109,11 +103,10 @@ export function createFiles(ctx) {
   function scheduleDirtyCheck() {
     clearTimeout(dirtyTimer)
     dirtyTimer = setTimeout(() => {
-      if (!app.preserver || app.loading) return
+      if (app.text == null || app.loading) return
       const out = ctx.editor.output()
       const d = out.text !== app.savedText
       setDirty(d)
-      if (!$('#source').hidden) ctx.source.render(out.text)
       ctx.outline.render()
       clearTimeout(app.saveTimer)
       if (d && !app.pendingDisk && app.autosave !== false) app.saveTimer = setTimeout(() => save({ quiet: true }), 1200)
@@ -141,7 +134,7 @@ export function createFiles(ctx) {
   }
 
   async function doSave({ quiet = false, force = false } = {}) {
-    if (!app.path || !app.preserver || app.loading || app.readOnly) return
+    if (!app.path || app.text == null || app.loading || app.readOnly) return
     clearTimeout(app.saveTimer)
     const out = ctx.editor.output()
     if (out.text === app.savedText && !force) {

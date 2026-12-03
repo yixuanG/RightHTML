@@ -100,3 +100,48 @@ test('line helpers find elements and headings', () => {
 test('escapeText only escapes what would change parsing', () => {
   assert.equal(escapeText('a & b &amp; <c> < 1 > 0'), 'a & b &amp;amp; &lt;c> < 1 > 0')
 })
+
+test('a nested original element can carry its own edited children', async () => {
+  const { serializeItems } = await import('../html-core/index.mjs')
+  const src = '<p>a <b class="k">bold &amp; x</b> c</p>'
+  const ix = indexElements(src)
+  const p = ix.list.find((e) => e.tag === 'p')
+  const b = ix.list.find((e) => e.tag === 'b')
+  const out = serializeItems(src, ix, p, [
+    { kind: 'text', value: 'a ' },
+    { kind: 'el', loc: b.loc, children: [{ kind: 'text', value: 'BOLD & x' }] },
+    { kind: 'text', value: ' c' },
+  ])
+  assert.equal(out, 'a <b class="k">BOLD &amp; x</b> c')
+})
+
+test('instrumentRange tags only elements inside the range, with source offsets', async () => {
+  const { instrumentRange } = await import('../html-core/index.mjs')
+  const src = '<div><p>x <b>y</b></p></div>'
+  const ix = indexElements(src)
+  const p = ix.list.find((e) => e.tag === 'p')
+  assert.equal(instrumentRange(src, p.innerStart, p.innerEnd, ix), `x <b data-rh-loc="${src.indexOf('<b')}">y</b>`)
+})
+
+test('textEditable accepts text with inline children and rejects blocks and comments', async () => {
+  const { textEditable } = await import('../html-core/index.mjs')
+  const src = '<h1>T <em>e</em></h1><div><p>x</p></div><p>a<!-- c --></p><p> </p><ul><li>l</li></ul>'
+  const ix = indexElements(src)
+  const by = (tag, n = 0) => ix.list.filter((e) => e.tag === tag)[n]
+  assert.equal(textEditable(by('h1'), ix), true)
+  assert.equal(textEditable(by('div'), ix), false)
+  assert.equal(textEditable(by('p', 0), ix), true)
+  assert.equal(textEditable(by('p', 1), ix), false)
+  assert.equal(textEditable(by('p', 2), ix), false)
+  assert.equal(textEditable(by('ul'), ix), false)
+  assert.equal(textEditable(by('li'), ix), true)
+})
+
+test('respell keeps entity spellings outside the changed span', async () => {
+  const { respell } = await import('../html-core/index.mjs')
+  assert.equal(respell('Revenue grew &amp; costs &copy; fell', 'Revenue grew & costs © fell', 'Profit grew & costs © fell'), 'Profit grew &amp; costs &copy; fell')
+  assert.equal(respell('a&nbsp;b', 'a b', 'a bc'), 'a&nbsp;bc')
+  assert.equal(respell('x &lt;y&gt;', 'x <y>', 'x <y> <z>'), 'x &lt;y&gt; &lt;z>')
+  assert.equal(respell('aaa', 'aaa', 'aa'), 'aa')
+  assert.equal(respell('&#65;&#66;', 'AB', 'A-B'), '&#65;-&#66;')
+})

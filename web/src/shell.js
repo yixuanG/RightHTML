@@ -1,7 +1,7 @@
 // The static page frame: title bar, tab strip, banner slot, editor area,
 // outline rail, empty state and toast layer. Feature modules fill these in.
 import { $, h, MOD } from './dom.js'
-import { iconCode, iconFiles, iconOutline, iconSpark } from './icons.js'
+import { iconCode, iconFiles, iconOutline, iconPointer, iconSpark } from './icons.js'
 import { t } from './i18n.js'
 import { settingsButton } from './settings.js'
 
@@ -27,6 +27,7 @@ export function buildShell(ctx) {
           h('span', { id: 'dirty', title: t('unsaved'), hidden: true }),
         ),
         h('div', { class: 'spacer' }),
+        h('span', { id: 'selinfo', hidden: true }),
         h('span', { id: 'status', role: 'status' }),
         h(
           'button',
@@ -40,6 +41,17 @@ export function buildShell(ctx) {
           },
           iconSpark(),
           h('span', {}, t('ai.edit')),
+        ),
+        h(
+          'button',
+          {
+            class: 'ghost icon',
+            id: 'btn-mode',
+            title: `${t('mode.toInteract')}`,
+            'aria-pressed': 'false',
+            onclick: () => ctx.editor.setMode(document.querySelector('#btn-mode').getAttribute('aria-pressed') === 'true' ? 'edit' : 'interact'),
+          },
+          iconPointer(),
         ),
         h(
           'button',
@@ -72,7 +84,7 @@ export function buildShell(ctx) {
         'div',
         { id: 'body' },
         h('nav', { id: 'outline', 'aria-label': t('outline.aria'), hidden: true }),
-        h('main', { id: 'scroller' }, h('div', { id: 'editor' }), h('pre', { id: 'source', hidden: true })),
+        h('main', { id: 'scroller' }, h('div', { id: 'editor' }), h('div', { id: 'source', hidden: true })),
       ),
       h('div', { id: 'empty', hidden: true }),
     ),

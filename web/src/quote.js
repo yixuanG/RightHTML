@@ -1,9 +1,9 @@
-// "AI 编辑": select text, write one instruction, send it to the chat.
-// The popover sits next to the selection, follows scrolling, and refuses to
-// submit if the document moved under it or the file has unsaved problems.
+// "AI 编辑": point at an element or select text, write one instruction, send it
+// to the chat. The quote carries the source lines and a CSS selector, so the
+// agent can find the exact markup. It refuses to submit if the file moved under
+// it or has unsaved problems.
 import { $, h, toast, MOD } from './dom.js'
 import { api } from './api.js'
-import { hlKey } from './editor.js'
 import { iconClose, iconSend } from './icons.js'
 import { app } from './state.js'
 import { t } from './i18n.js'
@@ -29,18 +29,65 @@ async function copyText(text) {
 export function createQuote(ctx) {
   let ui = null
 
-  function open() {
+  async function open() {
     if (ui) return ui.input.focus()
-    const info = ctx.editor.selection()
-    if (!info) return toast(t('quote.selectFirst'))
+    if (!app.path) return toast(t('quote.selectFirst'))
+    const q = ctx.source.shown() ? ctx.source.selection() : await ctx.editor.currentQuote()
+    if (!q) return toast(t('quote.selectFirst'))
+    openWith(q)
+  }
 
-    const { view, from, to, text, lines, heading } = info
+  // Turn what the page (or the source view) reports into quote fields.
+  function fields(q) {
+    if (q.kind === 'source') return { text: q.text, lines: q.lines, heading: q.heading }
+    const info = q.loc != null ? ctx.editor.describeLoc(q.loc) : null
+    const src = app.text ?? ''
+    let text = q.text
+    let lines = info?.lines
+    if (q.kind === 'element') {
+      text = q.exact && info ? src.slice(info.entry.start, info.entry.end) : q.html || q.text
+      if (text.length > 6000) text = `${text.slice(0, 6000)}…`
+    } else if (info) {
+      // narrow the lines to where the selected words sit in the element's source
+      const first = (q.text || '').split('\n')[0].trim().slice(0, 40)
+      const at = first ? src.indexOf(first, info.entry.start) : -1
+      if (at >= 0 && at < info.entry.end) {
+        const { starts } = ctx.editor.indexFor()
+        const lineAt = (o) => {
+          let lo = 0
+          let hi = starts.length - 1
+          while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1
+            if (starts[mid] <= o) lo = mid
+            else hi = mid - 1
+          }
+          return lo + 1
+        }
+        const last = (q.text || '').trim().split('\n').pop().trim().slice(-40)
+        const end = last ? src.indexOf(last, at) : -1
+        const a = lineAt(at)
+        const b = end >= 0 && end < info.entry.end ? lineAt(end) : a
+        lines = a === b ? `${a}` : `${a}-${b}`
+      }
+    }
+    // the selector only says something the lines don't for generated elements
+    return { text, lines, heading: info?.heading, selector: q.exact ? undefined : q.selector || undefined }
+  }
+
+  function openWith(q) {
+    if (ui) return ui.input.focus()
+    if (!q || !app.path) return toast(t('quote.selectFirst'))
+    const { text, lines, heading, selector } = fields(q)
+    if (!text?.trim()) return toast(t('quote.selectFirst'))
     const source = app.path
-    const selectedDoc = view.state.doc
+    const textAtOpen = app.text
+    // the anchor rectangle in this window: page rects are relative to the iframe
+    const frameRect = q.inShell ? { left: 0, top: 0 } : $('#page')?.getBoundingClientRect() ?? { left: 0, top: 0 }
+    const anchor = q.rect
+      ? { left: frameRect.left + q.rect.left, top: frameRect.top + q.rect.top, bottom: frameRect.top + q.rect.top + q.rect.height }
+      : { left: 24, top: 80, bottom: 80 }
     const lifecycle = new AbortController()
     const { signal } = lifecycle
-    ctx.locate.cancelPendingClear()
-    view.dispatch(view.state.tr.setMeta(hlKey, { from, to, cls: 'mir-hl' }))
     const input = h('textarea', { rows: 2, 'aria-label': t('quote.inputAria'), placeholder: t('quote.placeholder') })
     const error = h('div', { class: 'qp-error', role: 'status', hidden: true })
     // Shown when no chat is listening for quotes (any harness without the composer
@@ -82,20 +129,16 @@ export function createQuote(ctx) {
         h('div', { class: 'qp-actions' }, sendBtn, addBtn),
       ),
     )
-    ui = { box, input, lifecycle, view }
+    ui = { box, input, lifecycle }
     document.body.append(box)
 
     function place() {
-      if (view.isDestroyed) return close()
-      const range = hlKey.getState(view.state).find()[0]
       const viewportBottom = visualViewport ? visualViewport.offsetTop + visualViewport.height : innerHeight
       const minTop = Math.max(visualViewport?.offsetTop ?? 0, $('#bar').getBoundingClientRect().bottom) + 8
       box.style.maxHeight = `${Math.max(0, viewportBottom - minTop - 8)}px`
-      const start = view.coordsAtPos(range?.from ?? view.state.selection.from)
-      const end = view.coordsAtPos(range?.to ?? view.state.selection.to, -1)
-      const left = Math.max(12, Math.min(start.left, innerWidth - box.offsetWidth - 12))
+      const left = Math.max(12, Math.min(anchor.left, innerWidth - box.offsetWidth - 12))
       const bottom = viewportBottom - box.offsetHeight - 8
-      const top = end.bottom + 8 <= bottom ? end.bottom + 8 : start.top - box.offsetHeight - 8
+      const top = anchor.bottom + 8 <= bottom ? anchor.bottom + 8 : anchor.top - box.offsetHeight - 8
       box.style.left = `${left}px`
       box.style.top = `${Math.max(minTop, Math.min(top, bottom))}px`
     }
@@ -117,7 +160,6 @@ export function createQuote(ctx) {
       void submit(e.metaKey || e.ctrlKey ? 'send' : 'insert')
     })
     addEventListener('pointerdown', (e) => { if (!box.contains(e.target)) close() }, { capture: true, signal })
-    $('#scroller').addEventListener('scroll', place, { passive: true, signal })
     addEventListener('resize', place, { signal })
     visualViewport?.addEventListener('resize', place, { signal })
     place()
@@ -155,14 +197,14 @@ export function createQuote(ctx) {
       try {
         if (app.path === source && ctx.editor.hasLocalEdits()) await ctx.files.save({ quiet: true })
         if (signal.aborted) return
-        if (!view.state.doc.eq(selectedDoc)) return showError(t('quote.stale'))
+        if (app.path !== source || app.text !== textAtOpen) return showError(t('quote.stale'))
         if (app.pendingDisk || ctx.editor.hasLocalEdits()) {
           showError(t('quote.resolveFirst'))
           return
         }
         setComposer(await hasComposer())
         if (!composer) {
-          const { ref } = await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, mode: 'clipboard' })
+          const { ref } = await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, mode: 'clipboard', selector })
           const line = prompt ? `${ref} ${prompt}` : `${ref} `
           if (!(await copyText(line))) {
             // the browser refused the clipboard: leave the line where it can be copied by hand
@@ -172,7 +214,7 @@ export function createQuote(ctx) {
           }
           toast(t('quote.copied'), 'ok')
         } else {
-          await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, mode })
+          await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, selector, mode })
           toast(t('quote.queued'), 'ok')
         }
         if (ui?.box === box) close(true)
@@ -187,15 +229,12 @@ export function createQuote(ctx) {
 
   function close(refocus = false) {
     if (!ui) return
-    const { box, lifecycle, view } = ui
+    const { box, lifecycle } = ui
     ui = null
     lifecycle.abort()
     box.remove()
-    if (!view.isDestroyed) {
-      view.dispatch(view.state.tr.setMeta(hlKey, null))
-      if (refocus) view.focus()
-    }
+    if (refocus) ctx.editor.focusPage()
   }
 
-  return { open, close }
+  return { open, openWith, close }
 }

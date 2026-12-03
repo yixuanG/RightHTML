@@ -1,8 +1,11 @@
 // One mutable object holds everything the editor is currently doing. Modules
 // import it directly; anything that spans features is wired in app.js.
 export const app = {
-  crepe: null,
-  preserver: null,
+  text: null, // the open file's source as edited here
+  previewUrl: null,
+  mode: 'edit', // 'edit' or 'interact'
+  selected: null, // what the page reports as selected
+  selectedInfo: null,
   path: null,
   rel: null,
   name: null,

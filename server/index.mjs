@@ -1,5 +1,5 @@
 // Local bridge CLI entry point.
-// Listens on 127.0.0.1 only. Serves the built editor, reads/writes markdown files
+// Listens on 127.0.0.1 only. Serves the built editor, reads/writes HTML files
 // with conflict detection, pushes external changes over SSE, and keeps a queue of
 // selection quotes that the Claude Code mod drains into the main prompt box.
 //
@@ -17,6 +17,7 @@ import { handle } from './app.mjs'
 import { stopLegacyBridge } from './legacy-bridge.mjs'
 import { send } from './http.mjs'
 import { startRelay } from './relay.mjs'
+import { startPreview } from './preview.mjs'
 import { BRIDGE_ENV_PREFIX, BRIDGE_TOKEN_HEADER, BRIDGE_WRITE_HEADER } from './product.mjs'
 import { getRoot, state } from './store.mjs'
 
@@ -75,7 +76,8 @@ export function start() {
     }
     throw e
   })
-  server.on('listening', () => {
+  server.on('listening', async () => {
+    await startPreview()
     if (KEEP_ALIVE) state.previewArmUntil = Date.now() + PREVIEW_ARM_MS
     // only the server that owns the port writes the token file
     writeTokenFile().then(

@@ -1,4 +1,4 @@
-// Reading and writing one Markdown file, with the conflict rules the editor
+// Reading and writing one HTML file, with the conflict rules the editor
 // depends on:
 // - the caller's baseHash must still match what is on disk, otherwise 409
 //   with the disk content, so the editor can show a diff

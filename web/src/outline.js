@@ -1,5 +1,8 @@
-// Heading outline. A side rail on wide panes, an overlay drawer on narrow ones.
-import { $, h, scrollBehavior } from './dom.js'
+// Heading outline of the page. A side rail on wide panes, an overlay drawer on
+// narrow ones. Headings come from the source, so the list does not depend on
+// what the page's scripts have drawn yet.
+import { textOf } from '../../html-core/index.mjs'
+import { $, h } from './dom.js'
 import { app } from './state.js'
 import { t } from './i18n.js'
 
@@ -28,13 +31,12 @@ export function createOutline(ctx) {
 
   function render() {
     const o = $('#outline')
-    if (o.hidden || !app.crepe) return
-    const view = ctx.editor.view()
-    const items = []
-    view.state.doc.forEach((n, off) => {
-      if (n.type.name === 'heading' && n.textContent.trim())
-        items.push({ level: n.attrs.level || 1, text: n.textContent, pos: off })
-    })
+    if (o.hidden || app.text == null) return
+    const { index } = ctx.editor.indexFor()
+    const items = index.list
+      .filter((e) => /^h[1-6]$/.test(e.tag))
+      .map((e) => ({ level: Number(e.tag[1]), text: textOf(e.node).replace(/\s+/g, ' ').trim(), loc: e.loc }))
+      .filter((i) => i.text)
     const min = Math.min(...items.map((i) => i.level))
     o.replaceChildren(
       h('div', { class: 'ol-head' }, t('outline')),
@@ -47,8 +49,8 @@ export function createOutline(ctx) {
                 style: `padding-left: ${10 + (it.level - min) * 12}px`,
                 title: it.text,
                 onclick: () => {
-                  if (!$('#source').hidden) ctx.source.toggle()
-                  view.nodeDOM(it.pos)?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' })
+                  if (ctx.source.shown()) ctx.source.toggle(false)
+                  ctx.editor.selectLoc(it.loc)
                   if (narrowPane.matches) {
                     toggle(false)
                     $('#btn-outline').focus()
