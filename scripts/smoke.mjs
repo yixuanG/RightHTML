@@ -347,7 +347,8 @@ async function main() {
       await waitFor(() => evalTop(`document.querySelector('#fname').textContent === 'new-page.htm'`), 'new document opened')
       await evalTop(`document.querySelector('#source .cm-content').focus()`)
       await key('z', MOD)
-      check(await evalTop(`document.querySelector('#source .cm-content').textContent === ''`), 'undo cannot copy the previous file into a new document')
+      const created = (await fs.readFile(path.join(ROOT, 'new-page.htm'), 'utf8')).replace(/\n/g, '')
+      check(await evalTop(`document.querySelector('#source .cm-content').textContent`) === created, 'undo cannot copy the previous file into a new document')
     }
 
     const realErrors = errors.filter((e) => !/Failed to fetch|ERR_|net::|blocked|CORS/i.test(e))
