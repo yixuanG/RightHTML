@@ -6,7 +6,7 @@ easiest to review and merge.
 
 ## Setup
 
-Node 22.12+ (`.nvmrc` says 24). Vite and Mermaid both require it.
+Node 22.12+ (`.nvmrc` says 24). Vite requires it.
 
 ```bash
 git clone <repo>
@@ -15,7 +15,7 @@ npm ci
 npm run build
 ```
 
-Start the server against a folder of Markdown:
+Start the server against a folder of HTML files:
 
 ```bash
 RIGHTHTML_ROOT=~/notes npm start
@@ -40,15 +40,22 @@ Open `http://localhost:4527/?t=<token>` once to get the cookie. It is host-scope
 ## Tests
 
 ```bash
-npm test                      # server + preserve suites (no network)
+npm test                      # server, html-core, MCP and installer suites (no network)
 npm run check                 # build + npm test, what CI runs
 claude plugin test mod        # mod hook tests (needs the Claude Code CLI)
 npm run smoke                 # drives the real UI in headless Chrome (optional)
 ```
 
-`npm run smoke` starts a throwaway server, opens the editor, and checks boot,
-file switching, tabs, outline, source view and locate. It needs Chrome and is
-not part of CI.
+`npm run smoke` starts a throwaway server, opens the editor in headless Chrome,
+and checks the sandbox, selection, an in-place edit written back byte for byte,
+a ⌘L quote, external reloads, locate and source mode. It needs Chrome and is not
+part of CI.
+
+`node scripts/corpus.mjs <dir|file>...` runs html-core over real HTML files (read
+only): instrumenting must not change the parsed tree, a no-op edit of every
+element must give back the same bytes, and random text and attribute edits must
+stay inside their element. Run it on a folder of your own pages before changing
+`html-core/`.
 
 Server tests spawn a real server on a random port with a temp workspace; there
 is no mocking layer. Add a test for every behavior change in `server/` — the

@@ -56,7 +56,7 @@ outside the new root. `current` and `currentRel` are null when no file is open.
 directly), or `clipboard` (store a reference for MCP and skip the composer
 queue). `queued` counts the quotes still in the composer queue. A quote
 includes its creation `root`, `id`, timestamp `at`, and reference, for example
-`‹docs/plan.md:12-14›`. Repeated selections at the same path and lines get a
+`‹site/index.html:12-14›`. Repeated selections at the same path and lines get a
 numbered reference while the previous one is retained.
 
 The most recent 50 selections are kept in memory for up to 24 hours, and a

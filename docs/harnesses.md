@@ -14,12 +14,12 @@ MCP tools can use the new routes.
 
 | Harness | Install with | What you get |
 |---|---|---|
-| Claude Code | `--harness claude` | The mod: quotes arrive as a `Ⓗ 网页选区` chip in the prompt box, plus `/md`, `/md-locate`, `html_locate` and `html_status` |
+| Claude Code | `--harness claude` | The mod: quotes arrive as a `Ⓗ Selection` chip in the prompt box, plus `/html`, `/html-locate`, `html_locate` and `html_status` |
 | Codex CLI and desktop | `--harness codex` | The four MCP tools (`html_open`, `html_locate`, `html_status`, `html_selection`), configured in `~/.codex/config.toml` or `$CODEX_HOME/config.toml` |
 | Antigravity | `--harness antigravity` | The four MCP tools, configured in `~/.gemini/config/mcp_config.json` in Antigravity 2.36 |
 | T3 Code | Set up the provider that runs the thread | Codex threads load the server from the provider's Codex home. For Claude threads, register the MCP server with that Claude Code provider. |
 
-In a T3 Code Claude thread with the Claude Code mod installed, `/md <file>` opens
+In a T3 Code Claude thread with the Claude Code mod installed, `/html <file>` opens
 the editor in the thread's preview browser. Clicking a file in T3's Files panel
 still opens T3's own preview: T3 Code has no setting to send a file type to
 another editor.
@@ -42,12 +42,12 @@ server's environment.
 
 ## Use the MCP tools
 
-1. Ask the agent to open a Markdown file with `html_open`. Open the returned
+1. Ask the agent to open an HTML file with `html_open`. Open the returned
    link in the harness's browser pane or in your browser. The bridge starts
    on the first tool call and stays available to other local sessions.
 2. Select a passage in the editor and press `⌘L`. Outside Claude Code no prompt
    box is connected, so the reference and your instruction are copied to the
-   clipboard, e.g. `‹docs/plan.md:12-14› Tighten this.` Paste it into the chat;
+   clipboard, e.g. `‹site/index.html:12-14› Make this card red.` Paste it into the chat;
    the agent calls `html_selection` to recover the exact passage.
 3. After the agent edits the file, `html_locate` jumps to the change in an open
    editor. Use `html_status` to check the bridge and connected editors.

@@ -17,22 +17,56 @@ multi-user server and must never be exposed beyond `127.0.0.1`.
   there and send it as the header.
 - Mutating calls also require `x-righthtml: 1`, which forces a CORS preflight
   that the server never answers for other origins.
-- Only `.md`, `.markdown`, `.mdx` and `.txt` files can be opened and saved as
-  documents. Images (`/api/asset`) have a list of their own (`.png`, `.jpg`,
+- Only `.html` and `.htm` files can be opened and saved as documents. Images (`/api/asset`) have a list of their own (`.png`, `.jpg`,
   `.jpeg`, `.gif`, `.webp`, `.svg`, `.avif`). For both, symlinks are resolved
-  first and the target's extension is checked too; a Markdown symlink pointing
+  first and the target's extension is checked too; an HTML symlink pointing
   at another file type is refused.
 - Image responses (`/api/asset`) carry
   `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`
   and `nosniff`, and SVG is served `inline` only after the path checks.
-- Mermaid renders with `securityLevel: 'strict'`, no HTML labels, and the
-  result is displayed as an `<img>` so SVG scripts cannot run.
+- `/api` calls whose `Origin` is `null` (a sandboxed page) or whose
+  `Sec-Fetch-Site` is `cross-site` are refused with 403, whatever credentials
+  they carry. Page navigations to the editor itself are not affected.
+
+## The page being edited runs its own scripts
+
+Unlike RightMD, the document here is a web page, and showing it faithfully means
+running its scripts. They are treated as untrusted:
+
+- The page is served by a second listener, the **preview origin**
+  (`server/preview.mjs`, `127.0.0.1:<RIGHTHTML_PREVIEW_PORT>`, default 4529, any
+  free port if taken). It is read-only (GET/HEAD), sets no cookie, answers no API,
+  and checks `Host`. Its URLs carry a 24-byte random capability made at start:
+  `/<capability>/f/<absolute path>`; anything else is 404.
+- It serves only files under the workspace root or under the folder of an HTML
+  file the editor opened through the authenticated API, after resolving symlinks
+  (a link pointing outside is 404), and only known media types.
+- The editor shows it in `<iframe sandbox="allow-scripts allow-forms
+  allow-modals allow-popups allow-downloads">`, **without `allow-same-origin`**.
+  The page gets an opaque origin: it cannot read the editor's DOM, its
+  `SameSite=Strict` cookie is not sent with the page's requests, and the bridge
+  refuses its `Origin: null` calls anyway. HTML responses carry
+  `Content-Security-Policy: frame-ancestors http://127.0.0.1:* http://localhost:*`.
+- Preview responses send `Access-Control-Allow-Origin: *` so the sandboxed page
+  can load its own fonts and module scripts. Anyone who knows the capability can
+  therefore read the served files from any local page; the capability lives only in
+  the editor's iframe `src` and in the bridge's memory.
+- The editor runtime (`preview-runtime/runtime.js`) is injected into the page and
+  shares its JavaScript realm. A hostile page can therefore send the editor the
+  same messages the runtime sends. The editor treats them as requests about **that
+  one file**: an "edit" message can only change the open file's content (and is
+  saved like a keystroke you typed, so it shows as unsaved/saved and can be
+  reverted with the conflict bar or source mode); a "quote" message only opens the
+  quote popover, which you must confirm before anything reaches the chat. The page
+  cannot choose another file, call the bridge, or send to the chat by itself.
+- The `data-rh-loc` attributes and the runtime exist only in the served copy; the
+  file on disk is never instrumented.
 
 ## How a browser gets in
 
 A browser page cannot read the token file. The bridge serves the editor's own
 files to anyone on loopback, but its `/api` only to a page that holds its
-session cookie, `mir_<port>=<token>`, `HttpOnly`, `SameSite=Strict`, `Path=/`.
+session cookie, `rh_<port>=<token>`, `HttpOnly`, `SameSite=Strict`, `Path=/`.
 The cookie value is the token itself. A page talking to the bridge directly gets
 it in one of three ways; the Preview relay (below) has a cookie of its own.
 
@@ -63,7 +97,7 @@ it in one of three ways; the Preview relay (below) has a cookie of its own.
    - Someone who sees the address bar (a screenshot, a screen share, a shoulder)
      learns a ticket. On this machine, within those 5 minutes and before anyone
      else uses it, it lets one browser in with the full session cookie: the same
-     access as the token, to every Markdown and text file the user can read or
+     access as the token, to every HTML file the user can read or
      write. They cannot use it from another machine (the bridge listens on
      loopback only and checks `Host`), after it expires or has been used, or as
      the token for API calls; and the address bar never shows the token itself.
@@ -84,7 +118,7 @@ When Claude Desktop's Preview starts the editor's launch configuration
 4527) while the bridge holds 4527, that process serves the editor on its port
 as a relay (`server/relay.mjs`) and holds no files or token of its own:
 
-- Its cookie is `mir_<relay port>`, `HttpOnly`, `SameSite=Strict`, `Path=/`, and
+- Its cookie is `rh_<relay port>`, `HttpOnly`, `SameSite=Strict`, `Path=/`, and
   its value is 24 random bytes the relay makes at start and keeps in memory. It
   is not the bridge's token and is no credential for the bridge.
 - It gives that cookie out once: to the first cookieless document load of `/`
@@ -95,41 +129,6 @@ as a relay (`server/relay.mjs`) and holds no files or token of its own:
   `/api` requests that carry its cookie, to the bridge on `127.0.0.1`, with the
   bridge's token (read from its `~/.righthtml/token-<port>`) in place of the cookie. The bridge's
   `Set-Cookie` headers are dropped on the way back.
-
-## Upgrades: stopping a bridge of an earlier name
-
-RightHTML was called MarkItRight (0.2) and EditInClaude (0.1). A bridge started
-under one of those names can still hold port 4527 after an upgrade, and it
-answers only its own token header, so nothing current can use it. The bridge,
-the MCP adapter and the installers ask such a process to exit
-(`server/legacy-bridge.mjs`), and only when all of these hold:
-
-- the earlier product's token file (`~/.markitright/token-<port>`, or
-  `~/.claude/edit-in-claude/token-<port>`) is a regular file, not a link, owned by
-  this user and at most 512 bytes;
-- the service on `127.0.0.1:<port>` refuses `/api/health` without a token (401),
-  and accepts it with that file's token under the earlier header, naming a pid;
-- that pid is not 1, this process or its parent, and the system (`lsof`, else
-  `ss`) reports it as the only process of this user listening on
-  `127.0.0.1:<port>`;
-- its command line runs a bridge script (`…index.mjs`), and `ps` reports its
-  start time;
-- right before the signal it is still the only listener and has the same start
-  time (so a reused pid is not hit).
-
-Then it gets `SIGTERM`, never `SIGKILL`, and the caller waits up to 4 seconds for
-the port to be free (then looks once more). When the system cannot answer any of
-these questions, nothing is signaled. This happens when the bridge finds its port
-taken at start, when the MCP adapter finds a bridge that refuses the current
-token, and when an installer runs. The installer then removes the earlier name's
-token files, except one for a port that something other than the current bridge
-still holds after the takeover failed: that file is the only key to the bridge
-still running there, so it is kept for the next try.
-
-A bridge of the current name is never signaled: after an upgrade within RightHTML,
-the running bridge keeps serving until its session ends. An install never removes
-an earlier version's files (see below), so a bridge started from one keeps its
-editor files.
 
 ## What the installer writes
 
@@ -171,18 +170,23 @@ that fixes it.
   on `localhost`, the browser also sends it to any other service you open on
   `localhost:<other port>`, which could then use it against the bridge. Treat
   other local web services in the same browser profile as trusted, or use a
-  separate profile for them.
+  separate profile for them. The preview origin is such a port: it ignores the
+  cookie, and the sandboxed page never gets to send it.
 - The open-link ticket and the Preview window are bearer credentials for a
   short time, as described above. Anyone with local access who obtains one in
   time gets a full session.
 - The workspace root is whatever the mod passes as the session `cwd`, or
   `RIGHTHTML_ROOT`. It is also the base for relative paths, but an absolute path
-  is used as given: an authenticated caller can open any `.md` / `.txt` file the
+  is used as given: an authenticated caller can open any `.html` / `.htm` file the
   user can read or write, inside the root or not. The token, not the root, is
   the boundary.
-- The bridge never executes file content. Markdown is rendered by the editor
-  with Mermaid's strict security level and HTML labels disabled; raw HTML in a
-  document is not executed as script.
+- The bridge never executes file content; the browser does, inside the sandbox
+  above. Opening an HTML file in RightHTML gives its scripts the same network
+  access they would have in a normal browser tab (they can fetch the internet),
+  but no access to the editor, the bridge or your other files.
+- A page script can rewrite its own file through forged edit messages while it is
+  open in edit mode (see above). Don't open files you don't trust to modify
+  themselves; the change is visible as an ordinary edit.
 
 ## Reporting
 

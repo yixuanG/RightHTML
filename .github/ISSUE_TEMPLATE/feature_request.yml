@@ -20,7 +20,7 @@ body:
       label: Area
       options:
         - Editor UI
-        - Markdown fidelity / save behavior
+        - HTML fidelity / save behavior
         - Quote delivery
         - Claude Code mod (commands, pane, tools)
         - HTTP API

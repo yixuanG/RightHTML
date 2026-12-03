@@ -1,118 +1,121 @@
 # Architecture
 
-Three layers, one machine, no cloud:
+One machine, no cloud. The bridge, installer and harness integrations come from
+[RightMD](https://github.com/yixuanG/RightMD); the HTML editing parts are new.
 
 ```
-┌─────────────── Claude Code ──────────────┐      ┌───────────── MCP harness ─────────────┐
-│  mod/ starts the bridge, polls for      │      │  adapters/mcp/ starts the bridge,   │
-│  quotes and puts them in the composer   ├──┬───┤  opens files and resolves references │
-└──────────────────────────────────────────┘  │   └──────────────────────────────────────┘
-                                              │
-                ┌─────────────────────────────┘
-                │ HTTP + SSE, 127.0.0.1:4527, session token
-┌───────────────▼──────────────────────────┐      ┌──────────────────────────────────┐
-│  server/                                 │      │  web/ (Vite + Milkdown Crepe)    │
-│    · serves web/dist                     │◄────►│    · WYSIWYG editor, tabs,       │
-│    · reads/writes .md with hash checks   │ HTTP │      outline, Mermaid, LaTeX     │
-│    · watches files, pushes SSE events    │      │    · quote popover (⌘L)          │
-│    · stores quotes and delivery state    │      │    · locate highlight            │
-└──────────────────────────────────────────┘      └──────────────────────────────────┘
+┌──────── Claude Code ────────┐      ┌──────── MCP harnesses ────────┐
+│ mod/ starts the bridge,     │      │ adapters/mcp/ starts the bridge,│
+│ polls quotes into the box   ├──┬───┤ opens files, resolves references│
+└─────────────────────────────┘  │   └────────────────────────────────┘
+                                 │ HTTP + SSE, token
+┌────────────────────────────────▼──────────────┐
+│ server/  bridge 127.0.0.1:4527                │
+│  · serves web/dist (the editor shell)          │
+│  · hash-checked read/write of .html, watching  │
+│  · quote queue, locate events (SSE)            │
+│ server/preview.mjs  preview origin :4529       │
+│  · read-only, no cookie, capability URL        │
+│  · page instrumented by html-core + runtime    │
+└───────────────┬───────────────────────────────┘
+                │
+┌───────────────▼──────── editor shell (web/) ───────────────────────┐
+│ tabs · quote popover · CodeMirror source mode · conflict bar       │
+│ app.text = the file's source, the only model                       │
+│ ┌──────── <iframe sandbox="allow-scripts"> (preview origin) ─────┐ │
+│ │ the page, with data-rh-loc on every element                    │ │
+│ │ preview-runtime/runtime.js: hover, select, edit, flash  ◄──────┼─┼─ postMessage
+│ └────────────────────────────────────────────────────────────────┘ │
+└────────────────────────────────────────────────────────────────────┘
 ```
 
-## The three flows worth knowing
+## The idea: source offsets, not a document model
 
-**1. Selection quote → chat.**
-The editor `POST /api/quote` with the selected Markdown, its heading and line
-range. The mod polls `GET /api/quotes` and puts a short reference
-(`‹path:lines›`) plus the instruction in the prompt box (`mode: insert`) or
-submits it (`mode: send`); the `<selection_quote …>` block is attached as
-context when the prompt carrying the reference is sent.
-If the desktop composer refuses, the quote is parked and rides along with the
-next prompt as context. Delivered quotes are acknowledged with
-`POST /api/quotes/ack`. Without a composer, the editor copies a reference to
-paste into chat. The MCP adapter retrieves the stored passage by reference.
+Page builders import HTML into their own model and export it again, which rewrites
+the file. RightHTML never does. `html-core` parses the source with parse5
+(`sourceCodeLocationInfo`), which follows the same HTML parsing algorithm as the
+browser, so the tree it sees is the tree the page starts with. Every element
+written in the source is identified by **`loc`**, the offset of its start tag.
 
-**2. Editing a file without losing other people's changes.**
-Every read returns `hash`. Every write sends the `baseHash` it started from.
-The server re-checks the hash under a per-path lock and answers `409` with the
-disk content if someone else wrote first. The editor then shows a diff bar:
-take the disk version, or overwrite. Untouched blocks are written back
-byte-for-byte by `web/src/preserve.js`; only edited blocks are re-serialized.
+- **Instrument** (`instrument`): the copy served to the iframe gets
+  ` data-rh-loc="<loc>"` inserted into each start tag (before `/>` only when that
+  slash really closes the tag), plus the runtime `<script>` right after `<head>`.
+  The parsed tree of the copy equals the original's apart from the attribute;
+  `scripts/corpus.mjs` checks this on real files.
+- **Edit** (`applyEdit`): a change names a `loc` and replaces a byte range in
+  the original text: an element's content, or one attribute. Nothing outside the
+  range is touched.
+- **Content from the page** (`serializeItems`): after an in-place edit the
+  runtime sends the element's new children as items: text, an original child
+  element by `loc` (copied byte for byte, or rebuilt from its own items if its
+  text changed), or a new inline element (`br`, `b`, `a` …; anything else is
+  unwrapped). Changed text is re-spelled against the original (`respell`): the
+  unchanged prefix and suffix keep their raw spelling (`&amp;`, `&nbsp;`, line
+  breaks), only the changed middle is escaped, minimally.
+- **Guards**: `isContiguous` (the element's children sit in the source in
+  order and cover its content — false where the parser moved nodes, e.g. text
+  after `</body>` or foster-parented table content) and `textEditable`
+  (contiguous, text plus inline elements only). The shell asks before letting the
+  runtime start an edit.
 
-**3. Jump back from the chat.**
-The mod or MCP adapter calls `POST /api/locate` with `{ path, text }` or `{ path, lines }`.
-The server broadcasts an SSE `locate` event; the editor matches the excerpt
-block by block, or maps the line range through the preserver's block table,
-scrolls, and flashes the passage.
+## The flows
 
-## Server modules
+**1. Select and edit in place.** A click in the page selects the element under
+the pointer; the runtime reports its `loc`, label and a CSS selector, and the shell
+shows the source lines. A double-click (or `Enter`) asks the shell; if the element
+is text-editable the runtime makes it `contenteditable="plaintext-only"`. `Enter`
+or blur commits: the runtime sends items, the shell applies them to `app.text`
+with `applyEdit`, then tells the runtime how far later `loc`s moved (`reloc`) and
+hands it the instrumented new content of the element. Autosave sends the whole
+text with `PUT /api/file` and `baseHash`, as in RightMD.
 
-| File | Responsibility |
-|---|---|
-| `server/index.mjs` | CLI entry: listen, token file, attach/relay on EADDRINUSE |
-| `server/config.mjs` | bridge runtime settings and limits |
-| `server/product.mjs` | shared product slug, config directory, environment and HTTP names, and the earlier names |
-| `server/legacy-bridge.mjs` | stops a bridge still running under an earlier product name |
-| `server/app.mjs` | request pipeline: static files, token handshake, auth, routes |
-| `server/routes.mjs` | the HTTP API as a table — add a route here |
-| `server/store.mjs` | quote history, delivery state, recent files, locks, SSE clients |
-| `server/auth.mjs` | per-run session token, cookie, token file, single-use browser tickets |
-| `server/http.mjs` | send/body/guard/static helpers |
-| `server/paths.mjs` | path resolution, extension allowlist, symlink rules |
-| `server/files.mjs` | read + conflict-checked write |
-| `server/watch.mjs` | fs.watch debouncing and SSE broadcast |
-| `server/relay.mjs` | Desktop Preview port relay with its own cookie |
-| `server/workspace.mjs` | shared workspace ownership check |
+**2. Quote to chat.** `⌘L` in the page (forwarded by the runtime), the toolbar
+button, or `⌘L` in source mode. An element quote carries the element's exact
+source and line range; a text quote narrows the lines to where the words sit; an
+element that a script drew (no `loc`) carries its rendered HTML and a selector.
+From there the queue, the mod and the MCP adapter work as in RightMD.
 
-## MCP adapter and installer
+**3. Jump back.** `POST /api/locate` with `lines`, `selector` or `text` → SSE →
+the shell finds the element (lines through `elementAtLines`, text first in the
+rendered page, then in the source) and asks the runtime to scroll and flash it.
 
-| File | Responsibility |
-|---|---|
-| `adapters/mcp/server.mjs` | newline-delimited JSON-RPC and MCP version negotiation |
-| `adapters/mcp/bridge.mjs` | lazy bridge launch and authenticated HTTP requests |
-| `adapters/mcp/tools.mjs` | editor tools, schemas, and selection formatting |
-| `scripts/install.mjs` | harness detection and config updates |
-| `scripts/codex-config.mjs` | targeted Codex TOML edits that preserve surrounding bytes |
-| `scripts/antigravity-config.mjs` | targeted Antigravity JSON edits that keep the file's layout |
-| `scripts/legacy-runtime.mjs` | carries settings over from earlier runtime folders, then removes them |
+**4. External changes.** The watcher's SSE event reloads the iframe and restores
+the scroll position; with unsaved local edits the conflict bar appears instead.
 
-See [harness setup](docs/harnesses.md) for configuration paths.
+## Modes
 
-## Web modules
+- **Edit** (default): the runtime registers capture listeners on `window` before
+  any page script runs, and stops pointer, click, touch, submit and key events
+  from reaching the page's own handlers (text selection by dragging still works;
+  links don't navigate).
+- **Interact** (`⌘E`): events pass through; the page works normally.
+- **Source**: CodeMirror on `app.text`. Leaving it reloads the preview if the
+  text changed and selects the element under the cursor.
 
-| File | Responsibility |
-|---|---|
-| `web/src/main.js` | boot |
-| `web/src/app.js` | builds `ctx` and wires features together |
-| `web/src/state.js` | the shared `app` object (open file, hash, dirty flag, tabs) |
-| `web/src/api.js` | fetch wrapper, preview-cookie claim, auth-loss banner |
-| `web/src/editor.js` | Crepe lifecycle, preserve bridge, highlight plugin |
-| `web/src/files.js` | open/save/autosave, conflict handling |
-| `web/src/events.js` | SSE: external edits, open, locate |
-| `web/src/tabs.js`, `outline.js`, `source.js`, `quote.js`, `locate.js`, `picker.js`, `empty.js`, `banner.js`, `shell.js`, `keys.js` | one feature each |
-| `web/src/preserve.js` | byte-preserving writeback |
-| `web/src/mermaid.js` | Mermaid block preview |
-
-Features never import each other. `app.js` passes the same `ctx` object to every
-factory, so `files.js` can call `ctx.tabs.add(file)` without a dependency edge.
-
-## Mod modules
+## Modules
 
 | File | Responsibility |
 |---|---|
-| `mod/hooks/register.tsx` | everything the session sees: commands, pane, tools, quote delivery |
-| `mod/types/index.d.ts` | atom shapes |
-| `mod/.claude-plugin/plugin.json` | manifest |
-
-`register.tsx` resolves the server at runtime (`RIGHTHTML_SERVER`, else
-`~/.righthtml/config.json`, written by `npm run install-mod`) so a
-checkout can live anywhere.
+| `html-core/index.mjs` | parse, index, instrument, applyEdit, serializeItems, respell, line helpers |
+| `server/preview.mjs` | the preview origin: capability URLs, allowed folders, instrumentation, media types |
+| `server/http.mjs` | Host guard, write header, and the opaque/cross-site origin refusal for `/api` |
+| `server/routes.mjs` | the HTTP API (as in RightMD; `/api/file` also returns `preview`, `/api/locate` takes `selector`) |
+| `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit, quote, locate |
+| `web/src/editor.js` | iframe lifecycle, message handling, applying edits |
+| `web/src/source.js` | CodeMirror source mode |
+| `web/src/quote.js`, `locate.js`, `outline.js` | quote popover, jump back, heading outline |
+| `web/src/files.js`, `events.js`, `banner.js`, `tabs.js`, `picker.js` | open/save/conflicts, SSE, tabs, quick open (from RightMD) |
+| `mod/hooks/register.tsx` | Claude Code: `/html`, `/html-locate`, chips, tools, desktop links |
+| `adapters/mcp/` | MCP server: `html_open`, `html_locate`, `html_status`, `html_selection` |
+| `scripts/install.mjs` & co. | harness detection and config edits |
+| `scripts/corpus.mjs` | byte-exact round-trip check over a folder of real HTML |
+| `scripts/smoke.mjs` | headless Chrome end-to-end check |
 
 ## Adding things
 
-- **New endpoint** → add one entry to `routes`. It runs after auth automatically.
-- **New editor feature** → new file under `web/src/`, one `createX(ctx)` factory,
-  one line in `app.js`. Import shared helpers directly; reach other features
-  through `ctx`.
+- **New edit kind** (an attribute panel, image swap): add an op to `applyEdit`
+  with a test in `test/html-core.test.mjs`, a message in the runtime, and a
+  handler in `web/src/editor.js` that applies it and sends `reloc`.
+- **New endpoint** → one entry in `server/routes.mjs`.
 - **New mod command** → `on('command.run', { command: 'x' }, …)` in
   `register.tsx`, plus a test in `register.test.tsx`.
