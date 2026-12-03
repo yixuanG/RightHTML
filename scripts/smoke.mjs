@@ -351,6 +351,39 @@ async function main() {
       check(await evalTop(`document.querySelector('#source .cm-content').textContent`) === created, 'undo cannot copy the previous file into a new document')
     }
 
+    // 8b. an edit typed in source mode shows in the preview when switching back
+    if (await evalTop(`!document.querySelector('#source').hidden`)) await evalTop(`document.querySelector('#btn-source').click()`)
+    await fetch(`http://127.0.0.1:${PORT}/api/current`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-righthtml': '1', 'x-righthtml-token': TOKEN }, body: JSON.stringify({ path: file }) })
+    await waitFor(() => evalTop(`document.querySelector('#fname').textContent === 'page.html' && document.querySelector('#source').hidden`), 'back on page.html in preview')
+    await waitFor(() => evalPage(`document.readyState === 'complete' && !!document.querySelector('section h2')`), 'page.html preview ready')
+    await evalTop(`document.querySelector('#btn-source').click()`)
+    await waitFor(() => evalTop(`!!document.querySelector('#source .cm-content') && !document.querySelector('#source').hidden`), 'source shown again')
+    await evalTop(`document.querySelector('#source .cm-content').focus()`)
+    await send('Input.insertText', { text: 'ZZQ' })
+    await sleep(200)
+    await evalTop(`document.querySelector('#btn-source').click()`)
+    await waitFor(() => evalPage(`document.body.textContent.includes('ZZQ')`), 'preview shows the source edit', 6000).then(
+      () => check(true, 'a source-mode edit shows in the preview after switching back'),
+      () => check(false, 'a source-mode edit shows in the preview after switching back'),
+    )
+    await waitFor(async () => (await fs.readFile(file, 'utf8')).includes('ZZQ'), 'source edit saved', 4000).catch(() => null)
+    await sleep(800)
+
+    // 8c. a visual edit being typed survives an external change (conflict, not reload)
+    await waitFor(() => evalPage(`!!document.querySelector('ul li')`), 'page ready for draft test')
+    await click(await pointOf('ul li'), 2)
+    await waitFor(() => evalPage(`document.querySelector('ul li').isContentEditable`), 'draft edit started')
+    await send('Input.insertText', { text: 'DRAFT ' })
+    await sleep(200)
+    const onDisk = await fs.readFile(file, 'utf8')
+    await fs.writeFile(file, onDisk.replace('</body>', '<!-- outside -->\n</body>'))
+    await waitFor(() => evalTop(`!document.querySelector('#banner').hidden`), 'conflict bar for the draft', 5000).then(
+      () => check(true, 'an external change while typing shows a conflict instead of reloading'),
+      () => check(false, 'an external change while typing shows a conflict instead of reloading'),
+    )
+    check(await evalPage(`(document.querySelector('ul li')?.textContent || '').includes('DRAFT')`).catch(() => false), 'the typed draft is still in the page')
+    await key('Escape')
+
     const realErrors = errors.filter((e) => !/Failed to fetch|ERR_|net::|blocked|CORS/i.test(e))
     check(realErrors.length === 0, `no script errors${realErrors.length ? `: ${realErrors.join(' | ')}` : ''}`)
   } finally {

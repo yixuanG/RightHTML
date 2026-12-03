@@ -62,7 +62,11 @@ export function createEditor(ctx) {
     frame = f
   }
 
+  let activeEdit = null
+
   async function mount(text, path, file = {}) {
+    activeEdit = null
+    app.pageDraft = false
     app.text = text
     app.previewUrl = file.preview || null
     lastY = 0
@@ -78,6 +82,8 @@ export function createEditor(ctx) {
   // The file changed under us (an agent edit, or a conflict resolved): show the
   // new page where the person was reading.
   function replace(text, { keepScroll = true } = {}) {
+    activeEdit = null
+    app.pageDraft = false
     app.text = text
     if (!app.previewUrl) return
     restoreY = keepScroll ? lastY : 0
@@ -89,7 +95,8 @@ export function createEditor(ctx) {
   }
 
   const output = () => ({ text: app.text ?? '' })
-  const hasLocalEdits = () => !app.loading && app.path != null && app.text !== app.savedText
+  // A visual edit still being typed counts too: an external change must not reload it away.
+  const hasLocalEdits = () => !app.loading && app.path != null && (app.text !== app.savedText || app.pageDraft)
 
   function setMode(mode) {
     app.mode = mode === 'interact' ? 'interact' : 'edit'
@@ -164,14 +171,28 @@ export function createEditor(ctx) {
       case 'edit-request': {
         const info = describeLoc(m.loc)
         if (app.readOnly) toast(t('file.readOnly'), 'err')
-        else if (info?.editable) send('edit-begin', { loc: m.loc })
+        else if (info?.editable) {
+          // one begin, one commit: a commit for any other element is ignored
+          activeEdit = m.loc
+          send('edit-begin', { loc: m.loc })
+        }
         else toast(t('edit.notText'))
         break
       }
       case 'edit-denied':
         toast(t('edit.generated'))
         break
+      case 'edit-dirty':
+        if (m.loc === activeEdit) app.pageDraft = true
+        break
+      case 'edit-cancel':
+        if (m.loc === activeEdit) activeEdit = null
+        app.pageDraft = false
+        break
       case 'edit-commit':
+        if (m.loc !== activeEdit) break
+        activeEdit = null
+        app.pageDraft = false
         commit(m.loc, m.items)
         break
       case 'quote':

@@ -225,7 +225,15 @@
     s.addRange(r)
     el.addEventListener('blur', onBlur)
     el.addEventListener('keydown', onEditKey)
+    el.addEventListener('input', onEditInput)
     repaint()
+  }
+  // tell the shell a draft exists, once per edit, so an external change does not reload it away
+  function onEditInput() {
+    if (editing && !editing.dirty) {
+      editing.dirty = true
+      post('edit-dirty', { loc: editing.loc })
+    }
   }
   function onBlur() {
     // a blur caused by the shell taking focus (e.g. the quote popover) commits too
@@ -244,6 +252,7 @@
     const { el } = editing
     el.removeEventListener('blur', onBlur)
     el.removeEventListener('keydown', onEditKey)
+    el.removeEventListener('input', onEditInput)
     el.removeAttribute('contenteditable')
     const s = getSelection()
     if (s && el.contains(s.anchorNode)) s.removeAllRanges()

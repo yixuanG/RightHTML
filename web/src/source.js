@@ -104,7 +104,8 @@ export function createSource(ctx) {
       const head = view && sourceOffset(view.state.doc, view.state.selection.main.head, lineStarts(app.text))
       if (editedHere) {
         editedHere = false
-        ctx.editor.refreshPreview()
+        // the preview reads the file from disk: write the source edits first
+        void Promise.resolve(ctx.files.save({ quiet: true })).catch(() => {}).finally(() => ctx.editor.refreshPreview())
       }
       if (head != null && app.text) {
         const e = elementAtRange(ctx.editor.indexFor().index, head, head)
