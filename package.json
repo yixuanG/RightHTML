@@ -1,0 +1,70 @@
+{
+  "name": "righthtml",
+  "version": "0.3.0",
+  "description": "WYSIWYG Markdown side editor for coding agents: point at a passage, the agent edits it, you see it live",
+  "license": "MIT",
+  "author": "Yixuan Guo",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yixuanG/righthtml.git"
+  },
+  "homepage": "https://github.com/yixuanG/righthtml#readme",
+  "bugs": {
+    "url": "https://github.com/yixuanG/righthtml/issues"
+  },
+  "bin": {
+    "righthtml": "bin/righthtml.mjs"
+  },
+  "files": [
+    "server",
+    "adapters",
+    "bin",
+    "scripts",
+    "!scripts/smoke.mjs",
+    "web/dist",
+    "mod",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    ".claude-plugin/marketplace.json",
+    "!**/*.test.*"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "keywords": [
+    "markdown",
+    "editor",
+    "wysiwyg",
+    "agent",
+    "mcp",
+    "claude-code",
+    "codex",
+    "local-first",
+    "claude",
+    "antigravity",
+    "side-editor"
+  ],
+  "scripts": {
+    "dev": "vite web",
+    "build": "vite build web",
+    "start": "node server/index.mjs",
+    "install-mod": "node scripts/install-mod.mjs",
+    "install-harness": "node scripts/install.mjs",
+    "mcp": "node adapters/mcp/server.mjs",
+    "test": "node --test server/*.test.mjs test/*.test.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "check": "npm run build && npm test",
+    "demo": "node demo/build.mjs",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@codemirror/theme-one-dark": "^6.1.3",
+    "@milkdown/crepe": "^7.23.0",
+    "@milkdown/kit": "^7.23.0",
+    "mermaid": "^12.3.0",
+    "vite": "^8.3.8"
+  }
+}

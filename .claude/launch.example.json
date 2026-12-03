@@ -1,0 +1,21 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "md-editor",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server/index.mjs", "--keep-alive"],
+      "port": 4527
+    },
+    {
+      "name": "md-editor-test",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server/index.mjs"],
+      "env": {
+        "RIGHTHTML_PORT": "4519",
+        "RIGHTHTML_ROOT": "/tmp/righthtml-test"
+      },
+      "port": 4519
+    }
+  ]
+}

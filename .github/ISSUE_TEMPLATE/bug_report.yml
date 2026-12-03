@@ -1,0 +1,39 @@
+name: Bug report
+description: Something in the editor, the server or the mod is not working
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+      placeholder: |
+        1. Opened docs/plan.md
+        2. Selected a paragraph and pressed ⌘L
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Server output, browser console errors, or the RightHTML pane text.
+      render: shell
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "Output of `node -v`, `npm -v`, and the commit you are on (`git rev-parse --short HEAD`)."
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where does it happen
+      options:
+        - Desktop right pane (Preview)
+        - Browser tab
+        - Claude Code chat / mod commands
+        - Not sure
+    validations:
+      required: true

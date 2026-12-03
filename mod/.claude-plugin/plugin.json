@@ -1,0 +1,10 @@
+{
+  "name": "righthtml",
+  "version": "0.3.0",
+  "description": "Edit Markdown right inside Claude Code: a live WYSIWYG side pane, quote a selection plus an instruction into the chat, jump back to every edit",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Yixuan Guo"
+  },
+  "license": "MIT"
+}

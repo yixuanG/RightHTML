@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest a change to the editor, the server API or the mod
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do that is awkward or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: A possible shape
+      description: Sketch the interaction or the API. Rough is fine.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Editor UI
+        - Markdown fidelity / save behavior
+        - Quote delivery
+        - Claude Code mod (commands, pane, tools)
+        - HTTP API
+        - Docs / tooling
+    validations:
+      required: true

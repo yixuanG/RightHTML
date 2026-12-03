@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RightHTML</title>
+    <script>
+      // Same keys and rules as src/prefs.js; runs before the stylesheet paints.
+      ;(function () {
+        var d = document.documentElement
+        var p = {}
+        var h = ''
+        try {
+          var saved = localStorage.getItem('mir-prefs')
+          var legacy = localStorage.getItem('eic-prefs')
+          if (legacy !== null) {
+            if (saved === null) {
+              saved = legacy
+              localStorage.setItem('mir-prefs', saved)
+            }
+            localStorage.removeItem('eic-prefs')
+          }
+          p = JSON.parse(saved || '{}') || {}
+        } catch (e) {}
+        try {
+          h = new URLSearchParams(location.search).get('harness') || ''
+          if (h) sessionStorage.setItem('mir-harness', h)
+          else h = sessionStorage.getItem('mir-harness') || ''
+        } catch (e) {}
+        h = h.toLowerCase()
+        var s = p.scheme
+        if (s !== 'neutral' && s !== 'claude' && s !== 'codex')
+          s = h.indexOf('claude') === 0 ? 'claude' : h.indexOf('codex') === 0 ? 'codex' : 'neutral'
+        d.dataset.size = p.size === 'small' || p.size === 'large' ? p.size : 'medium'
+        d.dataset.width = p.width === 'wide' || p.width === 'full' ? p.width : 'standard'
+        d.dataset.scheme = s
+        d.dataset.theme =
+          p.theme === 'light' || p.theme === 'dark' ? p.theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      })()
+    </script>
+  </head>
+  <body>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
