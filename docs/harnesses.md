@@ -14,7 +14,7 @@ MCP tools can use the new routes.
 
 | Harness | Install with | What you get |
 |---|---|---|
-| Claude Code | `--harness claude` | The mod: quotes arrive as a `Ⓣ 文字选区` chip in the prompt box, plus `/md`, `/md-locate`, `html_locate` and `html_status` |
+| Claude Code | `--harness claude` | The mod: quotes arrive as a `Ⓗ 网页选区` chip in the prompt box, plus `/md`, `/md-locate`, `html_locate` and `html_status` |
 | Codex CLI and desktop | `--harness codex` | The four MCP tools (`html_open`, `html_locate`, `html_status`, `html_selection`), configured in `~/.codex/config.toml` or `$CODEX_HOME/config.toml` |
 | Antigravity | `--harness antigravity` | The four MCP tools, configured in `~/.gemini/config/mcp_config.json` in Antigravity 2.36 |
 | T3 Code | Set up the provider that runs the thread | Codex threads load the server from the provider's Codex home. For Claude threads, register the MCP server with that Claude Code provider. |

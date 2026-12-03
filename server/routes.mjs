@@ -48,6 +48,11 @@ function selectionRoot(root = getRoot()) {
   return path.resolve(root)
 }
 
+// A new file starts as a small valid page, so there is something to click and edit.
+const escapeHtml = (v) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const newPage = (name) =>
+  `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${escapeHtml(name)}</title>\n</head>\n<body>\n<h1>${escapeHtml(name)}</h1>\n<p>Start writing here.</p>\n</body>\n</html>\n`
+
 export const routes = [
   {
     method: 'POST',
@@ -131,7 +136,7 @@ export const routes = [
         const target = await resolveFilePath(abs, true)
         await fsp.mkdir(path.dirname(target), { recursive: true })
         try {
-          await fsp.writeFile(target, '', { encoding: 'utf8', flag: 'wx' })
+          await fsp.writeFile(target, newPage(path.basename(abs).replace(/\.html?$/i, '')), { encoding: 'utf8', flag: 'wx' })
         } catch (e) {
           if (e.code !== 'EEXIST') throw e
           // Appeared between the check and the create: keep what is there.
@@ -329,7 +334,8 @@ export const routes = [
       const b = await body()
       const abs = resolvePath(b.path)
       const text = typeof b.text === 'string' ? b.text.trim() : ''
-      if (!text && !b.lines) throw httpError(400, 'text or lines required')
+      const selector = typeof b.selector === 'string' && b.selector.trim().length <= 500 ? b.selector.trim() : ''
+      if (!text && !b.lines && !selector) throw httpError(400, 'text, lines or selector required')
       if (b.lines != null) {
         const m = String(b.lines).match(/^(\d+)(?:-(\d+))?$/)
         const first = Number(m?.[1])
@@ -345,7 +351,7 @@ export const routes = [
       }
       // Sent together with the open above: an editor switching files may miss a locate
       // that comes in a later request. `editors`: open editor pages it reached.
-      const editors = broadcast({ type: 'locate', path: abs, text: String(b.text || ''), lines: b.lines })
+      const editors = broadcast({ type: 'locate', path: abs, text: String(b.text || ''), lines: b.lines, selector: selector || undefined })
       return send(res, 200, { ok: true, path: abs, rel: rel(abs), editors })
     },
   },

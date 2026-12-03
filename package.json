@@ -1,17 +1,17 @@
 {
   "name": "righthtml",
-  "version": "0.3.0",
-  "description": "WYSIWYG Markdown side editor for coding agents: point at a passage, the agent edits it, you see it live",
+  "version": "0.1.0",
+  "description": "WYSIWYG HTML side editor for coding agents: click an element, edit text in place or quote it to the agent, see every edit live in the page",
   "license": "MIT",
   "author": "Yixuan Guo",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yixuanG/righthtml.git"
+    "url": "git+https://github.com/yixuanG/RightHTML.git"
   },
-  "homepage": "https://github.com/yixuanG/righthtml#readme",
+  "homepage": "https://github.com/yixuanG/RightHTML#readme",
   "bugs": {
-    "url": "https://github.com/yixuanG/righthtml/issues"
+    "url": "https://github.com/yixuanG/RightHTML/issues"
   },
   "bin": {
     "righthtml": "bin/righthtml.mjs"
@@ -37,9 +37,10 @@
     "node": ">=22.12.0"
   },
   "keywords": [
-    "markdown",
+    "html",
     "editor",
     "wysiwyg",
+    "visual-editor",
     "agent",
     "mcp",
     "claude-code",
@@ -47,7 +48,8 @@
     "local-first",
     "claude",
     "antigravity",
-    "side-editor"
+    "side-editor",
+    "live-preview"
   ],
   "scripts": {
     "dev": "vite web",

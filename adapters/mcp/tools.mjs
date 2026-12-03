@@ -5,17 +5,18 @@ import { holdsRoot } from '../../server/workspace.mjs'
 import { ensureBridge, origin } from './bridge.mjs'
 
 export const instructions = [
-  'Use html_open to open the side Markdown editor.',
-  'When the user’s message contains a selection reference like ‹docs/plan.md:12-14›, including a reference labeled Ⓣ 文字选区 or Ⓣ Selection, call html_selection with that ref to retrieve the exact passage.',
+  'Use html_open to open the side HTML editor (a live page preview where the user can click elements, edit text in place, and quote elements to you).',
+  'When the user’s message contains a selection reference like ‹site/index.html:12-14›, including a reference labeled Ⓗ 网页选区 or Ⓗ Selection, call html_selection with that ref to retrieve the exact passage.',
   'If the label has no visible reference, call html_selection without a ref and use the pending passage that matches the user’s request.',
-  'After editing a Markdown file the user has open, call html_locate with the changed excerpt or line range so they can see the change.',
+  'Quotes carry the element\'s source markup and line range; a selector attribute appears when the element was drawn by a page script and has no source of its own.',
+  'After editing an HTML file the user has open, call html_locate with the changed line range, a CSS selector, or visible text so they can see the change.',
 ].join(' ')
 
 const string = (description) => ({ type: 'string', description, minLength: 1 })
 export const tools = [
   {
     name: 'html_open',
-    description: 'Bring the editor to this workspace and open a Markdown file or the editor itself. Returns a browser link.',
+    description: 'Bring the editor to this workspace and open an HTML file (.html or .htm) or the editor itself. Returns a browser link.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -28,12 +29,13 @@ export const tools = [
   },
   {
     name: 'html_locate',
-    description: 'Show and highlight a passage in the editor. Provide a verbatim text excerpt, a line range, or both.',
+    description: 'Show and flash an element in the editor\'s page preview. Provide a line range in the source, a CSS selector, visible text, or several.',
     inputSchema: {
       type: 'object',
       properties: {
         path: string('An absolute or workspace-relative path.'),
-        text: { type: 'string', description: 'Verbatim excerpt.' },
+        text: { type: 'string', description: 'Visible text on the page, or a verbatim source excerpt.' },
+        selector: string('A CSS selector for the element, e.g. "main > section:nth-of-type(2) h2".'),
         lines: string('Line or range, e.g. "12" or "12-14".'),
       },
       required: ['path'],
@@ -51,7 +53,7 @@ export const tools = [
     inputSchema: {
       type: 'object',
       properties: {
-        ref: string('The quoted reference, e.g. ‹docs/plan.md:12-14›.'),
+        ref: string('The quoted reference, e.g. ‹site/index.html:12-14›.'),
         take: { type: 'boolean', default: true, description: 'Set false to peek at pending selections without marking them delivered.' },
       },
       additionalProperties: false,
@@ -95,10 +97,10 @@ async function open(request, { path: file, line, create }) {
   return result(`${url}\nOpen this URL in the harness’s built-in browser or preview pane if available. Otherwise, show the link to the user.`)
 }
 
-async function locate(request, { path: file, text, lines }) {
+async function locate(request, { path: file, text, lines, selector }) {
   const state = await getState(request)
   if (!holdsRoot(ROOT, state.root)) throw new Error(`The editor is in use in ${state.root}. Ask the user before moving it here with html_open.`)
-  const target = await request('/api/locate', { path: workspacePath(file), text, lines })
+  const target = await request('/api/locate', { path: workspacePath(file), text, lines, selector })
   return result(`Shown in the editor: ${target.rel}`)
 }
 
@@ -121,7 +123,7 @@ function formatQuote(quote) {
 
 async function selection(request, { ref, take = true }) {
   if (ref) {
-    const bare = ref.trim().replace(/^Ⓣ\s*(?:文字选区|Selection)\s*:?\s*/i, '')
+    const bare = ref.trim().replace(/^Ⓗ\s*(?:网页选区|Selection)\s*:?\s*/i, '')
     const wrapped = bare.startsWith('‹') && bare.endsWith('›')
     const reference = wrapped ? bare : (bare.match(/‹[^›]+›/)?.[0] ?? (bare && `‹${bare}›`))
     if (reference) {

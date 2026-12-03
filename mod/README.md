@@ -15,8 +15,8 @@ model (the `<selection_quote>` block, tool results) is English either way.
 | Part | What it does |
 |---|---|
 | Local server | Starts `server/index.mjs` at session start (listens on 127.0.0.1:4527 only); the workspace root is the session's working directory |
-| Quote delivery | Reads the quote queue every 600ms. If the prompt box accepts it, a chip `Ⓣ Selection 1` (`Ⓣ 文字选区 1` in Chinese; the lowest number not already in the box) and the instruction are written in; if the desktop box refuses, the quote rides along with your next message as context |
-| Chips | Painted as a pill; a key that cuts into one deletes the whole chip. A chip is known by its number: `Ⓣ Selection 2` and `Ⓣ 文字选区 2` are the same chip in either language, and a bare label (as earlier builds and 0.2 wrote the first chip) is chip 1. See "Chip rules" below |
+| Quote delivery | Reads the quote queue every 600ms. If the prompt box accepts it, a chip `Ⓗ Selection 1` (`Ⓗ 网页选区 1` in Chinese; the lowest number not already in the box) and the instruction are written in; if the desktop box refuses, the quote rides along with your next message as context |
+| Chips | Painted as a pill; a key that cuts into one deletes the whole chip. A chip is known by its number: `Ⓗ Selection 2` and `Ⓗ 网页选区 2` are the same chip in either language, and a bare label (as earlier builds and 0.2 wrote the first chip) is chip 1. See "Chip rules" below |
 | Band above the prompt | Lists the chips in the box. In the terminal, one line each: file, lines, passage, "⌖ Locate", ✕. On Desktop, hovering a chip opens a card with the file name, the passage, "⌖ Locate" (scroll the editor to the passage and flash it) and "✕ Remove" (drop the quote) |
 | Default Markdown editor on Desktop | On Claude Desktop the editor is the right-hand pane's Markdown editor, shown in the app's built-in browser: a click on a `.md` link in a reply, `/md`, and Claude showing a `.md` file in the file pane all open it there (at the linked line). Other file links in those replies still open in the app's file pane, and so does a `.md` file while the editor cannot be reached |
 | Right-pane preview (`md-editor`) | Optional: starts `md-editor` in Claude Desktop's right Preview pane from a launch configuration, attaches to the 4527 bridge and completes local session auth |
@@ -34,7 +34,7 @@ model (the `<selection_quote>` block, tool results) is English either way.
 The prompt box gets a chip and the instruction:
 
 ```
-Ⓣ Selection 1 your instruction
+Ⓗ Selection 1 your instruction
 ```
 
 The quote is kept in session state (`staged`) and attached as context by the
@@ -54,14 +54,14 @@ the selected text
 One tokenizer (`chipTokens` in `mod/hooks/register.tsx`) reads the chips of a
 draft for painting, numbering, removal and the submit alike:
 
-- A chip is a label (`Ⓣ Selection` or `Ⓣ 文字选区`), then optionally one space
+- A chip is a label (`Ⓗ Selection` or `Ⓗ 网页选区`), then optionally one space
   and a number (`1`, `2`, … with no leading zero).
-- The number must not run on into a digit or an ASCII letter: `Ⓣ Selection 1a`
+- The number must not run on into a digit or an ASCII letter: `Ⓗ Selection 1a`
   is no chip at all. A label followed directly by an ASCII letter or digit is no
-  chip either (`Ⓣ Selections`, `Ⓣ Selection9`). Chinese text may follow a chip
+  chip either (`Ⓗ Selections`, `Ⓗ Selection9`). Chinese text may follow a chip
   directly.
 - A label with no number is chip 1, unless a space and a digit follow it
-  (`Ⓣ Selection 0` is no chip).
+  (`Ⓗ Selection 0` is no chip).
 - A chip is known by its number. A staged quote is kept under its number, so a
   new chip 1 replaces whatever was staged as 1 in either language, and at submit a
   number with no live quote behind it attaches nothing (the text goes as typed).

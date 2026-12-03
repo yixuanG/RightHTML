@@ -13,7 +13,7 @@ const toolRow = {
   props: {
     tool_use_id: 'markdown-write',
     tool: 'Write',
-    input: { file_path: '/workspace/设计 方案.md' },
+    input: { file_path: '/workspace/设计 方案.html' },
     isRunning: false,
     isErrored: false,
     isInterrupted: false,
@@ -106,7 +106,7 @@ test('successful Markdown writes add a desktop button that opens the file in the
 
   const row = await $.ui.mount(toolRow)
   expect(await row.find({ type: 'Text', text: 'Original tool output' })).toBeTruthy()
-  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('Open in the Markdown editor on the right')
+  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('Open in the HTML editor on the right')
   await row.press({ key: 'open-in-editor' })
   const url = opened(calls)
   expect(url?.hostname).toBe('localhost')
@@ -128,22 +128,22 @@ test('a Markdown file linked from a desktop reply opens in the right-hand editor
   })
   await start($)
   const text =
-    'See [plan](docs/plan.md:12) and [a.ts](src/a.ts:3), `[code](x.md)`, ![pic](i.md), [web](https://example.com/README.md) and [notes](<~/设计 方案.md>).'
+    'See [plan](docs/plan.html:12) and [a.ts](src/a.ts:3), `[code](x.html)`, ![pic](i.html), [web](https://example.com/README.html) and [notes](<~/设计 方案.html>).'
   const reply = { plugin: 'righthtml', surface: 'desktop', component: 'AssistantMessage', requestId: 'm1' } as const
   const block = await $.ui.mount({ ...reply, props: { text, isFirstOfReply: true } })
   const md = await block.find({ type: 'Markdown', key: 'reply' })
-  const plan = 'file:///workspace/docs/plan.md#L12'
+  const plan = 'file:///workspace/docs/plan.html#L12'
   const code = 'file:///workspace/src/a.ts#L3'
-  const notes = 'file:///home/me/%E8%AE%BE%E8%AE%A1%20%E6%96%B9%E6%A1%88.md'
+  const notes = 'file:///home/me/%E8%AE%BE%E8%AE%A1%20%E6%96%B9%E6%A1%88.html'
   expect(md?.props.text).toBe(
-    `See [plan](${plan}) and [a.ts](${code}), \`[code](x.md)\`, ![pic](i.md), [web](https://example.com/README.md) and [notes](${notes}).`,
+    `See [plan](${plan}) and [a.ts](${code}), \`[code](x.html)\`, ![pic](i.html), [web](https://example.com/README.html) and [notes](${notes}).`,
   )
   expect(md?.props.pressableLinks).toEqual([plan, code, notes])
 
   await block.press({ key: 'reply', link: { href: plan } })
   // At a line, one locate both switches the editor and points at the line.
   expect(posted.filter((p) => p.path === '/api/current')).toEqual([])
-  expect(posted.find((p) => p.path === '/api/locate')?.body).toEqual({ path: '/workspace/docs/plan.md', text: '', lines: '12' })
+  expect(posted.find((p) => p.path === '/api/locate')?.body).toEqual({ path: '/workspace/docs/plan.html', text: '', lines: '12' })
   expect(opened(calls)?.searchParams.get('lines')).toBe('12')
   expect(calls.at(-1)).toEqual({ server: 'ccd_view', tool: 'show_pane', args: { pane: 'preview' } })
 
@@ -166,29 +166,29 @@ test('a live editor tab is brought to the front; a stale one is reloaded', async
   const { calls, bridge, start } = desktopMocks(on, { tabs: [tab], editors: 0 })
   await start($)
   const md = (args: string) =>
-    $.command.run({ command: 'md', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
-  await md('docs/a.md')
+    $.command.run({ command: 'html', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  await md('docs/a.html')
   expect(calls.map((c) => c.tool)).toEqual(['tabs_context', 'navigate', 'show_pane'])
   expect(calls[1]?.args.tabId).toBe('t1')
 
   calls.length = 0
   bridge.editors = 1
-  const r = await md('docs/b.md')
+  const r = await md('docs/b.html')
   expect(calls.map((c) => c.tool)).toEqual(['tabs_context', 'tabs_select', 'show_pane'])
-  expect(r.text).toBe('Opened docs/b.md in the editor on the right')
+  expect(r.text).toBe('Opened docs/b.html in the editor on the right')
 })
 
 test('in T3 Code, /md opens the editor in the thread preview browser', async ($, on) => {
   const { calls, start } = desktopMocks(on, { t3: true })
   await start($)
-  const r = await $.command.run({ command: 'md', args: 'docs/a.md', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
-  expect(r.text).toBe('Opened docs/a.md in the editor on the right')
+  const r = await $.command.run({ command: 'html', args: 'docs/a.html', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  expect(r.text).toBe('Opened docs/a.html in the editor on the right')
   const open = calls.at(-1)
   expect(open?.server).toBe('t3-code')
   expect(open?.tool).toBe('preview_open')
   expect(open?.args.open).toBe(true)
   const url = new URL(String(open?.args.url))
-  expect(url.searchParams.get('file')).toBe('/workspace/docs/a.md')
+  expect(url.searchParams.get('file')).toBe('/workspace/docs/a.html')
   expect(url.searchParams.get('t')).toBe('test-token')
 })
 
@@ -200,37 +200,37 @@ test('Claude showing a Markdown file in the file pane gets the editor instead', 
   await start($)
   const show = (path: string) => $.tool.call({ tool: 'mcp__ccd_view__show_pane', tool_use_id: `show-${path}`, pane: 'file', path, line: 4 })
 
-  const r = await show('docs/plan.md')
-  expect(r.result).toBe('Opened docs/plan.md in RightHTML, the Markdown editor docked in the right-hand pane, at line 4.')
+  const r = await show('docs/plan.html')
+  expect(r.result).toBe('Opened docs/plan.html in RightHTML, the HTML editor docked in the right-hand pane, at line 4.')
   expect(opened(calls)?.searchParams.get('lines')).toBe('4')
 
   expect((await show('src/a.ts')).result).toBe('the app file pane')
   // Another session's folder holds the editor: not Claude's call to move it.
   status = upStatus({ elsewhere: true })
-  expect((await show('docs/plan.md')).result).toBe('the app file pane')
+  expect((await show('docs/plan.html')).result).toBe('the app file pane')
 })
 
 test('file links parse to absolute paths and lines, and survive the round trip', () => {
   const cwd = '/workspace/app'
-  expect(linkTarget('docs/plan.md:12-14', cwd, '/home/me')).toEqual({ path: '/workspace/app/docs/plan.md', lines: '12-14' })
-  expect(linkTarget('../README.md#L7', cwd, '/home/me')).toEqual({ path: '/workspace/README.md', lines: '7' })
-  expect(linkTarget('<my notes.md>', cwd, '/home/me')).toEqual({ path: '/workspace/app/my notes.md', lines: undefined })
-  expect(linkTarget('file:///tmp/a%20b.md', cwd, '/home/me')).toEqual({ path: '/tmp/a b.md', lines: undefined })
-  expect(linkTarget('~/x.md', cwd, '/home/me')).toEqual({ path: '/home/me/x.md', lines: undefined })
-  expect(linkTarget('README.md#usage', cwd, '/home/me')).toEqual({ path: '/workspace/app/README.md', lines: undefined })
-  for (const web of ['https://github.com/a/b/README.md', 'mailto:a@b.c', '#heading']) expect(linkTarget(web, cwd, '')).toBe(null)
+  expect(linkTarget('docs/plan.html:12-14', cwd, '/home/me')).toEqual({ path: '/workspace/app/docs/plan.html', lines: '12-14' })
+  expect(linkTarget('../README.html#L7', cwd, '/home/me')).toEqual({ path: '/workspace/README.html', lines: '7' })
+  expect(linkTarget('<my notes.html>', cwd, '/home/me')).toEqual({ path: '/workspace/app/my notes.html', lines: undefined })
+  expect(linkTarget('file:///tmp/a%20b.html', cwd, '/home/me')).toEqual({ path: '/tmp/a b.html', lines: undefined })
+  expect(linkTarget('~/x.html', cwd, '/home/me')).toEqual({ path: '/home/me/x.html', lines: undefined })
+  expect(linkTarget('README.html#usage', cwd, '/home/me')).toEqual({ path: '/workspace/app/README.html', lines: undefined })
+  for (const web of ['https://github.com/a/b/README.html', 'mailto:a@b.c', '#heading']) expect(linkTarget(web, cwd, '')).toBe(null)
 
-  const target = { path: "/w/设计 (v2) #1's.md", lines: '3-4' }
+  const target = { path: "/w/设计 (v2) #1's.html", lines: '3-4' }
   const href = fileHref(target)
-  expect(href).toBe('file:///w/%E8%AE%BE%E8%AE%A1%20%28v2%29%20%231%27s.md#L3-4')
+  expect(href).toBe('file:///w/%E8%AE%BE%E8%AE%A1%20%28v2%29%20%231%27s.html#L3-4')
   expect(new URL(href).href).toBe(href)
   expect(fromFileHref(href)).toEqual(target)
 })
 
 test('replies link Markdown only outside code, and keep blocks without it', () => {
-  const fenced = 'Before\n```md\n[a](a.md)\n```\nafter'
+  const fenced = 'Before\n```md\n[a](a.html)\n```\nafter'
   expect(rewriteLinks(fenced, '/w', '')).toBe(null)
-  expect(rewriteLinks('[[x]](a.md "Title")', '/w', '')).toEqual({ text: '[[x]](file:///w/a.md "Title")', hrefs: ['file:///w/a.md'] })
+  expect(rewriteLinks('[[x]](a.html "Title")', '/w', '')).toEqual({ text: '[[x]](file:///w/a.html "Title")', hrefs: ['file:///w/a.html'] })
   expect(rewriteLinks('[`register.tsx`](src/register.tsx) only', '/w', '')).toBe(null)
 })
 
@@ -264,32 +264,6 @@ test('the bridge is found beside the mod, else from the config, with no setup st
   expect(await findLaunch()).toHaveProperty('error')
 })
 
-test('legacy launch environment works and the new names take precedence', async ($, on) => {
-  machine(on, {
-    env: {
-      EDIT_IN_CLAUDE_SERVER: '/legacy/server.mjs',
-      EDIT_IN_CLAUDE_NODE: '/legacy/node',
-      RIGHTHTML_NODE: '/current/node',
-    },
-  })
-  const result = await $.tool.run({ tool: 'mcp__righthtml__html_status', tool_use_id: 'status' })
-  expect(JSON.parse(String(result.result)).launch).toEqual({ server: '/legacy/server.mjs', node: '/current/node' })
-})
-
-test('MarkItRight launch environment comes before EditInClaude and after RightHTML', async ($, on) => {
-  machine(on, {
-    env: {
-      EDIT_IN_CLAUDE_SERVER: '/oldest/server.mjs',
-      EDIT_IN_CLAUDE_NODE: '/oldest/node',
-      MARKITRIGHT_SERVER: '/older/server.mjs',
-      MARKITRIGHT_NODE: '/older/node',
-      RIGHTHTML_SERVER: '/current/server.mjs',
-    },
-  })
-  const result = await $.tool.run({ tool: 'mcp__righthtml__html_status', tool_use_id: 'status' })
-  expect(JSON.parse(String(result.result)).launch).toEqual({ server: '/current/server.mjs', node: '/older/node' })
-})
-
 test('the server runs on Node 22.12 or newer', () => {
   expect(nodeOk('22.12.0')).toBe(true)
   expect(nodeOk('v24.22.3\n')).toBe(true)
@@ -304,13 +278,13 @@ test('the JSON a desktop tool answers with is read past the prose after it', () 
 })
 
 test('locate accepts a quoted path with a line range or excerpt', () => {
-  expect(parseLocate('"docs/设计 方案.md":12-14', '')).toEqual({ path: 'docs/设计 方案.md', text: '', lines: '12-14' })
-  expect(parseLocate('"docs/设计 方案.md" 引用原文', '')).toEqual({ path: 'docs/设计 方案.md', text: '引用原文', lines: undefined })
+  expect(parseLocate('"docs/设计 方案.html":12-14', '')).toEqual({ path: 'docs/设计 方案.html', text: '', lines: '12-14' })
+  expect(parseLocate('"docs/设计 方案.html" 引用原文', '')).toEqual({ path: 'docs/设计 方案.html', text: '引用原文', lines: undefined })
 })
 
 test('a refused direct send stays queued and is acknowledged after the next typed prompt', async ($, on) => {
   const clock = mock.clock(on)
-  const quote = { id: 1, source: 'sample.md', text: 'selected passage', prompt: 'Tighten this', lines: '12', mode: 'send' }
+  const quote = { id: 1, source: 'sample.html', text: 'selected passage', prompt: 'Tighten this', lines: '12', mode: 'send' }
   let waiting = true
   let attachments: readonly string[] = []
   let typed = false
@@ -323,7 +297,7 @@ test('a refused direct send stays queued and is acknowledged after the next type
     const pathname = new URL(e.url).pathname
     let result: unknown = { ok: true }
     if (pathname === '/api/quotes') result = { quotes: waiting ? [quote] : [] }
-    if (pathname === '/api/state') result = { root: '/', current: '/sample.md', currentRel: 'sample.md' }
+    if (pathname === '/api/state') result = { root: '/', current: '/sample.html', currentRel: 'sample.html' }
     if (pathname === '/api/quotes/ack') waiting = false
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
   })
@@ -339,7 +313,7 @@ test('a refused direct send stays queued and is acknowledged after the next type
   typed = true
   await $.prompt.submit({ text: 'Use this selection.', wait: false, origin: { kind: 'composer' } })
   await clock.settle()
-  expect(attachments).toEqual(['<selection_quote source="sample.md" lines="12">\nselected passage\n</selection_quote>\nTighten this'])
+  expect(attachments).toEqual(['<selection_quote source="sample.html" lines="12">\nselected passage\n</selection_quote>\nTighten this'])
   expect(waiting).toBe(false)
 })
 
@@ -353,9 +327,9 @@ test('html_locate tool forwards top-level path and text arguments to /api/locate
     }
     return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
   })
-  const res = await $.tool.run({ tool: 'mcp__righthtml__html_locate', tool_use_id: 'locate-1', path: 'mod/README.md', text: 'Mermaid 图表' })
-  expect(res).toEqual({ result: 'shown in the editor: mod/README.md' })
-  expect(located).toEqual({ path: 'mod/README.md', text: 'Mermaid 图表' })
+  const res = await $.tool.run({ tool: 'mcp__righthtml__html_locate', tool_use_id: 'locate-1', path: 'mod/README.html', text: 'Mermaid 图表' })
+  expect(res).toEqual({ result: 'shown in the editor: mod/README.html' })
+  expect(located).toEqual({ path: 'mod/README.html', text: 'Mermaid 图表' })
 })
 
 test('a quote is a numbered chip label in the box, from 1, in either language', () => {
@@ -368,13 +342,13 @@ test('a quote is a numbered chip label in the box, from 1, in either language', 
     expect(quoteRef([label, `${label} 2`], lang)).toBe(`${label} 3`)
     expect(quoteRef([`${label} 2`], lang)).toBe(`${label} 1`)
   }
-  expect(CHIP_LABELS).toEqual({ en: 'Ⓣ Selection', zh: 'Ⓣ 文字选区' })
+  expect(CHIP_LABELS).toEqual({ en: 'Ⓗ Selection', zh: 'Ⓗ 网页选区' })
   // a number taken under the other label is taken
-  expect(quoteRef(['Ⓣ 文字选区'], 'en')).toBe('Ⓣ Selection 2')
-  expect(quoteRef(['Ⓣ Selection 1', 'Ⓣ 文字选区 2'], 'zh')).toBe('Ⓣ 文字选区 3')
+  expect(quoteRef(['Ⓗ 网页选区'], 'en')).toBe('Ⓗ Selection 2')
+  expect(quoteRef(['Ⓗ Selection 1', 'Ⓗ 网页选区 2'], 'zh')).toBe('Ⓗ 网页选区 3')
   expect([
-    chipNumber('Ⓣ Selection'), chipNumber('Ⓣ Selection 1'), chipNumber('Ⓣ 文字选区 12'), chipNumber('Ⓣ Selection 0'),
-    chipNumber('Ⓣ Selection 01'), chipNumber('Ⓣ Selection 1a'), chipNumber('Ⓣ Selections'), chipNumber('note'),
+    chipNumber('Ⓗ Selection'), chipNumber('Ⓗ Selection 1'), chipNumber('Ⓗ 网页选区 12'), chipNumber('Ⓗ Selection 0'),
+    chipNumber('Ⓗ Selection 01'), chipNumber('Ⓗ Selection 1a'), chipNumber('Ⓗ Selections'), chipNumber('note'),
   ]).toEqual([1, 1, 12, 0, 0, 0, 0, 0])
 })
 
@@ -399,8 +373,8 @@ test('one tokenizer: a label, then optionally a space and a number that runs on 
     expect(at(`(${label} 2).`)).toEqual([[`${label} 2`, 2, 1, L + 3]])
   }
   // both spellings, any order
-  expect(at('Ⓣ Selection 2\nⓉ 文字选区 1 Ⓣ Selection')).toEqual([
-    ['Ⓣ Selection 2', 2, 0, 13], ['Ⓣ 文字选区 1', 1, 14, 22], ['Ⓣ Selection', 1, 23, 34],
+  expect(at('Ⓗ Selection 2\nⒽ 网页选区 1 Ⓗ Selection')).toEqual([
+    ['Ⓗ Selection 2', 2, 0, 13], ['Ⓗ 网页选区 1', 1, 14, 22], ['Ⓗ Selection', 1, 23, 34],
   ])
 })
 
@@ -421,17 +395,17 @@ test('English with no locale, Chinese from a zh locale, and the editor’s own s
   on('state.get', () => upStatus())
   await start($)
   // LC_ALL comes before LANG
-  expect(registered.md).toBe(STRINGS.zh.mdCommand)
-  const md = (args: string) => $.command.run({ command: 'md', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  expect(registered.html).toBe(STRINGS.zh.mdCommand)
+  const md = (args: string) => $.command.run({ command: 'html', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
   await clock.advance(600)
-  expect((await md('docs/a.md')).text).toBe('已在右侧编辑器打开 docs/a.md')
+  expect((await md('docs/a.html')).text).toBe('已在右侧编辑器打开 docs/a.html')
   // English picked in the editor's settings
   bridge.lang = 'en'
   await clock.advance(600)
-  expect((await md('docs/a.md')).text).toBe('Opened docs/a.md in the editor on the right')
+  expect((await md('docs/a.html')).text).toBe('Opened docs/a.html in the editor on the right')
   bridge.lang = null
   await clock.advance(600)
-  expect((await md('docs/a.md')).text).toBe('已在右侧编辑器打开 docs/a.md')
+  expect((await md('docs/a.html')).text).toBe('已在右侧编辑器打开 docs/a.html')
 })
 
 test('Chinese picked in the editor reaches the Desktop button and the band', async ($, on) => {
@@ -440,28 +414,28 @@ test('Chinese picked in the editor reaches the Desktop button and the band', asy
   await start($)
   await clock.advance(600)
   const row = await $.ui.mount(toolRow)
-  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('在右侧 Markdown 编辑器打开')
+  expect((await row.find({ type: 'Button', key: 'open-in-editor' }))?.text).toBe('在右侧 HTML 编辑器打开')
   await row.unmount()
 })
 
 test('chips are found where they stand, by number', () => {
-  const refs = ['Ⓣ 文字选区', 'Ⓣ 文字选区 2']
-  const text = 'Ⓣ 文字选区 2 对照 Ⓣ 文字选区 改'
+  const refs = ['Ⓗ 网页选区', 'Ⓗ 网页选区 2']
+  const text = 'Ⓗ 网页选区 2 对照 Ⓗ 网页选区 改'
   expect(chipSpans(text, refs)).toEqual([
-    { ref: 'Ⓣ 文字选区 2', n: 2, start: 0, end: 8 },
-    { ref: 'Ⓣ 文字选区', n: 1, start: 12, end: 18 },
+    { ref: 'Ⓗ 网页选区 2', n: 2, start: 0, end: 8 },
+    { ref: 'Ⓗ 网页选区', n: 1, start: 12, end: 18 },
   ])
   // numbers do as well as labels, and either spelling is the same chip
   expect(chipSpans(text, [1, 2])).toEqual(chipSpans(text, refs))
-  expect(chipSpans('Ⓣ Selection 2 Ⓣ Selection 1', ['Ⓣ 文字选区 1']).map((c) => c.ref)).toEqual(['Ⓣ Selection 1'])
+  expect(chipSpans('Ⓗ Selection 2 Ⓗ Selection 1', ['Ⓗ 网页选区 1']).map((c) => c.ref)).toEqual(['Ⓗ Selection 1'])
   // only the second chip is staged: the first label alone is not it
-  expect(chipSpans('Ⓣ 文字选区 2 改', ['Ⓣ 文字选区 2']).map((c) => c.ref)).toEqual(['Ⓣ 文字选区 2'])
-  expect(chipSpans('Ⓣ 文字选区 23', ['Ⓣ 文字选区 2'])).toEqual([])
+  expect(chipSpans('Ⓗ 网页选区 2 改', ['Ⓗ 网页选区 2']).map((c) => c.ref)).toEqual(['Ⓗ 网页选区 2'])
+  expect(chipSpans('Ⓗ 网页选区 23', ['Ⓗ 网页选区 2'])).toEqual([])
   expect(chipSpans('no chip here', refs)).toEqual([])
 })
 
 test('a chip is painted as a pill: padded, tinted, with the draft untouched', () => {
-  const runs = chipRuns('改 Ⓣ 文字选区 这里', ['Ⓣ 文字选区'])
+  const runs = chipRuns('改 Ⓗ 网页选区 这里', ['Ⓗ 网页选区'])
   expect(runs.map((r) => [r.start, r.end, r.virtualText ?? ''])).toEqual([
     [2, 2, ' '],
     [2, 8, ''],
@@ -471,8 +445,8 @@ test('a chip is painted as a pill: padded, tinted, with the draft untouched', ()
 })
 
 test('a deletion that cuts into a chip takes the whole chip', () => {
-  const refs = ['Ⓣ 文字选区']
-  const text = 'a Ⓣ 文字选区 b'
+  const refs = ['Ⓗ 网页选区']
+  const text = 'a Ⓗ 网页选区 b'
   expect(deleteWhole(text, 7, 8, refs)).toEqual({ start: 2, end: 8 }) // Backspace at its end
   expect(deleteWhole(text, 2, 3, refs)).toEqual({ start: 2, end: 8 }) // Delete at its start
   expect(deleteWhole(text, 0, 1, refs)).toBe(null) // outside
@@ -481,12 +455,12 @@ test('a deletion that cuts into a chip takes the whole chip', () => {
 })
 
 test('a new chip starts its own line when text stands before the cursor', () => {
-  const chip = 'Ⓣ 文字选区 3 '
+  const chip = 'Ⓗ 网页选区 3 '
   // empty or blank box: where the cursor is
   expect(placeChip('', 0, chip)).toEqual({ draft: chip, cursor: chip.length })
   expect(placeChip('  ', 2, chip)).toEqual({ draft: `  ${chip}`, cursor: 2 + chip.length })
   // after text: a line break, and no trailing space left on the line above
-  const one = 'Ⓣ 文字选区 2 some instruction'
+  const one = 'Ⓗ 网页选区 2 some instruction'
   for (const before of [one, `${one} `, `${one} \t `]) {
     expect(placeChip(before, before.length, chip)).toEqual({ draft: `${one}\n${chip}`, cursor: one.length + 1 + chip.length })
   }
@@ -500,7 +474,7 @@ test('a new chip starts its own line when text stands before the cursor', () => 
 })
 
 test('a new chip in a CRLF draft gets a CRLF line break', () => {
-  const chip = 'Ⓣ 文字选区 2 '
+  const chip = 'Ⓗ 网页选区 2 '
   const draft = 'first line\r\nsecond line'
   expect(placeChip(draft, draft.length, chip)).toEqual({ draft: `${draft}\r\n${chip}`, cursor: draft.length + 2 + chip.length })
   // the draft's break also when the cursor stands before its first one
@@ -510,27 +484,27 @@ test('a new chip in a CRLF draft gets a CRLF line break', () => {
 })
 
 test('removing a chip alone on its line leaves no empty line', () => {
-  const refs = ['Ⓣ 文字选区 2', 'Ⓣ 文字选区 3']
+  const refs = ['Ⓗ 网页选区 2', 'Ⓗ 网页选区 3']
   const drop = (text: string, ref: string) => dropChip(text, chipSpans(text, refs).find((c) => c.ref === ref)!)
-  const two = 'Ⓣ 文字选区 2 some instruction'
-  expect(drop(`${two}\nⓉ 文字选区 3 `, 'Ⓣ 文字选区 3')).toEqual({ text: two, cursor: two.length })
-  expect(drop(`${two}\nⓉ 文字选区 3\nmore`, 'Ⓣ 文字选区 3')).toEqual({ text: `${two}\nmore`, cursor: two.length })
-  expect(drop('Ⓣ 文字选区 2 \nⓉ 文字选区 3 next', 'Ⓣ 文字选区 2')).toEqual({ text: 'Ⓣ 文字选区 3 next', cursor: 0 })
-  expect(drop('Ⓣ 文字选区 2 ', 'Ⓣ 文字选区 2')).toEqual({ text: '', cursor: 0 })
+  const two = 'Ⓗ 网页选区 2 some instruction'
+  expect(drop(`${two}\nⒽ 网页选区 3 `, 'Ⓗ 网页选区 3')).toEqual({ text: two, cursor: two.length })
+  expect(drop(`${two}\nⒽ 网页选区 3\nmore`, 'Ⓗ 网页选区 3')).toEqual({ text: `${two}\nmore`, cursor: two.length })
+  expect(drop('Ⓗ 网页选区 2 \nⒽ 网页选区 3 next', 'Ⓗ 网页选区 2')).toEqual({ text: 'Ⓗ 网页选区 3 next', cursor: 0 })
+  expect(drop('Ⓗ 网页选区 2 ', 'Ⓗ 网页选区 2')).toEqual({ text: '', cursor: 0 })
   // with an instruction after it, the line stays and keeps the instruction
-  expect(drop(`x\nⓉ 文字选区 3 fix it`, 'Ⓣ 文字选区 3')).toEqual({ text: 'x\nfix it', cursor: 2 })
-  expect(drop('改 Ⓣ 文字选区 3 这里', 'Ⓣ 文字选区 3')).toEqual({ text: '改 这里', cursor: 2 })
+  expect(drop(`x\nⒽ 网页选区 3 fix it`, 'Ⓗ 网页选区 3')).toEqual({ text: 'x\nfix it', cursor: 2 })
+  expect(drop('改 Ⓗ 网页选区 3 这里', 'Ⓗ 网页选区 3')).toEqual({ text: '改 这里', cursor: 2 })
   // a draft with CRLF line breaks loses the whole break, not half of it
-  expect(drop('first line\r\nⓉ 文字选区 2 ', 'Ⓣ 文字选区 2')).toEqual({ text: 'first line', cursor: 10 })
-  expect(drop('Ⓣ 文字选区 2 \r\nⓉ 文字选区 3 next', 'Ⓣ 文字选区 2')).toEqual({ text: 'Ⓣ 文字选区 3 next', cursor: 0 })
-  expect(drop('line1\r\nⓉ 文字选区 2\r\nline3', 'Ⓣ 文字选区 2')).toEqual({ text: 'line1\r\nline3', cursor: 5 })
+  expect(drop('first line\r\nⒽ 网页选区 2 ', 'Ⓗ 网页选区 2')).toEqual({ text: 'first line', cursor: 10 })
+  expect(drop('Ⓗ 网页选区 2 \r\nⒽ 网页选区 3 next', 'Ⓗ 网页选区 2')).toEqual({ text: 'Ⓗ 网页选区 3 next', cursor: 0 })
+  expect(drop('line1\r\nⒽ 网页选区 2\r\nline3', 'Ⓗ 网页选区 2')).toEqual({ text: 'line1\r\nline3', cursor: 5 })
 })
 
 test('a second quote lands on a new line with its chip painted and the cursor after it', async ($, on) => {
   const clock = mock.clock(on)
   const quotes = [
-    { id: 1, source: 'a.md', text: 'one', prompt: 'some instruction', lines: '1', mode: 'insert' },
-    { id: 2, source: 'a.md', text: 'two', prompt: '', lines: '2', mode: 'insert' },
+    { id: 1, source: 'a.html', text: 'one', prompt: 'some instruction', lines: '1', mode: 'insert' },
+    { id: 2, source: 'a.html', text: 'two', prompt: '', lines: '2', mode: 'insert' },
   ]
   let waiting = [quotes[0]]
   let box = ''
@@ -545,7 +519,7 @@ test('a second quote lands on a new line with its chip painted and the cursor af
     const pathname = new URL(e.url).pathname
     let result: unknown = { ok: true }
     if (pathname === '/api/quotes') result = { quotes: waiting }
-    if (pathname === '/api/state') result = { root: '/', current: '/a.md', currentRel: 'a.md' }
+    if (pathname === '/api/state') result = { root: '/', current: '/a.html', currentRel: 'a.html' }
     if (pathname === '/api/quotes/ack') waiting = []
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
   })
@@ -558,21 +532,21 @@ test('a second quote lands on a new line with its chip painted and the cursor af
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(600)
-  expect(box).toBe('Ⓣ Selection 1 some instruction')
+  expect(box).toBe('Ⓗ Selection 1 some instruction')
   box += ' '
   cursor = box.length
   waiting = [quotes[1]]
   await clock.advance(600)
-  expect(box).toBe('Ⓣ Selection 1 some instruction\nⓉ Selection 2 ')
+  expect(box).toBe('Ⓗ Selection 1 some instruction\nⒽ Selection 2 ')
   const last = fills.at(-1)!
   expect(last.cursor).toBe(box.length)
   expect(last.decorations).toEqual(chipRuns(box, [1, 2]))
-  expect(chipSpans(box, [1, 2]).map((c) => box.slice(c.start, c.end))).toEqual(['Ⓣ Selection 1', 'Ⓣ Selection 2'])
+  expect(chipSpans(box, [1, 2]).map((c) => box.slice(c.start, c.end))).toEqual(['Ⓗ Selection 1', 'Ⓗ Selection 2'])
 })
 
 test('an inserted quote shows a reference and is attached when that prompt is sent', async ($, on) => {
   const clock = mock.clock(on)
-  const quote = { id: 7, source: 'README.zh-CN.md', heading: '## 解决什么问题', text: '## 解决什么问题', prompt: '字体不要用仿宋', lines: '13', mode: 'insert' }
+  const quote = { id: 7, source: 'README.zh-CN.html', heading: '## 解决什么问题', text: '## 解决什么问题', prompt: '字体不要用仿宋', lines: '13', mode: 'insert' }
   let waiting = true
   let box = ''
   const sent: (readonly string[])[] = []
@@ -586,7 +560,7 @@ test('an inserted quote shows a reference and is attached when that prompt is se
     let result: unknown = { ok: true }
     if (pathname === '/api/quotes') result = { quotes: waiting ? [quote] : [] }
     // the editor is set to Chinese
-    if (pathname === '/api/state') result = { root: '/', current: '/README.zh-CN.md', currentRel: 'README.zh-CN.md', lang: 'zh' }
+    if (pathname === '/api/state') result = { root: '/', current: '/README.zh-CN.html', currentRel: 'README.zh-CN.html', lang: 'zh' }
     if (pathname === '/api/quotes/ack') waiting = false
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
   })
@@ -601,13 +575,13 @@ test('an inserted quote shows a reference and is attached when that prompt is se
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(600)
-  expect(box).toBe('Ⓣ 文字选区 1 字体不要用仿宋')
+  expect(box).toBe('Ⓗ 网页选区 1 字体不要用仿宋')
   expect(waiting).toBe(false)
 
   await $.prompt.submit({ text: box, wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(sent[0]).toEqual([
-    '<selection_quote source="README.zh-CN.md" heading="## 解决什么问题" lines="13" ref="Ⓣ 文字选区 1">\n## 解决什么问题\n</selection_quote>',
+    '<selection_quote source="README.zh-CN.html" heading="## 解决什么问题" lines="13" ref="Ⓗ 网页选区 1">\n## 解决什么问题\n</selection_quote>',
   ])
 
   // Sent once: the same reference typed again brings nothing along.
@@ -618,7 +592,7 @@ test('an inserted quote shows a reference and is attached when that prompt is se
 
 test('a reference deleted from the prompt leaves its quote out', async ($, on) => {
   const clock = mock.clock(on)
-  const quote = { id: 8, source: 'a.md', text: 'passage', prompt: '', lines: '2', mode: 'insert' }
+  const quote = { id: 8, source: 'a.html', text: 'passage', prompt: '', lines: '2', mode: 'insert' }
   let waiting = true
   const sent: (readonly string[])[] = []
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -630,7 +604,7 @@ test('a reference deleted from the prompt leaves its quote out', async ($, on) =
     const pathname = new URL(e.url).pathname
     let result: unknown = { ok: true }
     if (pathname === '/api/quotes') result = { quotes: waiting ? [quote] : [] }
-    if (pathname === '/api/state') result = { root: '/', current: '/a.md', currentRel: 'a.md' }
+    if (pathname === '/api/state') result = { root: '/', current: '/a.html', currentRel: 'a.html' }
     if (pathname === '/api/quotes/ack') waiting = false
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
   })
@@ -649,7 +623,7 @@ test('a reference deleted from the prompt leaves its quote out', async ($, on) =
 
 test('a direct send carries the whole quote and stages nothing', async ($, on) => {
   const clock = mock.clock(on)
-  const quote = { id: 9, source: 'b.md', text: 'passage', prompt: 'Fix it', lines: '4', mode: 'send' }
+  const quote = { id: 9, source: 'b.html', text: 'passage', prompt: 'Fix it', lines: '4', mode: 'send' }
   let waiting = true
   const sent: { text: string; context: readonly string[] }[] = []
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -661,7 +635,7 @@ test('a direct send carries the whole quote and stages nothing', async ($, on) =
     const pathname = new URL(e.url).pathname
     let result: unknown = { ok: true }
     if (pathname === '/api/quotes') result = { quotes: waiting ? [quote] : [] }
-    if (pathname === '/api/state') result = { root: '/', current: '/b.md', currentRel: 'b.md' }
+    if (pathname === '/api/state') result = { root: '/', current: '/b.html', currentRel: 'b.html' }
     if (pathname === '/api/quotes/ack') waiting = false
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(result) } }
   })
@@ -672,19 +646,19 @@ test('a direct send carries the whole quote and stages nothing', async ($, on) =
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(600)
   expect(waiting).toBe(false)
-  expect(sent[0]?.text).toBe('<selection_quote source="b.md" lines="4">\npassage\n</selection_quote>\nFix it')
+  expect(sent[0]?.text).toBe('<selection_quote source="b.html" lines="4">\npassage\n</selection_quote>\nFix it')
 })
 
 test('an expired staged quote is not attached', async ($, on) => {
   const clock = mock.clock(on)
-  const old = [{ ref: 'Ⓣ 文字选区', quote: 'stale passage', at: Date.now() - 25 * 3600 * 1000 }]
+  const old = [{ ref: 'Ⓗ 网页选区', quote: 'stale passage', at: Date.now() - 25 * 3600 * 1000 }]
   on('state.get', () => ({ value: { version: 1, value: { shape: 'staged-2', value: old } } }))
   let context: readonly string[] = ['unset']
   on('prompt.submit', (_, e) => {
     context = e.context ?? []
     return { text: e.text, context: e.context }
   })
-  await $.prompt.submit({ text: 'Ⓣ 文字选区 inspect', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Ⓗ 网页选区 inspect', wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(context).toEqual([])
 })
@@ -708,9 +682,9 @@ const band = (surface: 'desktop' | 'terminal') =>
   }) as const
 
 test('the band above the prompt shows each chip with its file, passage and a locate button', async ($, on) => {
-  const chip = { ref: 'Ⓣ 文字选区', quote: 'q', at: Date.now(), source: 'docs/1112-方案.md', lines: '12-14', text: '罗列直播间\n第二行' }
+  const chip = { ref: 'Ⓗ 网页选区', quote: 'q', at: Date.now(), source: 'docs/1112-方案.html', lines: '12-14', text: '罗列直播间\n第二行' }
   const posted: Record<string, unknown>[] = []
-  let box = 'Ⓣ 文字选区 这里应该这样改'
+  let box = 'Ⓗ 网页选区 这里应该这样改'
   // session state as a store: seeded with one staged quote, then holding what is written
   const held = new Map<string, { version: number; value: unknown }>([
     ['staged', { version: 1, value: { shape: 'staged-2', value: [chip] } }],
@@ -739,16 +713,16 @@ test('the band above the prompt shows each chip with its file, passage and a loc
   for (const surface of ['desktop', 'terminal'] as const) {
     const row = await $.ui.mount(band(surface))
     // the band shows the mark and the number only
-    expect(await row.find({ type: 'Text', text: ' Ⓣ 1 ' })).toBeTruthy()
-    expect(await row.find({ type: 'Text', text: ' Ⓣ 文字选区 ' })).toBeFalsy()
-    await row.press({ key: 'locate-Ⓣ 文字选区' })
-    expect(posted.at(-1)).toEqual({ path: 'docs/1112-方案.md', text: '罗列直播间\n第二行', lines: '12-14' })
+    expect(await row.find({ type: 'Text', text: ' Ⓗ 1 ' })).toBeTruthy()
+    expect(await row.find({ type: 'Text', text: ' Ⓗ 网页选区 ' })).toBeFalsy()
+    await row.press({ key: 'locate-Ⓗ 网页选区' })
+    expect(posted.at(-1)).toEqual({ path: 'docs/1112-方案.html', text: '罗列直播间\n第二行', lines: '12-14' })
     await row.unmount()
   }
 
   // ✕ drops the quote and takes its chip out of the box
   const row = await $.ui.mount(band('desktop'))
-  await row.press({ key: 'drop-Ⓣ 文字选区' })
+  await row.press({ key: 'drop-Ⓗ 网页选区' })
   expect(box).toBe('这里应该这样改')
   await row.unmount()
 })
@@ -778,9 +752,9 @@ function sessionState(on: On, seed: Record<string, { shape: string; value: unkno
 test('chips staged under the earlier plugin names are carried over once and attached when sent', async ($, on) => {
   const clock = mock.clock(on)
   const now = Date.now()
-  const old = { ref: 'Ⓣ 文字选区 2', quote: '<selection_quote source="a.md" ref="Ⓣ 文字选区 2">\nold passage\n</selection_quote>', at: now - 1000, source: 'a.md', text: 'old passage' }
-  const older = { ref: 'Ⓣ 文字选区 3', quote: '<selection_quote ref="Ⓣ 文字选区 3">\noldest\n</selection_quote>', at: now - 2000 }
-  const expired = { ref: 'Ⓣ 文字选区 4', quote: 'gone', at: now - 25 * 3600 * 1000 }
+  const old = { ref: 'Ⓗ 网页选区 2', quote: '<selection_quote source="a.html" ref="Ⓗ 网页选区 2">\nold passage\n</selection_quote>', at: now - 1000, source: 'a.html', text: 'old passage' }
+  const older = { ref: 'Ⓗ 网页选区 3', quote: '<selection_quote ref="Ⓗ 网页选区 3">\noldest\n</selection_quote>', at: now - 2000 }
+  const expired = { ref: 'Ⓗ 网页选区 4', quote: 'gone', at: now - 25 * 3600 * 1000 }
   const held = sessionState(on, {
     'markitright/staged': { shape: 'staged-2', value: [old, expired] },
     'edit-in-claude/staged': { shape: 'staged-1', value: [older] },
@@ -804,39 +778,39 @@ test('chips staged under the earlier plugin names are carried over once and atta
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.settle()
-  await $.prompt.submit({ text: 'Ⓣ 文字选区 2 and Ⓣ 文字选区 3 and Ⓣ 文字选区 4', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Ⓗ 网页选区 2 and Ⓗ 网页选区 3 and Ⓗ 网页选区 4', wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(sent[0]).toEqual([older.quote, old.quote])
 
   // a second start (a reload) does not bring the sent chips back
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.settle()
-  await $.prompt.submit({ text: 'Ⓣ 文字选区 2', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Ⓗ 网页选区 2', wait: false, origin: { kind: 'composer' } })
   await clock.settle()
   expect(sent[1]).toEqual([])
   expect((held.get('righthtml/carried')?.value as { value: unknown }).value).toBe(true)
 })
 
 test('a draft kept across the upgrade sends its old chip even before the new plugin has started', async ($, on) => {
-  const passage = '<selection_quote source="notes.md" ref="Ⓣ 文字选区">\nquoted passage\n</selection_quote>'
-  sessionState(on, { 'markitright/staged': { shape: 'staged-2', value: [{ ref: 'Ⓣ 文字选区', quote: passage, at: Date.now() }] } })
+  const passage = '<selection_quote source="notes.html" ref="Ⓗ 网页选区">\nquoted passage\n</selection_quote>'
+  sessionState(on, { 'markitright/staged': { shape: 'staged-2', value: [{ ref: 'Ⓗ 网页选区', quote: passage, at: Date.now() }] } })
   const sent: (readonly string[])[] = []
   on('prompt.submit', (_, e) => {
     sent.push(e.context ?? [])
     return { text: e.text, context: e.context }
   })
-  await $.prompt.submit({ text: 'Ⓣ 文字选区 inspect this', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Ⓗ 网页选区 inspect this', wait: false, origin: { kind: 'composer' } })
   expect(sent).toEqual([[passage]])
 })
 
 test('a draft holding both labels submits, paints, numbers and removes every chip, whatever the language', async ($, on) => {
   const clock = mock.clock(on)
   const now = Date.now()
-  const zhChip = { ref: 'Ⓣ 文字选区', quote: '<selection_quote source="a.md" ref="Ⓣ 文字选区">\nfirst\n</selection_quote>', at: now - 2000, source: 'a.md', lines: '3', text: 'first' }
-  const enChip = { ref: 'Ⓣ Selection 2', quote: '<selection_quote source="b.md" ref="Ⓣ Selection 2">\nsecond\n</selection_quote>', at: now - 1000, source: 'b.md', lines: '4-5', text: 'second' }
+  const zhChip = { ref: 'Ⓗ 网页选区', quote: '<selection_quote source="a.html" ref="Ⓗ 网页选区">\nfirst\n</selection_quote>', at: now - 2000, source: 'a.html', lines: '3', text: 'first' }
+  const enChip = { ref: 'Ⓗ Selection 2', quote: '<selection_quote source="b.html" ref="Ⓗ Selection 2">\nsecond\n</selection_quote>', at: now - 1000, source: 'b.html', lines: '4-5', text: 'second' }
   sessionState(on, { 'righthtml/staged': { shape: 'staged-2', value: [zhChip, enChip] } })
-  let box = 'Ⓣ 文字选区 tighten\nⓉ Selection 2 and this'
-  const waiting = [{ id: 3, source: 'c.md', text: 'third', prompt: 'too', lines: '9', mode: 'insert' }]
+  let box = 'Ⓗ 网页选区 tighten\nⒽ Selection 2 and this'
+  const waiting = [{ id: 3, source: 'c.html', text: 'third', prompt: 'too', lines: '9', mode: 'insert' }]
   const sent: (readonly string[])[] = []
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
@@ -864,27 +838,27 @@ test('a draft holding both labels submits, paints, numbers and removes every chi
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(600)
   // the new chip is English and takes the next number free under either label
-  expect(box).toBe('Ⓣ 文字选区 tighten\nⓉ Selection 2 and this\nⓉ Selection 3 too')
-  const refs = ['Ⓣ 文字选区', 'Ⓣ Selection 2', 'Ⓣ Selection 3']
+  expect(box).toBe('Ⓗ 网页选区 tighten\nⒽ Selection 2 and this\nⒽ Selection 3 too')
+  const refs = ['Ⓗ 网页选区', 'Ⓗ Selection 2', 'Ⓗ Selection 3']
   expect(chipSpans(box, refs).map((c) => c.ref)).toEqual(refs)
 
   // the band shows all three, and the Chinese one can be removed from an English session
   const row = await $.ui.mount(band('desktop'))
-  for (const n of [1, 2, 3]) expect(await row.find({ type: 'Text', text: ` Ⓣ ${n} ` })).toBeTruthy()
+  for (const n of [1, 2, 3]) expect(await row.find({ type: 'Text', text: ` Ⓗ ${n} ` })).toBeTruthy()
   expect(await row.find({ type: 'Button', text: '⌖ Locate' })).toBeTruthy()
   expect(await row.find({ type: 'Text', text: 'Lines 4-5' })).toBeTruthy()
-  await row.press({ key: 'drop-Ⓣ 文字选区' })
+  await row.press({ key: 'drop-Ⓗ 网页选区' })
   await row.unmount()
-  expect(box).toBe('tighten\nⓉ Selection 2 and this\nⓉ Selection 3 too')
+  expect(box).toBe('tighten\nⒽ Selection 2 and this\nⒽ Selection 3 too')
 
   await $.prompt.submit({ text: box, wait: false, origin: { kind: 'composer' } })
   await clock.settle()
-  expect(sent[0]).toEqual([enChip.quote, '<selection_quote source="c.md" lines="9" ref="Ⓣ Selection 3">\nthird\n</selection_quote>'])
+  expect(sent[0]).toEqual([enChip.quote, '<selection_quote source="c.html" lines="9" ref="Ⓗ Selection 3">\nthird\n</selection_quote>'])
 })
 
 test('the band speaks Chinese when the editor is set to it', async ($, on) => {
   sessionState(on, {
-    'righthtml/staged': { shape: 'staged-2', value: [{ ref: 'Ⓣ Selection', quote: 'q', at: Date.now(), source: 'a.md', lines: '7', text: 'x' }] },
+    'righthtml/staged': { shape: 'staged-2', value: [{ ref: 'Ⓗ Selection', quote: 'q', at: Date.now(), source: 'a.html', lines: '7', text: 'x' }] },
     'righthtml/status': { shape: 'status-1', value: { up: true, root: '/', current: '', currentAbs: '', pending: 0, lang: 'zh' } },
   })
   on('process.hookEnv', () => ({ value: {} }))
@@ -932,7 +906,7 @@ function composer($: Engine, on: On, seed: Record<string, { shape: string; value
       await clock.settle()
     },
     add: async (text: string) => {
-      io.queue = [{ id: ++io.id, source: 'a.md', text, prompt: '', lines: '1', mode: 'insert' }]
+      io.queue = [{ id: ++io.id, source: 'a.html', text, prompt: '', lines: '1', mode: 'insert' }]
       await clock.advance(600)
     },
     drop: async (ref: string) => {
@@ -948,36 +922,36 @@ function composer($: Engine, on: On, seed: Record<string, { shape: string; value
     },
   }
 }
-const attached = (ref: string, text: string) => `<selection_quote source="a.md" lines="1" ref="${ref}">\n${text}\n</selection_quote>`
+const attached = (ref: string, text: string) => `<selection_quote source="a.html" lines="1" ref="${ref}">\n${text}\n</selection_quote>`
 
 test('a chip removed with its ✕ gives its number back, and the reused number sends the new passage', async ($, on) => {
   const c = composer($, on)
   await c.start()
   await c.add('passage A')
-  expect(c.io.box).toBe('Ⓣ Selection 1 ')
-  await c.drop('Ⓣ Selection 1')
+  expect(c.io.box).toBe('Ⓗ Selection 1 ')
+  await c.drop('Ⓗ Selection 1')
   expect(c.io.box).toBe('')
   await c.add('passage B')
-  expect(c.io.box).toBe('Ⓣ Selection 1 ')
-  expect(await c.send()).toEqual([attached('Ⓣ Selection 1', 'passage B')])
+  expect(c.io.box).toBe('Ⓗ Selection 1 ')
+  expect(await c.send()).toEqual([attached('Ⓗ Selection 1', 'passage B')])
 })
 
 test('removing the middle of three chips and adding one takes the middle number; the others keep their passages', async ($, on) => {
   const c = composer($, on)
   await c.start()
   for (const text of ['one', 'two', 'three']) await c.add(text)
-  expect(c.io.box).toBe('Ⓣ Selection 1\nⓉ Selection 2\nⓉ Selection 3 ')
-  await c.drop('Ⓣ Selection 2')
+  expect(c.io.box).toBe('Ⓗ Selection 1\nⒽ Selection 2\nⒽ Selection 3 ')
+  await c.drop('Ⓗ Selection 2')
   await c.add('new two')
-  expect(c.io.box).toBe('Ⓣ Selection 1\nⓉ Selection 3\nⓉ Selection 2 ')
+  expect(c.io.box).toBe('Ⓗ Selection 1\nⒽ Selection 3\nⒽ Selection 2 ')
   // a fourth takes 4: 1, 2 and 3 are all in the box
   await c.add('four')
-  expect(c.io.box.endsWith('\nⓉ Selection 4 ')).toBe(true)
+  expect(c.io.box.endsWith('\nⒽ Selection 4 ')).toBe(true)
   expect(await c.send()).toEqual([
-    attached('Ⓣ Selection 1', 'one'),
-    attached('Ⓣ Selection 3', 'three'),
-    attached('Ⓣ Selection 2', 'new two'),
-    attached('Ⓣ Selection 4', 'four'),
+    attached('Ⓗ Selection 1', 'one'),
+    attached('Ⓗ Selection 3', 'three'),
+    attached('Ⓗ Selection 2', 'new two'),
+    attached('Ⓗ Selection 4', 'four'),
   ])
 })
 
@@ -986,25 +960,25 @@ test('a chip deleted by hand from the box gives its number back, and its old pas
   await c.start()
   await c.add('passage A')
   await c.add('passage B')
-  expect(c.io.box).toBe('Ⓣ Selection 1\nⓉ Selection 2 ')
+  expect(c.io.box).toBe('Ⓗ Selection 1\nⒽ Selection 2 ')
   // the person selects the first line and deletes it
-  c.io.box = 'Ⓣ Selection 2 '
+  c.io.box = 'Ⓗ Selection 2 '
   await c.add('passage C')
-  expect(c.io.box).toBe('Ⓣ Selection 2\nⓉ Selection 1 ')
-  expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'passage B'), attached('Ⓣ Selection 1', 'passage C')])
+  expect(c.io.box).toBe('Ⓗ Selection 2\nⒽ Selection 1 ')
+  expect(await c.send()).toEqual([attached('Ⓗ Selection 2', 'passage B'), attached('Ⓗ Selection 1', 'passage C')])
 })
 
 test('a number in use under either label is taken, and one freed under the other label is reused', async ($, on) => {
-  const zh = { ref: 'Ⓣ 文字选区', quote: attached('Ⓣ 文字选区', 'from 0.2'), at: Date.now() - 1000, source: 'a.md', lines: '1', text: 'from 0.2' }
+  const zh = { ref: 'Ⓗ 网页选区', quote: attached('Ⓗ 网页选区', 'from 0.2'), at: Date.now() - 1000, source: 'a.html', lines: '1', text: 'from 0.2' }
   const c = composer($, on, { 'righthtml/staged': { shape: 'staged-2', value: [zh] } })
   await c.start()
-  c.io.box = 'Ⓣ 文字选区 '
+  c.io.box = 'Ⓗ 网页选区 '
   await c.add('english one')
-  expect(c.io.box).toBe('Ⓣ 文字选区\nⓉ Selection 2 ')
-  await c.drop('Ⓣ 文字选区')
+  expect(c.io.box).toBe('Ⓗ 网页选区\nⒽ Selection 2 ')
+  await c.drop('Ⓗ 网页选区')
   await c.add('english two')
-  expect(c.io.box).toBe('Ⓣ Selection 2\nⓉ Selection 1 ')
-  expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'english one'), attached('Ⓣ Selection 1', 'english two')])
+  expect(c.io.box).toBe('Ⓗ Selection 2\nⒽ Selection 1 ')
+  expect(await c.send()).toEqual([attached('Ⓗ Selection 2', 'english one'), attached('Ⓗ Selection 1', 'english two')])
 })
 
 test('after a prompt is sent and the box is empty, numbering starts again from the first chip', async ($, on) => {
@@ -1012,30 +986,30 @@ test('after a prompt is sent and the box is empty, numbering starts again from t
   await c.start()
   await c.add('first')
   await c.add('second')
-  expect(await c.send()).toEqual([attached('Ⓣ Selection 1', 'first'), attached('Ⓣ Selection 2', 'second')])
+  expect(await c.send()).toEqual([attached('Ⓗ Selection 1', 'first'), attached('Ⓗ Selection 2', 'second')])
   await c.add('third')
-  expect(c.io.box).toBe('Ⓣ Selection 1 ')
-  expect(await c.send()).toEqual([attached('Ⓣ Selection 1', 'third')])
+  expect(c.io.box).toBe('Ⓗ Selection 1 ')
+  expect(await c.send()).toEqual([attached('Ⓗ Selection 1', 'third')])
 })
 
 // ---- A chip is its number (v16) ----
 const zhAttached = (ref: string, text: string) => attached(ref, text)
-const legacy = (ref: string, text: string, at = Date.now() - 1000) => ({ ref, quote: attached(ref, text), at, source: 'a.md', lines: '1', text })
+const legacy = (ref: string, text: string, at = Date.now() - 1000) => ({ ref, quote: attached(ref, text), at, source: 'a.html', lines: '1', text })
 
-for (const retyped of ['Ⓣ Selection 1', 'Ⓣ Selection']) {
+for (const retyped of ['Ⓗ Selection 1', 'Ⓗ Selection']) {
   test(`a reused number replaces the quote staged under it, whatever the language (${retyped} typed back)`, async ($, on) => {
     const c = composer($, on)
     await c.start()
     await c.add('old English passage')
-    expect(c.io.box).toBe('Ⓣ Selection 1 ')
+    expect(c.io.box).toBe('Ⓗ Selection 1 ')
     // the label deleted by hand, the editor switched to Chinese, a new first chip
     c.io.box = ''
     c.io.lang = 'zh'
     await c.add('new Chinese passage')
-    expect(c.io.box).toBe('Ⓣ 文字选区 1 ')
+    expect(c.io.box).toBe('Ⓗ 网页选区 1 ')
     // the old English label typed back by hand: still chip 1, the new quote
     c.io.box += `\n${retyped}`
-    expect(await c.send()).toEqual([zhAttached('Ⓣ 文字选区 1', 'new Chinese passage')])
+    expect(await c.send()).toEqual([zhAttached('Ⓗ 网页选区 1', 'new Chinese passage')])
   })
 }
 
@@ -1044,21 +1018,21 @@ test('removing chip 1 standing after chip 2 leaves chip 2 and its quote whole', 
   await c.start()
   await c.add('deleted first')
   await c.add('keep second')
-  c.io.box = 'Ⓣ Selection 2 '
+  c.io.box = 'Ⓗ Selection 2 '
   await c.add('replacement first')
-  expect(c.io.box).toBe('Ⓣ Selection 2\nⓉ Selection 1 ')
-  await c.drop('Ⓣ Selection 1')
-  expect(c.io.box).toBe('Ⓣ Selection 2')
-  expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'keep second')])
+  expect(c.io.box).toBe('Ⓗ Selection 2\nⒽ Selection 1 ')
+  await c.drop('Ⓗ Selection 1')
+  expect(c.io.box).toBe('Ⓗ Selection 2')
+  expect(await c.send()).toEqual([attached('Ⓗ Selection 2', 'keep second')])
 })
 
 for (const [box, after] of [
-    ['Ⓣ Selection 2 two\nⓉ Selection one', 'Ⓣ Selection 2 two\none'],
-    ['Ⓣ Selection one\nⓉ Selection 2 two', 'one\nⓉ Selection 2 two'],
-    ['Ⓣ 文字选区 2 二 Ⓣ 文字选区 一', 'Ⓣ 文字选区 2 二 一'],
+    ['Ⓗ Selection 2 two\nⒽ Selection one', 'Ⓗ Selection 2 two\none'],
+    ['Ⓗ Selection one\nⒽ Selection 2 two', 'one\nⒽ Selection 2 two'],
+    ['Ⓗ 网页选区 2 二 Ⓗ 网页选区 一', 'Ⓗ 网页选区 2 二 一'],
 ] as const) {
   test(`removing a bare chip 1 of an earlier build takes that chip alone: ${JSON.stringify(box)}`, async ($, on) => {
-    const first = box.includes('文字') ? 'Ⓣ 文字选区' : 'Ⓣ Selection'
+    const first = box.includes('网页') ? 'Ⓗ 网页选区' : 'Ⓗ Selection'
     const c = composer($, on, { 'righthtml/staged': { shape: 'staged-2', value: [legacy(first, 'one'), legacy(`${first} 2`, 'two')] } })
     await c.start()
     c.io.box = box
@@ -1068,7 +1042,7 @@ for (const [box, after] of [
   })
 }
 
-for (const label of ['Ⓣ Selection', 'Ⓣ 文字选区']) {
+for (const label of ['Ⓗ Selection', 'Ⓗ 网页选区']) {
   test(`a chip number with no live quote attaches nothing, never another chip's quote (${label})`, async ($, on) => {
     const ttl = 24 * 3600 * 1000
     const c = composer($, on, { 'righthtml/staged': { shape: 'staged-2', value: [
@@ -1087,27 +1061,27 @@ for (const label of ['Ⓣ Selection', 'Ⓣ 文字选区']) {
 }
 
 test('both spellings of a number are one chip: it is sent once, named as the draft spells it', async ($, on) => {
-  const c = composer($, on, { 'righthtml/staged': { shape: 'staged-2', value: [legacy('Ⓣ Selection 1', 'one'), legacy('Ⓣ 文字选区 2', 'two')] } })
+  const c = composer($, on, { 'righthtml/staged': { shape: 'staged-2', value: [legacy('Ⓗ Selection 1', 'one'), legacy('Ⓗ 网页选区 2', 'two')] } })
   await c.start()
-  c.io.box = 'Ⓣ 文字选区 1 and Ⓣ Selection 2 and Ⓣ Selection 1 again'
-  expect(await c.send()).toEqual([attached('Ⓣ 文字选区 1', 'one'), attached('Ⓣ Selection 2', 'two')])
+  c.io.box = 'Ⓗ 网页选区 1 and Ⓗ Selection 2 and Ⓗ Selection 1 again'
+  expect(await c.send()).toEqual([attached('Ⓗ 网页选区 1', 'one'), attached('Ⓗ Selection 2', 'two')])
 })
 
 test('entries an earlier build staged under its label are read by number, the later of two winning', async ($, on) => {
   const c = composer($, on, { 'righthtml/staged': { shape: 'staged-2', value: [
-    legacy('Ⓣ Selection', 'older English first', Date.now() - 5000),
-    legacy('Ⓣ 文字选区', 'newer Chinese first', Date.now() - 1000),
-    legacy('Ⓣ Selection 2', 'second', Date.now() - 3000),
+    legacy('Ⓗ Selection', 'older English first', Date.now() - 5000),
+    legacy('Ⓗ 网页选区', 'newer Chinese first', Date.now() - 1000),
+    legacy('Ⓗ Selection 2', 'second', Date.now() - 3000),
   ] } })
   await c.start()
   // the box numbers past both, and the band shows one chip a number
-  c.io.box = 'Ⓣ Selection 1 x\nⓉ Selection 2 '
+  c.io.box = 'Ⓗ Selection 1 x\nⒽ Selection 2 '
   await c.add('third')
-  expect(c.io.box).toBe('Ⓣ Selection 1 x\nⓉ Selection 2\nⓉ Selection 3 ')
+  expect(c.io.box).toBe('Ⓗ Selection 1 x\nⒽ Selection 2\nⒽ Selection 3 ')
   const row = await $.ui.mount(band('desktop'))
-  expect(await row.find({ type: 'Text', text: ' Ⓣ 1 ' })).toBeTruthy()
+  expect(await row.find({ type: 'Text', text: ' Ⓗ 1 ' })).toBeTruthy()
   await row.unmount()
-  expect(await c.send()).toEqual([attached('Ⓣ Selection 2', 'second'), attached('Ⓣ Selection 1', 'newer Chinese first'), attached('Ⓣ Selection 3', 'third')])
+  expect(await c.send()).toEqual([attached('Ⓗ Selection 2', 'second'), attached('Ⓗ Selection 1', 'newer Chinese first'), attached('Ⓗ Selection 3', 'third')])
 })
 
 test('the slash commands are described in the editor\'s language from the start, and follow a switch', async ($, on) => {
@@ -1118,16 +1092,16 @@ test('the slash commands are described in the editor\'s language from the start,
     return { value: { command: e.name } }
   })
   await start($)
-  expect(registered).toEqual([`md: ${STRINGS.zh.mdCommand}`, `md-locate: ${STRINGS.zh.locateCommand}`])
+  expect(registered).toEqual([`html: ${STRINGS.zh.mdCommand}`, `html-locate: ${STRINGS.zh.locateCommand}`])
   await clock.advance(600)
   expect(registered).toHaveLength(2)
   bridge.lang = 'en'
   await clock.advance(600)
-  expect(registered.slice(2)).toEqual([`md: ${STRINGS.en.mdCommand}`, `md-locate: ${STRINGS.en.locateCommand}`])
+  expect(registered.slice(2)).toEqual([`html: ${STRINGS.en.mdCommand}`, `html-locate: ${STRINGS.en.locateCommand}`])
 })
 
 test('removing a chip never lets its neighbors run together into another chip', () => {
-  const text = 'Ⓣ Selection 1Ⓣ Selection 2 0'
+  const text = 'Ⓗ Selection 1Ⓗ Selection 2 0'
   const two = chipTokens(text).find((token) => token.n === 2)!
   const out = dropChip(text, two)
   expect(chipTokens(out.text).map((token) => token.n)).toEqual([1])

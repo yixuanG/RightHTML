@@ -339,7 +339,9 @@ test('SSE reports external edits but not our own writes', async () => {
 test('open/current broadcasts and can create a new file', async () => {
   const r = await post('/api/current', { path: 'notes/new.html', create: true })
   assert.equal(r.status, 200)
-  assert.equal(await fs.readFile(path.join(dir, 'notes/new.html'), 'utf8'), '')
+  const created = await fs.readFile(path.join(dir, 'notes/new.html'), 'utf8')
+  assert.match(created, /^<!doctype html>/)
+  assert.match(created, /<title>new<\/title>/)
   const st = await j('/api/state')
   assert.equal(st.body.current, path.join(dir, 'notes/new.html'))
 })

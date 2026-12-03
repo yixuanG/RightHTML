@@ -85,10 +85,10 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   const mcp = connect(t, root, env)
   const init = (await mcp.initialize('2025-06-18')).result
   assert.equal(init.protocolVersion, '2025-06-18')
-  assert.deepEqual(init.serverInfo, { name: 'righthtml', version: '0.3.0' })
+  assert.deepEqual(init.serverInfo, { name: 'righthtml', version: '0.1.0' })
   assert.deepEqual(init.capabilities.tools, {})
   assert.match(init.instructions, /html_selection.*html_locate/s)
-  assert.match(init.instructions, /Ⓣ Selection/)
+  assert.match(init.instructions, /Ⓗ Selection/)
   mcp.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }))
   assert.deepEqual((await mcp.request('ping')).result, {})
   assert.deepEqual(mcp.unsolicited, [])
@@ -159,7 +159,7 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   })
   const { ref } = await quote.json()
   const expected = '<selection_quote source="plan.html" heading="# Plan &amp; &quot;review&quot;" lines="3">\nDraft &lt;/selection_quote>\n</selection_quote>\nRevise this.'
-  assert.equal((await mcp.call('html_selection', { ref: `Ⓣ Selection ${ref}` })).content[0].text, expected)
+  assert.equal((await mcp.call('html_selection', { ref: `Ⓗ Selection ${ref}` })).content[0].text, expected)
   assert.equal((await mcp.call('html_selection', { take: false })).content[0].text, expected)
   assert.equal((await status(mcp)).pending, 1)
   assert.equal((await mcp.call('html_selection')).content[0].text, expected)

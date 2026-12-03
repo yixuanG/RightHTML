@@ -61,7 +61,7 @@ const zh = {
   'locate.noText': '这一行没有可定位的内容',
   'locate.notFound': '找不到这段文字，试试按行号定位',
 
-  'empty.title': 'Markdown 编辑器',
+  'empty.title': 'HTML 编辑器',
   'empty.recent': '最近打开',
   'empty.project': '项目文件',
   'empty.hint': '想新建文件，在「打开文件」里输入路径即可。',
@@ -85,7 +85,7 @@ const zh = {
   'picker.createFailed': '新建失败。{msg}',
   'picker.create': '新建 {name}',
   'picker.noMatch': '没有匹配的文件',
-  'picker.typeToCreate': '输入文件名（如 notes.md）即可新建。',
+  'picker.typeToCreate': '输入文件名（如 page.html）即可新建。',
   'picker.readError': '读取文件列表失败。{msg}',
 
   'quote.selectFirst': '先点选一个元素或选中一段文字',
@@ -105,7 +105,7 @@ const zh = {
   'quote.copy': '复制引用',
   'quote.copyManual': '没能写入剪贴板，请手动复制上面这一行。',
   'quote.copyFallbackHint': '没有连上对话，引用会复制到剪贴板，由你粘贴。',
-  'quote.chipLabel': '文字选区',
+  'quote.chipLabel': '网页选区',
   'quote.locate': '定位',
 
   settings: '设置',
@@ -184,7 +184,7 @@ const en = {
   'locate.noText': 'Nothing to show on that line',
   'locate.notFound': 'Couldn’t find that passage. Try a line number.',
 
-  'empty.title': 'Markdown editor',
+  'empty.title': 'HTML editor',
   'empty.recent': 'Recent',
   'empty.project': 'Project files',
   'empty.hint': 'To create a file, type its path in Open file.',
@@ -208,7 +208,7 @@ const en = {
   'picker.createFailed': 'Couldn’t create the file. {msg}',
   'picker.create': 'Create {name}',
   'picker.noMatch': 'No matching files',
-  'picker.typeToCreate': 'Type a name like notes.md to create a file.',
+  'picker.typeToCreate': 'Type a name like page.html to create a file.',
   'picker.readError': 'Couldn’t list files. {msg}',
 
   'quote.selectFirst': 'Click an element or select some text first',

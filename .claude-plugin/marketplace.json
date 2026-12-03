@@ -5,7 +5,7 @@
     {
       "name": "righthtml",
       "source": "./mod",
-      "description": "Edit Markdown right inside Claude Code: a live WYSIWYG side pane, quote a selection plus an instruction into the chat, jump back to every edit"
+      "description": "Edit HTML right inside Claude Code: a live page preview in the side pane, click to edit text in place, quote any element plus an instruction into the chat, jump back to every edit"
     }
   ]
 }

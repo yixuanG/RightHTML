@@ -6,8 +6,8 @@
 //   prompt carrying that reference is sent. A direct send carries the whole
 //   quote in its text: a mod's own submissions never pass through its own
 //   prompt.submit hook, so nothing could attach it.
-// - on Claude Desktop, the editor is the right-hand pane's Markdown editor: a click on a
-//   Markdown file in a reply, /html <path>, and Claude showing a Markdown file in the file
+// - on Claude Desktop, the editor is the right-hand pane's HTML editor: a click on an
+//   HTML file in a reply, /html <path>, and Claude showing an HTML file in the file
 //   pane all open it in the app's built-in browser, docked on the right
 // - a status pane, for where that browser is not there: bridge status, current file,
 //   recent quotes
@@ -34,9 +34,9 @@ const H = { 'content-type': 'application/json', [WRITE_HEADER]: '1' }
 const POLL_MS = 600
 const BUILD = 'v17'
 const TOOL = 'html_status'
-const EDITABLE_FILE = /\.(md|markdown|mdx|txt)$/i
-// Files this editor opens in place of the desktop app's own file pane. Plain text stays there.
-const MD_FILE = /\.(md|markdown|mdx)$/i
+const EDITABLE_FILE = /\.html?$/i
+// Files this editor opens in place of the desktop app's own file pane.
+const MD_FILE = /\.html?$/i
 // Claude Desktop's MCP servers: its built-in browser, which docks in the right-hand pane,
 // and the session's side panes.
 const BROWSER = 'Claude_Browser'
@@ -55,7 +55,7 @@ export type Lang = 'en' | 'zh'
 
 // A chip's label, before its number. Both are chips in every language, so a draft
 // written before a switch (or under 0.2, which wrote the Chinese one) still works.
-export const CHIP_LABELS: Record<Lang, string> = { en: 'Ⓣ Selection', zh: 'Ⓣ 文字选区' }
+export const CHIP_LABELS: Record<Lang, string> = { en: 'Ⓗ Selection', zh: 'Ⓗ 网页选区' }
 
 export const STRINGS = {
   en: {
@@ -67,25 +67,25 @@ export const STRINGS = {
     cannotOpen: (file: string, err: string) => `Could not open ${file}: ${err}`,
     paneFailed: (err: string) => `Could not open the right-hand pane: ${err}`,
     useFilePane: (err: string) => `${err}. Opening it in the app's file pane instead`,
-    mdCommand: 'Open a file in the Markdown editor on the right: /html <path>, /md --new <path> to create one, /md --status for the editor status',
+    mdCommand: 'Open an HTML file in the editor on the right: /html <path>, /html --new <path> to create one, /html --status for the editor status',
     locateCommand: 'Find and highlight a passage in the editor: /html-locate <text>',
     locateFailed: (err: string) => `Could not locate: ${err}`,
     locateNoService: 'Could not locate: the editor service is not connected',
     locate: '⌖ Locate',
     remove: '✕ Remove',
     lines: (l: string) => (l.includes('-') ? `Lines ${l}` : `Line ${l}`),
-    paneTitle: 'Markdown editor',
+    paneTitle: 'HTML editor',
     statusInPane: 'The editor status is in the side pane.',
     openedFile: (rel: string) => `Opened ${rel} in the editor on the right`,
     openedEditor: 'Opened the editor on the right',
-    createWith: (err: string, arg: string) => `${err}. To create it: /md --new ${arg}`,
+    createWith: (err: string, arg: string) => `${err}. To create it: /html --new ${arg}`,
     pickedInPane: (arg: string) => `Selected ${arg}. Click "Open editor" in the side pane to continue.`,
     pickInPane: 'Click "Open editor" in the side pane to choose a file.',
     locatedIn: (file: string) => `Located in ${file}`,
-    openInEditor: 'Open in the Markdown editor on the right',
+    openInEditor: 'Open in the HTML editor on the right',
     running: '● Editor service running',
     reconnecting: '○ Editor service not connected, retrying…',
-    elsewhere: (root: string) => `The editor is in use by the session in ${root}, so quotes will not come here. Type /md to bring it to this session`,
+    elsewhere: (root: string) => `The editor is in use by the session in ${root}, so quotes will not come here. Type /html to bring it to this session`,
     root: (root: string) => `Root ${root}`,
     currentFile: (file: string) => `Current file ${file}`,
     noFile: 'No file open yet: type /html <path>',
@@ -94,7 +94,7 @@ export const STRINGS = {
     waiting: (n: number) => (n === 1 ? '1 quote waiting for the prompt box' : `${n} quotes waiting for the prompt box`),
     parked: (n: number) => (n === 1 ? '1 quote will go to Claude with your next message' : `${n} quotes will go to Claude with your next message`),
     recent: 'Recent quotes',
-    hint: 'Select text in the editor, then click "AI edit" or press ⌘L',
+    hint: 'Click an element or select text in the page, then click "AI edit" or press ⌘L',
     sent: 'Sent',
     attached: 'Attached to a message',
     inserted: 'Inserted',
@@ -108,25 +108,25 @@ export const STRINGS = {
     cannotOpen: (file: string, err: string) => `打不开 ${file}：${err}`,
     paneFailed: (err: string) => `右侧面板打不开：${err}`,
     useFilePane: (err: string) => `${err}。先用自带的文件面板打开`,
-    mdCommand: '在右侧 Markdown 编辑器里打开文件：/html <路径>，/md --new <路径> 新建，/md --status 看编辑器状态',
+    mdCommand: '在右侧 HTML 编辑器里打开网页文件：/html <路径>，/html --new <路径> 新建，/html --status 看编辑器状态',
     locateCommand: '在编辑器里定位并高亮一段原文：/html-locate <原文>',
     locateFailed: (err: string) => `定位失败：${err}`,
     locateNoService: '定位失败：编辑器服务没连上',
     locate: '⌖ 定位',
     remove: '✕ 移除',
     lines: (l: string) => `第 ${l} 行`,
-    paneTitle: 'Markdown 编辑器',
+    paneTitle: 'HTML 编辑器',
     statusInPane: '编辑器状态在侧栏面板里。',
     openedFile: (rel: string) => `已在右侧编辑器打开 ${rel}`,
     openedEditor: '已在右侧打开编辑器',
-    createWith: (err: string, arg: string) => `${err}。要新建就用 /md --new ${arg}`,
+    createWith: (err: string, arg: string) => `${err}。要新建就用 /html --new ${arg}`,
     pickedInPane: (arg: string) => `已选中 ${arg}。点侧栏的「打开编辑器」继续。`,
     pickInPane: '点侧栏的「打开编辑器」选文件。',
     locatedIn: (file: string) => `已在 ${file} 里定位`,
-    openInEditor: '在右侧 Markdown 编辑器打开',
+    openInEditor: '在右侧 HTML 编辑器打开',
     running: '● 编辑器服务运行中',
     reconnecting: '○ 编辑器服务未连接，正在重试…',
-    elsewhere: (root: string) => `编辑器现在给 ${root} 里的会话用，引用不会发到这里。输入 /md 把它切到这个会话`,
+    elsewhere: (root: string) => `编辑器现在给 ${root} 里的会话用，引用不会发到这里。输入 /html 把它切到这个会话`,
     root: (root: string) => `根目录 ${root}`,
     currentFile: (file: string) => `当前文件 ${file}`,
     noFile: '还没打开文件：输入 /html <路径>',
@@ -135,7 +135,7 @@ export const STRINGS = {
     waiting: (n: number) => `${n} 条引用等待放进输入框`,
     parked: (n: number) => `${n} 条引用会随你下一条消息一起发给 Claude`,
     recent: '最近的引用',
-    hint: '在编辑器里选中文字，点「AI 编辑」或按 ⌘L',
+    hint: '在网页里点选元素或选中文字，点「AI 编辑」或按 ⌘L',
     sent: '已发送',
     attached: '已随消息附上',
     inserted: '已放入',
@@ -235,15 +235,15 @@ export function formatQuote(q: Quote, ref?: string): string {
   return q.prompt ? `${body}\n${q.prompt}` : `${body}\n`
 }
 
-// A chip is known by its NUMBER, not its text: `Ⓣ Selection 2` and `Ⓣ 文字选区 2` are the
+// A chip is known by its NUMBER, not its text: `Ⓗ Selection 2` and `Ⓗ 网页选区 2` are the
 // same chip, and a staged quote is kept under its number. One tokenizer reads every
 // chip in a draft, for painting, numbering, removal and the submit alike:
 //
 //   a label, then optionally one space and a number (1, 2, …, no leading zero);
 //   the number must not run on into a digit or an ASCII letter (`… 1a` is no chip);
-//   a label followed directly by an ASCII letter or digit is no chip (`Ⓣ Selections`);
+//   a label followed directly by an ASCII letter or digit is no chip (`Ⓗ Selections`);
 //   a label with no number is chip 1 (what builds before v16 wrote for the first
-//   chip), unless a space and a digit follow it (`Ⓣ Selection 0`, `Ⓣ Selection 1a`).
+//   chip), unless a space and a digit follow it (`Ⓗ Selection 0`, `Ⓗ Selection 1a`).
 //
 // Text in another script (Chinese) may follow a chip directly.
 export type Span = { ref: string; n: number; start: number; end: number }
@@ -253,7 +253,7 @@ const TOKEN = new RegExp(`(?:${Object.values(CHIP_LABELS).map(escapeRe).join('|'
 
 export function chipTokens(text: string): Span[] {
   const spans: Span[] = []
-  if (!text.includes('Ⓣ')) return spans
+  if (!text.includes('Ⓗ')) return spans
   for (const m of text.matchAll(TOKEN)) {
     const start = m.index ?? 0
     const end = start + m[0].length
@@ -727,10 +727,10 @@ async function poll($: EngineInterface, cwd: string) {
   }
 }
 
-type LocateTarget = { path: string; text: string; lines?: string }
-const FILE_ARG = /^(?:"([^"\n]+\.(?:md|markdown|mdx|txt))"|(\S+\.(?:md|markdown|mdx|txt)))(?::(\d+(?:-\d+)?))?(?:\s+([\s\S]*))?$/i
+type LocateTarget = { path: string; text: string; lines?: string; selector?: string }
+const FILE_ARG = /^(?:"([^"\n]+\.(?:html?))"|(\S+\.(?:html?)))(?::(\d+(?:-\d+)?))?(?:\s+([\s\S]*))?$/i
 
-// "docs/a.md:12-14", "docs/a.md 原文" or just "原文" (in the file the editor shows)
+// "site/a.html:12-14", "site/a.html 原文" or just "原文" (in the file the editor shows)
 export function parseLocate(args: string, current: string): LocateTarget | null {
   const a = args.trim()
   if (!a) return null
@@ -892,7 +892,7 @@ function showFilePane($: EngineInterface, path: string, lines?: string) {
   return desktop($, VIEW, 'show_pane', line ? { pane: 'file', path, line } : { pane: 'file', path })
 }
 
-// A click in the chat on a file. Markdown (or any file the editor takes, when the click
+// A click in the chat on a file. HTML (or any file the editor takes, when the click
 // asked for the editor) opens in the editor; anything else, and anything while the editor
 // cannot be reached, in the app's own file pane.
 async function openFromChat($: EngineInterface, path: string, lines?: string, inEditor = MD_FILE.test(path)) {
@@ -1007,7 +1007,7 @@ const LINK =
   /(!?)\[((?:\\.|[^\\[\]]|\[(?:\\.|[^\\[\]])*\])*)\]\((\s*)(<[^<>\n]*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)/g
 
 // A reply block with its file links turned into absolute file: URLs the mod answers.
-// Null when it links no Markdown file: the app then draws the block as it would.
+// Null when it links no HTML file: the app then draws the block as it would.
 export function rewriteLinks(text: string, cwd: string, home: string): { text: string; hrefs: string[] } | null {
   const masked = maskCode(text)
   const hrefs = new Set<string>()
@@ -1042,13 +1042,14 @@ export const register: Register = (on) => {
     await $.tool.register({
       name: 'html_locate',
       description:
-        'Show a passage to the person in the RightHTML side Markdown editor: opens the file there if needed, scrolls to the passage and flashes it. Use after editing a file the person is looking at, to point at what changed. Give `text` (a verbatim excerpt) or `lines` ("12" or "12-14"), or both.',
+        'Show a passage to the person in the RightHTML side HTML editor (live page preview): opens the file there if needed, scrolls to the passage and flashes it. Use after editing a file the person is looking at, to point at what changed. Give `lines` ("12" or "12-14", source lines), `selector` (a CSS selector), or `text` (visible text or a verbatim source excerpt), or several.',
       inputSchema: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Markdown file, absolute or relative to the session root. Defaults to the file the editor shows.' },
+          path: { type: 'string', description: 'HTML file, absolute or relative to the session root. Defaults to the file the editor shows.' },
           text: { type: 'string', description: 'A verbatim excerpt of the passage.' },
           lines: { type: 'string', description: 'Line or line range in the file, e.g. "12" or "12-14".' },
+          selector: { type: 'string', description: 'A CSS selector for the element, e.g. "main > section:nth-of-type(2) h2".' },
         },
       },
       isDeferred: true,
@@ -1178,7 +1179,7 @@ export const register: Register = (on) => {
     }
     const name = (c: Chip) => (c.source ?? '').split('/').pop() || c.source || ''
     // The band is tight: the mark and the number say which chip, the prompt box spells it out.
-    const pill = (c: Chip) => `Ⓣ ${c.n}`
+    const pill = (c: Chip) => `Ⓗ ${c.n}`
     const excerpt = (c: Chip) => (c.text ?? '').replace(/\s+/g, ' ').trim()
 
     if (e.surface !== 'desktop') {
@@ -1241,7 +1242,7 @@ export const register: Register = (on) => {
     )
   })
 
-  // /html <path>, /md --new <path>, /md (the file shown last), /md --status (the status pane)
+  // /html <path>, /html --new <path>, /html (the file shown last), /html --status (the status pane)
   on('command.run', { command: 'html' }, async ($, e) => {
     let arg = e.args.trim()
     const create = /^--new\s+/.test(arg)
@@ -1269,8 +1270,8 @@ export const register: Register = (on) => {
   })
 
   // /html-locate <原文>            in the file the editor shows
-  // /html-locate docs/a.md:12-14   a line range, opening that file if needed
-  // /html-locate docs/a.md <原文>  a passage in another file
+  // /html-locate site/a.html:12-14   a line range, opening that file if needed
+  // /html-locate site/a.html <原文>  a passage in another file
   on('command.run', { command: 'html-locate' }, async ($, e) => {
     const s = await read($, status)
     const target = parseLocate(e.args, s.currentAbs)
@@ -1285,20 +1286,20 @@ export const register: Register = (on) => {
   })
 
   on('tool.run', { tool: 'mcp__righthtml__html_locate' }, async ($, e) => {
-    const raw = e as { path?: string; text?: string; lines?: string; input?: { path?: string; text?: string; lines?: string } }
+    const raw = e as { path?: string; text?: string; lines?: string; selector?: string; input?: { path?: string; text?: string; lines?: string; selector?: string } }
     const input = raw.input ?? raw
     const s = await read($, status)
     // Not the person's call to move the editor away from another session.
     if (s.up && s.elsewhere) {
-      return { result: `the editor is in use by a session working in ${s.root}; the person can type /md in this session to bring it here` }
+      return { result: `the editor is in use by a session working in ${s.root}; the person can type /html in this session to bring it here` }
     }
     const path = input.path || s.currentAbs
-    if (!path || (!input.text && !input.lines)) return { result: 'need path (or a file open in the editor) and text or lines' }
-    const r = await locateIn($, { path, text: input.text ?? '', lines: input.lines })
+    if (!path || (!input.text && !input.lines && !input.selector)) return { result: 'need path (or a file open in the editor) and text, lines or selector' }
+    const r = await locateIn($, { path, text: input.text ?? '', lines: input.lines, selector: input.selector })
     return { result: r.ok ? `shown in the editor: ${path}` : `locate failed: ${errText(r.text)}` }
   })
 
-  // Claude showing a Markdown file in the desktop app's file pane: it opens in the editor
+  // Claude showing an HTML file in the desktop app's file pane: it opens in the editor
   // instead, unless another session's folder holds the editor (not Claude's call to move it).
   on('tool.call', { tool: 'mcp__ccd_view__show_pane' }, async ($, e, next) => {
     const { pane, path, line } = e as { pane?: unknown; path?: unknown; line?: unknown }
@@ -1309,11 +1310,11 @@ export const register: Register = (on) => {
     const r = await openInEditor($, path, { lines })
     if (!r.ok) return next(e)
     return {
-      result: `Opened ${r.rel} in RightHTML, the Markdown editor docked in the right-hand pane${lines ? `, at line ${lines}` : ''}.`,
+      result: `Opened ${r.rel} in RightHTML, the HTML editor docked in the right-hand pane${lines ? `, at line ${lines}` : ''}.`,
     }
   })
 
-  // A Markdown file linked from a reply opens in the editor when clicked, in place of the
+  // An HTML file linked from a reply opens in the editor when clicked, in place of the
   // app's own file pane. Only blocks that link one are drawn here; every file link in
   // them is answered (other files go on to the app's file pane).
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
