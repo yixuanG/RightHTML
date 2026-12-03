@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Page not found · RightHTML</title>
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    // GitHub Pages serves this file at any missing path, at any depth.
+    // Point relative URLs at the site root: the first path segment on *.github.io, else "/".
+    (function () {
+      var seg = location.pathname.split('/')[1];
+      var base = /\.github\.io$/.test(location.hostname) && seg ? '/' + seg + '/' : '/';
+      document.write('<base href="' + base + '">');
+      document.documentElement.className = 'js';
+    })();
+  </script>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<main class="nf">
+  <div>
+    <p class="eyebrow">404</p>
+    <h1>This page isn’t here.</h1>
+    <p>The link may be old, or the address has a typo. <span lang="zh-CN">页面不存在，可能是链接过期或地址有误。</span></p>
+    <div class="actions">
+      <a class="btn btn-primary" href="./">RightHTML home <span class="chip" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></a>
+      <a class="btn btn-ghost" href="zh/" lang="zh-CN">中文首页</a>
+    </div>
+  </div>
+</main>
+</body>
+</html>
