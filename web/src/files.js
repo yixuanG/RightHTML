@@ -143,7 +143,7 @@ export function createFiles(ctx) {
       return
     }
     const forPath = app.path
-    const conflictHash = app.pendingDisk?.hash
+    const conflictAtStart = app.pendingDisk
     app.saving = true
     setStatus(t('status.saving'))
     try {
@@ -157,7 +157,7 @@ export function createFiles(ctx) {
       app.baseHash = r.hash
       app.savedText = out.text
       // only clear the conflict this save actually resolved
-      if (force || !app.pendingDisk || app.pendingDisk.hash === conflictHash) {
+      if (!app.pendingDisk || app.pendingDisk === conflictAtStart) {
         app.pendingDisk = null
         ctx.banner.hide()
       }

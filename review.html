@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RightHTML review</title>
+  <style>
+    :root { color-scheme: light; color: #17292c; background: #f7f8f6; font: 16px/1.55 system-ui, sans-serif; }
+    body { margin: 0; }
+    main { max-width: 76rem; margin: auto; padding: 3rem clamp(1rem, 4vw, 3rem); }
+    h1 { font-size: clamp(2.2rem, 5vw, 3.6rem); letter-spacing: -.05em; margin: 0; }
+    h2 { font-size: 1.35rem; margin: 2rem 0 .75rem; }
+    p { margin: .55rem 0; }
+    .scope, caption { color: #495e60; }
+    .verdict { border-left: .25rem solid #a74826; padding: .65rem 1rem; background: #fff3e7; margin: 1.2rem 0; }
+    .flow { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin: .8rem 0; }
+    .flow span:not([aria-hidden]) { background: #e4efed; border: 1px solid #b6cdca; padding: .35rem .7rem; border-radius: .3rem; }
+    .scroll { overflow-x: auto; }
+    table { text-align: left; width: 100%; border-collapse: collapse; background: white; }
+    caption { text-align: left; padding-bottom: .45rem; }
+    th, td { padding: .65rem .8rem; vertical-align: top; border-bottom: 1px solid #d6e0dd; }
+    thead { background: #e4efed; }
+    th[scope=row] { width: 15rem; }
+    .priority { white-space: nowrap; }
+    code { overflow-wrap: anywhere; font-size: .94em; }
+    li { padding-bottom: .25rem; }
+    @media print { main { padding: 0; } tr { break-inside: avoid; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>RightHTML review</h1>
+    <p class="scope">HTML editing and preview isolation · <code>t3/review-html-editor</code> · base <code>1de1980</code></p>
+  </header>
+  <p class="verdict"><strong>The preview isolation and draft integrity requirements remain open.</strong> The tested browser requests were blocked by the bridge. The editor shell still accepts write requests from the page’s JavaScript realm and can lose draft text during reloads.</p>
+  <div class="flow" role="img" aria-label="Document scripts and the injected runtime share a frame that can message the editor shell, which can save through the bridge">
+    <span>Page scripts + injected runtime</span><span aria-hidden="true">→</span><span>Editor shell</span><span aria-hidden="true">→</span><span>Authenticated file save</span>
+  </div>
+
+  <section>
+    <h2>Open findings</h2>
+    <div class="scroll" tabindex="0" role="region" aria-label="Open findings table">
+      <table>
+        <caption>Sorted by impact. Evidence is marked as a Chrome repro, a parser repro, or code inspection.</caption>
+        <thead><tr><th>Impact</th><th>Finding and location</th><th>Reproduction and effect</th></tr></thead>
+        <tbody>
+          <tr><td class="priority"><strong>High</strong></td><th scope="row">Page scripts can authorize a shell write<br><code>web/src/editor.js:114,139,174</code></th><td><strong>Code inspection.</strong> The host identifies the iframe by its window, which both the injected runtime and document scripts share. The <code>edit-commit</code> handler calls the source editor directly. It accepts a valid element location and content without requiring a previous approved edit or trusted action, then schedules autosave. The shell can write the current file using its own bridge credentials. The quote handler opens a popover and the queue still requires the shell submit action.</td></tr>
+          <tr><td><strong>High</strong></td><th scope="row">External reload discards an active visual edit<br><code>preview-runtime/runtime.js:281</code><br><code>web/src/events.js:43</code></th><td><strong>Chrome repro.</strong> Double-click a paragraph, type without blurring, then change another element on disk. The shell still sees clean source, replaces the frame, and the typed text disappears without a conflict.</td></tr>
+          <tr><td><strong>High</strong></td><th scope="row">Source and preview can use different revisions<br><code>web/src/source.js:104</code><br><code>web/src/editor.js:56,114</code><br><code>server/preview.mjs:137</code></th><td><strong>Chrome repro.</strong> Insert a distinctive element in source mode and switch to the visual editor before autosave. The element reaches disk but remains absent from the preview. The iframe reads disk independently of the source buffer, and a self-write does not reload it. After a length-changing edit, the stale location can fail lookup or refer to a different element. An external write between the file API response and iframe load creates the same mismatch.</td></tr>
+          <tr><td>Medium</td><th scope="row">Root-relative base URLs lose the preview prefix<br><code>server/preview.mjs:74,113</code></th><td><strong>Chrome repro.</strong> Use <code>&lt;base href="/slides/"&gt;</code> and load <code>marker.js</code> from the workspace’s <code>slides</code> directory. The runtime starts. The document script resolves to <code>/slides/marker.js</code> on the preview port and is refused because the path lacks the capability prefix.</td></tr>
+          <tr><td>Medium</td><th scope="row">Nested documents bypass edit-mode event handling<br><code>preview-runtime/runtime.js:11,129</code></th><td><strong>Code inspection.</strong> Click inside a child <code>iframe srcdoc</code> or a legacy <code>frame</code>. Events stay in the child document. A served child with its own runtime posts to its immediate parent, and the shell accepts messages from the main preview window only. Child content selection and edit-mode event suppression are unavailable across this boundary.</td></tr>
+          <tr><td>Medium</td><th scope="row">Deep trees can overflow indexing<br><code>html-core/index.mjs:27,373</code><br><code>server/preview.mjs:142</code></th><td><strong>Node repro.</strong> Run <code>indexElements</code> on 7,500 nested <code>div</code> elements around one character. Node 24.22.3 throws <code>RangeError</code> well below the file size limit. Preview instrumentation falls back to markup without locations. The source and outline also depend on recursive traversal.</td></tr>
+          <tr><td>Medium</td><th scope="row">Parser copies and template clones share source locations<br><code>html-core/index.mjs:48,100</code><br><code>preview-runtime/runtime.js:193,204</code></th><td><strong>Parser repro and code inspection.</strong> <code>&lt;p&gt;&lt;b&gt;x&lt;/p&gt;y&lt;/b&gt;</code> gives two parsed <code>b</code> elements with the same source start. Cloning the content of an instrumented template likewise duplicates identifiers. The runtime uses the first match when entering edit mode, so a rendered copy can point at a different instance or at template source.</td></tr>
+          <tr><td>Medium</td><th scope="row">Outbound requests from preview scripts are unrestricted by policy<br><code>server/preview.mjs:63,145</code></th><td><strong>Code inspection.</strong> The instrumented HTML response uses <code>frame-ancestors</code> as its entire CSP. The outbound restrictions in <code>PLAN.md</code> are absent, so normal browser navigation and resource requests can send document data off-machine.</td></tr>
+          <tr><td>Low</td><th scope="row">SVG text advertises a direct edit it cannot start<br><code>html-core/index.mjs:124</code><br><code>preview-runtime/runtime.js:204</code></th><td><strong>Parser repro and code inspection.</strong> <code>&lt;svg&gt;&lt;text&gt;Label&lt;/text&gt;&lt;/svg&gt;</code> classifies the inner SVG text element as editable. The runtime sets HTML <code>contentEditable</code> properties, which do not make an SVG element a browser editing host.</td></tr>
+          <tr><td>Low</td><th scope="row">Selector-only locate is dropped at the API boundary<br><code>server/routes.mjs:327,348</code><br><code>adapters/mcp/tools.mjs:30</code></th><td><strong>Code inspection.</strong> Submit a locate request with a path and selector for a generated element. The bridge requires text or lines and does not forward the selector to SSE, even though the shell and runtime accept it.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Fixed findings and regression evidence</h2>
+    <div class="scroll" tabindex="0" role="region" aria-label="Fixed findings table">
+      <table>
+        <thead><tr><th>Impact</th><th>Finding and location</th><th>Observed failure and fix</th></tr></thead>
+        <tbody>
+          <tr><td>High</td><th scope="row">Force-save hid a later disk conflict<br><code>web/src/files.js:146,159</code></th><td>Chrome held the response to a completed force-save, then detected a second disk change. The old response hid the banner. It now clears only the conflict present when the request started.</td></tr>
+          <tr><td>High</td><th scope="row">Undo copied prior file content into a new document<br><code>web/src/source.js:75</code></th><td>Chrome switched from an edited source buffer to a newly created file. Undo restored the previous file’s content into the new editor. Opening another file or replacing the source buffer now starts a fresh undo history.</td></tr>
+          <tr><td>High</td><th scope="row">Mixed line endings broke source offsets and write-back<br><code>web/src/source.js:16,26</code><br><code>html-core/index.mjs:282,320</code></th><td>Chrome inserted text one position off and rewrote CRLF to LF. Node text respelling also lost CRLF and an unchanged entity. Source edits now splice the original buffer using mapped offsets. Visual edits preserve unchanged line breaks and entity spelling.</td></tr>
+          <tr><td>Medium</td><th scope="row">A new edit changed the meaning of neighboring text<br><code>html-core/index.mjs:282</code></th><td>Typing a digit after <code>&amp;#65</code> turned intended <code>A6</code> into a different character. Appending a word after a literal less-than could create markup. Respelling now checks the joined text and re-escapes unsafe boundaries.</td></tr>
+          <tr><td>Medium</td><th scope="row">Instrumentation mishandled BOM, NBSP, and reserved attributes<br><code>html-core/index.mjs:16,86,100</code></th><td>Node fixtures showed a lost doctype, an attribute value that absorbed the location marker, and two distinct elements with the same marker. The preview keeps the BOM before the doctype, uses HTML whitespace rules, and writes the actual offset over an existing marker in the preview copy.</td></tr>
+          <tr><td>Medium</td><th scope="row">Relay skipped the bridge request-context check<br><code>server/relay.mjs:63</code><br><code>server/http.mjs:48</code></th><td>The authenticated HTTP test sent an opaque origin to the relay and received 200. Relay and primary bridge now use the same guard. The regression checks opaque and cross-site contexts with a valid test session cookie.</td></tr>
+          <tr><td>Medium</td><th scope="row">The picker could only offer Markdown file creation<br><code>web/src/picker.js:96</code></th><td>Chrome showed no create action for <code>new-page.htm</code>. The picker now offers creation for the same HTML extensions as the bridge.</td></tr>
+          <tr><td>Low</td><th scope="row">Find-text failed at inline whitespace boundaries<br><code>preview-runtime/runtime.js:367</code></th><td>Chrome could not locate <code>First second</code> rendered by <code>First &lt;span&gt; second&lt;/span&gt;</code>. The runtime now collapses adjacent spaces while tracking the source DOM text nodes.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Verification</h2>
+    <ul>
+      <li><code>npm install</code> and <code>npm run build</code> succeeded with Node 24.22.3.</li>
+      <li><code>npm test</code> passed all 128 tests, up from 121. The new core assertions, relay request-context assertion, and Chrome regressions ran against the original behavior before the fixes.</li>
+      <li><code>node scripts/smoke.mjs</code> passed all 20 checks, including quote submission, sandbox API reads, external refresh, relocation, source write-back, conflict handling, HTML file creation, and undo after a file switch.</li>
+      <li><code>node scripts/corpus.mjs</code> passed for FDE-training (63), xhs (28), and FDE-implementation (25). Across the 116 read-only files it ran 43,218 no-op edits, 1,041 text edits, and 1,113 attribute edits. The slowest measured instrumentation run took 60.1 ms on a 1,145 KB file.</li>
+      <li>The encoding tests confirmed that the bridge refuses writes to invalid UTF-8. Legacy encoding preview remains lossy. Chrome confirmed that generated content could still be selected and quoted after replacing the body. The replacement probe ran without a concurrent visual edit.</li>
+    </ul>
+  </section>
+  <section>
+    <h2>Release decision</h2>
+    <p>Keep this as a prototype until the shell requires a trusted action for writes and binds each preview to the source revision it can edit. Preserve active visual drafts across external changes before enabling routine editing of agent-generated pages.</p>
+  </section>
+</main>
+</body>
+</html>

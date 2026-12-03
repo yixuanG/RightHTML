@@ -6,52 +6,77 @@ import { EditorState, Compartment } from '@codemirror/state'
 import { html } from '@codemirror/lang-html'
 import { oneDark } from '@codemirror/theme-one-dark'
 
-import { elementAtRange, headingBefore, lineOf } from '../../html-core/index.mjs'
+import { elementAtRange, headingBefore, lineOf, lineStarts } from '../../html-core/index.mjs'
 import { $ } from './dom.js'
 import { app } from './state.js'
 import { isDark } from './prefs.js'
 
+// CodeMirror stores each line break as one position. The source may contain
+// two-character CRLF breaks, including in otherwise LF files.
+function sourceOffset(doc, offset, starts) {
+  const line = doc.lineAt(offset)
+  return starts[line.number - 1] + offset - line.from
+}
+
+function editorOffset(doc, offset, starts) {
+  const number = lineOf(starts, offset)
+  return doc.line(number).from + offset - starts[number - 1]
+}
+
+function applySourceChanges(source, update) {
+  const starts = lineStarts(source)
+  const newline = source.match(/\r\n?|\n/)?.[0] ?? '\n'
+  let text = ''
+  let end = 0
+  update.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
+    const start = sourceOffset(update.startState.doc, from, starts)
+    text += source.slice(end, start) + inserted.sliceString(0, inserted.length, newline)
+    end = sourceOffset(update.startState.doc, to, starts)
+  })
+  return text + source.slice(end)
+}
+
 export function createSource(ctx) {
   let view = null
+  let loadedPath = null
   let editedHere = false
   const theme = new Compartment()
   const readOnly = new Compartment()
 
+  function sourceState(text) {
+    loadedPath = app.path
+    return EditorState.create({
+      doc: text,
+      extensions: [
+        basicSetup,
+        html(),
+        EditorView.lineWrapping,
+        theme.of(isDark() ? oneDark : []),
+        readOnly.of(EditorState.readOnly.of(!!app.readOnly)),
+        EditorView.updateListener.of((u) => {
+          if (!u.docChanged) return
+          app.text = applySourceChanges(app.text ?? '', u)
+          editedHere = true
+          ctx.files.scheduleDirtyCheck()
+        }),
+      ],
+    })
+  }
+
   function ensure() {
     if (view) return view
-    view = new EditorView({
-      parent: $('#source'),
-      state: EditorState.create({
-        doc: app.text ?? '',
-        extensions: [
-          basicSetup,
-          html(),
-          EditorView.lineWrapping,
-          theme.of(isDark() ? oneDark : []),
-          readOnly.of(EditorState.readOnly.of(!!app.readOnly)),
-          EditorView.updateListener.of((u) => {
-            if (!u.docChanged || setting) return
-            app.text = u.state.doc.toString()
-            editedHere = true
-            ctx.files.scheduleDirtyCheck()
-          }),
-        ],
-      }),
-    })
+    view = new EditorView({ parent: $('#source'), state: sourceState(app.text ?? '') })
     addEventListener('mir-theme', () => view.dispatch({ effects: theme.reconfigure(isDark() ? oneDark : []) }))
     return view
   }
 
-  let setting = false
   function load(text) {
     if (!view) return
-    view.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(!!app.readOnly)) })
-    if (view.state.doc.toString() === text) return
-    setting = true
-    try {
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
-    } finally {
-      setting = false
+    if (loadedPath !== app.path || !view.state.doc.eq(view.state.toText(text))) {
+      // Replaced source has a different history, even if the new file is identical.
+      view.setState(sourceState(text))
+    } else if (view.state.readOnly !== !!app.readOnly) {
+      view.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(!!app.readOnly)) })
     }
   }
 
@@ -67,15 +92,16 @@ export function createSource(ctx) {
       const v = ensure()
       load(app.text ?? '')
       editedHere = false
-      const at = app.selectedInfo?.entry?.start
-      if (at != null && at <= v.state.doc.length) {
+      const start = app.selectedInfo?.entry?.start
+      if (start != null && start <= app.text.length) {
+        const at = editorOffset(v.state.doc, start, lineStarts(app.text))
         v.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
       }
       v.focus()
     } else {
       src.hidden = true
       $('#editor').hidden = false
-      const head = view?.state.selection.main.head
+      const head = view && sourceOffset(view.state.doc, view.state.selection.main.head, lineStarts(app.text))
       if (editedHere) {
         editedHere = false
         ctx.editor.refreshPreview()
@@ -92,15 +118,17 @@ export function createSource(ctx) {
   // A quote from the source: the selected text, its exact lines.
   function selection() {
     if (!view || !shown()) return null
-    const { from, to } = view.state.selection.main
-    if (from === to) return null
-    const text = view.state.sliceDoc(from, to)
-    if (!text.trim()) return null
+    const { from: start, to: end } = view.state.selection.main
+    if (start === end) return null
     const { index, starts } = ctx.editor.indexFor()
+    const from = sourceOffset(view.state.doc, start, starts)
+    const to = sourceOffset(view.state.doc, end, starts)
+    const text = app.text.slice(from, to)
+    if (!text.trim()) return null
     const a = lineOf(starts, from)
     const b = lineOf(starts, Math.max(from, to - 1))
     const e = elementAtRange(index, from, to)
-    const r = view.coordsAtPos(from)
+    const r = view.coordsAtPos(start)
     return {
       kind: 'source',
       text,

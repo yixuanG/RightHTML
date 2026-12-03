@@ -372,11 +372,13 @@
     const marks = []
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (n.parentElement?.closest('script,style,noscript,template,rh-overlay')) continue
+      const text = n.data.replace(/\s+/g, ' ')
+      const part = joined.endsWith(' ') ? text.trimStart() : text
+      if (!part) continue
       marks.push([joined.length, n])
-      joined += n.data.replace(/\s+/g, ' ')
+      joined += part
     }
-    const norm = joined.replace(/\s+/g, ' ')
-    const at = norm.indexOf(want) >= 0 ? joined.indexOf(want) : -1
+    const at = joined.indexOf(want)
     if (at < 0) return null
     let node = marks[0][1]
     for (const [start, n] of marks) {

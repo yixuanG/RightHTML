@@ -85,7 +85,7 @@ const zh = {
   'picker.createFailed': '新建失败。{msg}',
   'picker.create': '新建 {name}',
   'picker.noMatch': '没有匹配的文件',
-  'picker.typeToCreate': '输入文件名（如 notes.md）即可新建。',
+  'picker.typeToCreate': '输入文件名（如 notes.html）即可新建。',
   'picker.readError': '读取文件列表失败。{msg}',
 
   'quote.selectFirst': '先点选一个元素或选中一段文字',
@@ -208,7 +208,7 @@ const en = {
   'picker.createFailed': 'Couldn’t create the file. {msg}',
   'picker.create': 'Create {name}',
   'picker.noMatch': 'No matching files',
-  'picker.typeToCreate': 'Type a name like notes.md to create a file.',
+  'picker.typeToCreate': 'Type a name like notes.html to create a file.',
   'picker.readError': 'Couldn’t list files. {msg}',
 
   'quote.selectFirst': 'Click an element or select some text first',

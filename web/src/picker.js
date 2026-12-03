@@ -1,4 +1,4 @@
-// ⌘P file picker. Typing filters the project's Markdown files; typing a path
+// ⌘P file picker. Typing filters the project's HTML files; typing a path
 // that does not exist yet offers to create it.
 import { $, h, modal } from './dom.js'
 import { api } from './api.js'
@@ -93,7 +93,7 @@ export function createPicker(ctx) {
             .map(([, it]) => it)
         : items
       const shown = matches.slice(0, 60)
-      const creatable = /\.(md|markdown|mdx|txt)$/i.test(q) && !items.some((it) => it.rel === q || it.path === q)
+      const creatable = /\.html?$/i.test(q) && !items.some((it) => it.rel === q || it.path === q)
       const rows = shown.map((it, i) => fileRow(it, () => choose(it.path), i === sel))
       if (creatable) {
         rows.push(
