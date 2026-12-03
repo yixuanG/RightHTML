@@ -149,7 +149,7 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   assert.equal((await mcp.call('html_open', { path: 'invalid.html', line: 0, create: true })).isError, true)
   await assert.rejects(fs.access(path.join(root, 'invalid.html')), { code: 'ENOENT' })
   assert.equal((await mcp.call('html_open', { path: 'notes/new.html', create: true })).isError, undefined)
-  assert.match(await fs.readFile(path.join(root, 'notes/new.html'), 'utf8'), /^<!doctype html>[\s\S]*<title>new</title>/)
+  assert.match(await fs.readFile(path.join(root, 'notes/new.html'), 'utf8'), /^<!doctype html>[\s\S]*<title>new<\/title>/)
 
   const quote = await fetch(origin + '/api/quote', {
     method: 'POST', headers,
