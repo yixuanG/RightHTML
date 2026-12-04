@@ -59,14 +59,13 @@ running its scripts. They are treated as untrusted:
   `SameSite=Strict` cookie is not sent with the page's requests, and the bridge
   refuses its `Origin: null` calls anyway. The editor's document carries
   `Content-Security-Policy: frame-ancestors http://127.0.0.1:* http://localhost:*`.
-- Only the document the editor loads (its iframe URL carries `?__rh=`) gets the
-  runtime and `frame-ancestors`. A page nested in it (an iframe or frame) or one
-  the preview is navigated to (a link followed in interact mode) is served
-  without the runtime, and nothing in it is edited by location. Messages its own
-  scripts post come from another window (a nested page) or lack the load id
-  (below), and the editor drops them. It also goes without `frame-ancestors`,
-  which a nested page could never pass: its parent is the sandboxed preview,
-  whose opaque origin no source matches. Its URL still needs the capability.
+- A preview HTML URL marked `?__rh=` gets the runtime and `frame-ancestors`.
+  Ordinary links and nested preview URLs lack this marker. A marked URL may
+  still be visited in a replacement document, but only the original document's
+  connection is accepted. A nested document cannot load the marked response
+  because its sandboxed preview ancestor has an opaque origin. Marked loads
+  require an HTML target within the editor's size limit, including if the path
+  changes between the editor's read and the preview request.
 - Nested documents are quote-only. In edit mode child frames ignore the pointer
   (an adopted style sheet sets `pointer-events: none` on `iframe`, `frame`,
   `object` and `embed`), so a click selects the frame element instead of
@@ -160,28 +159,16 @@ running its scripts. They are treated as untrusted:
     and URL, so a later document may know it. The preview sends a default
     `Referrer-Policy: no-referrer`, which page markup can override for its own
     requests.
-  - **Writes are bound to the loaded document.** The runtime makes a
-    `MessageChannel` at the start of the preview and transfers one end to the
-    editor with `connect`. The revision in `ready`, edits and forwarded
-    shortcuts go on that channel. With scripts blocked the editor accepts the
-    first connection for the load and pauses editing on another connection,
-    a second `load` or `ready`, or the runtime's `pagehide`, dropping the
-    channel. A document that takes the
-    frame's place later cannot have the channel, whatever id it knows: its
-    edits, `⌘S` and mode switches go nowhere, on the window or on a channel of
-    its own. The preview gives `<meta http-equiv=refresh>` an inert value and
-    the runtime blocks ordinary in-frame link clicks to other documents in
-    interact mode. A paused page comes back with the next mode switch. This
-    rests on the first document in a frame the editor just made being the one
-    it loaded: no page holds a reference to that frame before then.
-  - With scripts running, a page that reloads itself is a new document with a
-    channel of its own, which the editor takes with `connect`; the previous
-    one is dropped on `pagehide`. The shell accepts the replacement using
-    the iframe window and the public load id. It cannot establish that the
-    new document comes from the same file. Before Allow the write gate still
-    applies. After Allow a replacement in that frame can inherit the open
-    file's write authority, and scripts in the allowed page can use its own
-    channel (see below).
+  - **Writes are bound to the loaded document.** The runtime creates a
+    `MessageChannel` at startup and transfers one end in `connect`. It sends
+    `ready`, edits and forwarded shortcuts on that channel. Each iframe the
+    editor creates accepts one connection. A later connection, second `load`
+    or `ready`, or the runtime's `pagehide` closes the channel and pauses
+    editing. This applies to same-URL reloads, followed links and history
+    navigation, even after Allow. To resume, switch modes in the editor. It
+    makes a fresh iframe for the open file and keeps the session's Allow
+    decision. In scripts-blocked mode the preview also disables meta refresh
+    and the runtime prevents ordinary in-frame link clicks to other documents.
 - Once a page with scripts is allowed, two more checks stand in front of edits
   (they apply to every page):
   - **Real input.** The runtime marks an edit request `trusted` only when it
@@ -201,17 +188,15 @@ running its scripts. They are treated as untrusted:
     edits of the open file can be stepped back (the list is cleared when you
     switch files). An undo never overwrites a change made after the edit, by
     source mode or on disk.
-  - **What they do not stop, after Allow.** These flags are fields in messages
-    an allowed page's scripts can write too. A script written against this
-    runtime can read the load id, get hold of the document's channel, post the
-    messages with `trusted: true` itself, or patch the built-ins the runtime
-    calls (it shares the realm) to steer what the runtime reports. It can also
-    press `⌘S` in the page or name another revision in a `ready`, which saves
-    the text the editor holds. A forged edit is limited to the open file
-    and follows the regular autosave and conflict checks. The undo toast lasts
-    8 seconds, and the 10-edit history can lose older edits. A file whose
-    scripts you allowed can therefore remain changed even if you missed the
-    notification. The visual commit path grants this authority after Allow.
+  - **What Allow grants.** Scripts in the allowed document share the runtime's
+    realm and can change the DOM, including with `document.open()` and
+    `document.write()`, or alter the built-ins the runtime uses. This includes
+    third-party scripts and code in same-origin `srcdoc` or `about:blank`
+    children that can access the parent document. They can steer what the
+    runtime reports, including the content or locations sent after real input.
+    Changes affect the open file and follow the regular autosave and conflict
+    checks. The undo toast lasts 8 seconds and the history holds 10 edits, so a
+    file whose scripts you allowed can remain changed after the notice expires.
 - The preview reads the file separately from the editor. The runtime tag names
   the revision the page was served from (`data-rh-rev`). When it is not the text
   the editor holds, edits are refused until the editor has re-read the file (or

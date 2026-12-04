@@ -16,8 +16,7 @@
   // the file revision this page was instrumented from; the shell compares it with
   // the text it holds, since the preview reads the file from disk on its own
   const REV = document.currentScript?.getAttribute('data-rh-rev') || null
-  // the editor's random id for this load; every message names it, so a document
-  // the preview was sent to afterwards cannot pass for this one
+  // The editor's public id correlates messages with the iframe it mounted.
   const LOAD = document.currentScript?.getAttribute('data-rh-load') || null
   // served with the page's scripts blocked: this runtime is the only code here
   const NO_SCRIPTS = document.currentScript?.hasAttribute('data-rh-noscript') === true
@@ -27,9 +26,10 @@
   // other end goes to the shell immediately. The shell takes the revision,
   // edits and forwarded shortcuts on this channel.
   // (Page scripts share this realm; where they run, writes need Allow anyway.)
-  const channel = new MessageChannel()
-  parentWin.postMessage({ rh: 1, type: 'connect', load: LOAD }, '*', [channel.port2])
-  const post = (type, data = {}) => channel.port1.postMessage({ rh: 1, type, ...data, load: LOAD })
+  const { port1, port2 } = new MessageChannel()
+  const send = port1.postMessage.bind(port1)
+  parentWin.postMessage({ rh: 1, type: 'connect', load: LOAD }, '*', [port2])
+  const post = (type, data = {}) => send({ rh: 1, type, ...data, load: LOAD })
   addEventListener('pagehide', () => post('leaving'))
 
   // The Navigation API doesn't dispatch navigate events in this opaque frame.

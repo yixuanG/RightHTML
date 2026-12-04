@@ -151,18 +151,16 @@ URLs, `srcdoc`, plugins, SVG animations of links). It does this on every
 - **Load id**: each `load` makes a random id and sends it as `__rh=<id>`; the
   preview echoes it as `data-rh-load`, and the runtime adds `load` to every
   message. The shell drops messages with another id. The id is public and
-  correlates messages with the load. With scripts blocked the shell pauses
-  (`app.pageAway`) on a second `load` or `ready`, or the runtime's `leaving`
-  (`pagehide`), and the runtime cancels ordinary in-frame link clicks to
-  another document.
+  correlates messages with the load. In scripts-blocked mode the runtime
+  cancels ordinary in-frame link clicks to another document.
 - **Channel**: the runtime makes a `MessageChannel` at the top of `<head>`
   and immediately transfers `port2` with `connect`. It sends `ready` and all
-  other messages on `port1`. With scripts blocked the shell accepts only
-  the first connection per load. To support self-reloads with scripts running,
-  it accepts a new connection using the iframe window and the load id. That
-  check cannot establish which file the new document came from. Replacing the iframe, replacing the
-  connection or processing `pagehide` closes the previous port and clears
-  any active edit from that document.
+  other messages on `port1`, using the send method it captures at startup.
+  The shell accepts one connection for each iframe it creates. A second
+  connection, `load` or `ready`, or a `leaving` report (`pagehide`), closes
+  the port, clears any active edit and sets `app.pageAway`. A mode switch in
+  the editor creates a fresh iframe for the open file. Same-URL self-reloads
+  pause editing just like other document navigations.
 - **Write gate**: no message leads to a disk write unless it is `bound` and
   `unlocked()` (scripts blocked, or the path allowed). `edit-request`,
   `edit-dirty`, `edit-cancel`, `edit-commit`, `key` and an unprompted `quote`
@@ -215,11 +213,8 @@ would name the wrong element. So:
 - **Interact** (`⌘E`): events pass through and frames work normally. With the
   page's scripts blocked, ordinary link clicks to another page in the preview
   frame are cancelled. Same-document anchors still work. A followed
-  link takes the preview to another page: the preview serves the runtime only
-  to the document the editor loads (marked `?__rh=`), so that page cannot
-  select or edit anything; the shell notices the load without a `ready` (or
-  with another load id), pauses editing, and the next mode switch reloads the
-  open file.
+  link takes the preview to another page and pauses editing. The next mode
+  switch in the editor reloads the open file.
 - **Source**: CodeMirror on `app.text`. Leaving it reloads the preview if the
   text changed and selects the element under the cursor.
 

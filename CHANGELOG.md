@@ -54,8 +54,10 @@ First release. RightHTML is forked from [RightMD](https://github.com/yixuanG/Rig
   only while the page holds the focus. **Block scripts & edit** and **Run
   scripts** save before reloading.
 - The runtime opens a `MessageChannel` at startup. Revision reports, edits
-  and forwarded keys must arrive on that channel. In scripts-blocked mode
-  another document in the frame cannot reconnect using the public load id.
+  and forwarded keys must arrive on that channel. A replacement document,
+  including a self-reload after **Allow for this file**, pauses editing until
+  you switch modes in the editor. An editor preview request fails if the
+  target becomes too large or stops resolving to HTML.
 - Every visual edit shows "Edited `<tag>` · Undo" for 8 seconds; undo restores the
   text from before the edit and saves it. The last 10 visual edits of a file can
   be stepped back.

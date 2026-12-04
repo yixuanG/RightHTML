@@ -840,13 +840,32 @@ async function main() {
     await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
     await sleep(800)
     check((await disk(forgeFile)) === FORGE_TYPED.replace('Inserted before', 'Agent wrote this'), 'undo after the file changed on disk leaves the file alone')
-    // a page that reloads itself is a new document: it brings a channel of its own, and editing goes on
+    // A browser reload replaces the document. Only the editor can mount a new
+    // editable preview, even if the browser reloaded exactly the same bytes.
     const FORGE_AGENT = FORGE_TYPED.replace('Inserted before', 'Agent wrote this')
     await evalPage('void setTimeout(() => location.reload(), 50)').catch(() => null)
     await sleep(600)
-    await waitFor(() => evalPage(`document.readyState === 'complete' && window.__forge === true && document.getElementById('r0').textContent === 'Agent wrote this'`), 'forge page reloaded', 5000).catch(() => null)
-    await editText('#r2', 'Second, after reload').catch(() => null)
-    check(await waitFor(async () => (await disk(forgeFile)) === FORGE_AGENT.replace('>Second<', '>Second, after reload<'), 'edit after a self-reload', 4000).catch(() => false), 'an allowed page that reloads itself can still be edited')
+    await waitFor(() => evalPage(`document.readyState === 'complete' && window.__forge === true && document.getElementById('r0').textContent === 'Agent wrote this'`), 'allowed page reloaded')
+    check(await evalTop('window.__mir.app.pageAway'), 'a browser reload pauses editing even for an allowed file')
+    await click(await pointOf('#r2'), 2)
+    check(!(await evalPage(`document.getElementById('r2').isContentEditable`)) && (await disk(forgeFile)) === FORGE_AGENT, 'the reloaded document cannot start a visual edit')
+    // Also cover a different preview document with the same revision and load id.
+    await fs.writeFile(path.join(ROOT, 'copy.html'), FORGE_AGENT)
+    await evalTop(`(() => {
+      const frame = document.querySelector('#page')
+      const url = new URL(frame.src)
+      url.pathname = url.pathname.replace(/[^/]+$/, 'copy.html')
+      frame.src = url.href
+    })()`)
+    await waitFor(() => evalPage(`location.pathname.endsWith('/copy.html') && document.readyState === 'complete'`), 'copy loaded')
+    await sleep(150)
+    check(await evalTop('window.__mir.app.pageAway'), 'a different file with the same bytes does not resume editing')
+    if (await evalTop('window.__mir.app.pageAway')) {
+      await evalTop(`document.querySelector('#btn-mode').click(); document.querySelector('#btn-mode').click()`)
+      await waitFor(() => evalPage(`location.pathname.endsWith('/forge.html') && document.readyState === 'complete'`), 'editor restored allowed page')
+      await editText('#r2', 'Second, after reload').catch(() => null)
+      check(await waitFor(async () => (await disk(forgeFile)) === FORGE_AGENT.replace('>Second<', '>Second, after reload<'), 'edit after editor restores the file', 4000).catch(() => false), 'the editor can restore visual editing without asking for Allow again')
+    }
     await openFile(edgeFile, 'edge.html')
     check(!(await undoToast()), 'switching files drops the undo toast')
 

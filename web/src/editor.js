@@ -93,13 +93,11 @@ export function createEditor(ctx) {
 
   // The document itself does: the runtime makes a MessageChannel before any page
   // script runs and hands one end over with 'connect'. Only messages on that
-  // channel ("bound") may lead to a write: edits, ⌘S and the other forwarded
-  // keys. With scripts blocked only the first connection of a load is taken, so a
-  // document the frame is sent to later cannot have the channel, even knowing
-  // the id. With scripts running, page scripts could use the channel too, which
-  // is why writes there also need the person's Allow. The channel is dropped on
-  // every new load, when the page leaves (pagehide) and when the frame leaves
-  // the file.
+  // channel ("bound") may lead to a write. Each iframe accepts one connection,
+  // including when the file is allowed: the public id and the WindowProxy would
+  // match a replacement document too. The shell can mount a new iframe to edit
+  // the file again. Scripts in the original document share the runtime's realm,
+  // so writes there also need the person's Allow.
   let port = null
   function dropPort() {
     if (!port) return
@@ -112,8 +110,7 @@ export function createEditor(ctx) {
     p.onmessage = (ev) => port === p && receive(ev.data, true)
   }
 
-  // The frame shows another document than the file's page (a followed link):
-  // editing waits, and the next mode switch loads the file again.
+  // The frame's original document left. Only a new frame can resume editing.
   function leave() {
     dropPort()
     if (app.pageAway) return
@@ -125,18 +122,15 @@ export function createEditor(ctx) {
     setStatus(t('preview.away'), 'warn')
   }
 
-  // Each document the iframe shows fires 'load'; the open file's page says
-  // 'ready' first. A load without one is a page the preview was navigated to (a
-  // link followed in interact mode): the preview serves it without the runtime,
-  // and editing waits until the file's page is back.
+  // The mounted document says 'ready' around its first 'load'. Further loads
+  // replace the document, even when the frame navigates back to the same URL.
   let loads = 0
-  let readies = 0
   let connected = false
   function load(url) {
     dropPort()
     frameReady = false
     app.pageAway = false
-    loads = readies = 0
+    loads = 0
     connected = false
     queue = queue.filter(({ msg }) => usesLocation(msg))
     const text = app.text ?? ''
@@ -155,13 +149,10 @@ export function createEditor(ctx) {
     f.src = u.href
     f.addEventListener('load', () => {
       if (frame !== f) return
-      const n = ++loads
-      // with scripts blocked the page cannot reload or leave by itself: a second
-      // document is not the file's page, whatever it says
-      if (noScripts && n > 1) return leave()
+      if (++loads > 1) return leave()
       // 'ready' is posted at DOMContentLoaded; give it time to arrive
       setTimeout(() => {
-        if (frame !== f || readies >= n || app.pageAway) return
+        if (frame !== f || frameReady || app.pageAway) return
         leave()
       }, 600)
     })
@@ -397,12 +388,13 @@ export function createEditor(ctx) {
 
   function setMode(mode) {
     if (mode === 'interact') cancelConsent()
-    // the preview left the file (a followed link): any mode change brings it back,
-    // after saving, since the preview reads the file from disk
+    // A mode change brings back a paused preview, after saving to disk.
     if (app.pageAway) {
-      app.pageAway = false
+      const pausedFrame = frame
       const pending = app.text !== app.savedText ? ctx.files.save({ quiet: true }) : null
-      void Promise.resolve(pending).catch(() => {}).finally(() => refreshPreview())
+      void Promise.resolve(pending).catch(() => {}).finally(() => {
+        if (frame === pausedFrame) refreshPreview()
+      })
     }
     app.mode = mode === 'interact' ? 'interact' : 'edit'
     send('mode', { mode: app.mode })
@@ -473,12 +465,11 @@ export function createEditor(ctx) {
     if (!m || m.rh !== 1 || m.load !== loadId) return
     if (m.type === 'connect' && ev.ports.length === 1) {
       const p = ev.ports[0]
-      if (noScripts && (connected || app.pageAway || loads > 1)) {
+      if (connected || app.pageAway) {
         p.close()
         leave()
         return
       }
-      if (port) leave()
       connected = true
       takePort(p)
     } else if (m.type === 'edit-request' || m.type === 'edit-commit') {
@@ -494,13 +485,10 @@ export function createEditor(ctx) {
         break
       case 'ready': {
         if (!bound) break
-        // with scripts blocked the file's page says 'ready' once
-        if (noScripts && readies > 0) {
+        if (frameReady) {
           leave()
           break
         }
-        readies++
-        app.pageAway = false
         frameReady = true
         const inStep = checkRevision(m.rev)
         send('mode', { mode: app.mode })
