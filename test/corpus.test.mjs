@@ -30,3 +30,13 @@ test('the corpus check handles a page nested 7,500 levels deep', async () => {
   assert.equal(r.code, 0, r.out)
   assert.match(r.out, /files 1, failed 0/)
 })
+
+test('the corpus check passes pages with parser-made copies and template content', async () => {
+  const r = await runCorpus({
+    'copies.html': '<!doctype html><body><p class=a><b>one</p><p class=b>two</b></p><p><i>a</p><div>b <em>c</em></div><a href=#>x<div>y</a>z</div></body>',
+    'template.html': '<!doctype html><body><template id=t><li class=row><b>name</b> <i>role</i></li></template><ul id=list></ul></body>',
+  })
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /files 2, failed 0/)
+  assert.match(r.out, /parser copies \(quote-only\) [1-9]/)
+})

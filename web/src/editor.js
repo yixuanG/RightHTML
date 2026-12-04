@@ -180,7 +180,7 @@ export function createEditor(ctx) {
         break
       }
       case 'edit-denied':
-        toast(t('edit.generated'))
+        toast(t(m.reason === 'ambiguous' ? 'edit.ambiguous' : 'edit.generated'))
         break
       case 'edit-dirty':
         if (m.loc === activeEdit) app.pageDraft = true

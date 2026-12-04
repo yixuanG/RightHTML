@@ -70,7 +70,7 @@ const itemsFor = (index, entry) =>
     if (n.nodeName === '#text') return [{ kind: 'text', value: n.value }]
     if (n.tagName) {
       const l = n.sourceCodeLocation?.startTag?.startOffset
-      return l != null && index.byLoc.has(l) ? [{ kind: 'el', loc: l }] : null
+      return l != null && index.byLoc.get(l)?.node === n ? [{ kind: 'el', loc: l }] : null
     }
     return [] // comments vanish in an edit; such elements are skipped below
   })
@@ -94,6 +94,7 @@ for (const file of files) {
   const diff = sameTree(index.doc, parseSource(withoutRuntime))
   if (diff) problems.push(`instrument changed the tree: ${diff}`)
   totals.elements += index.list.length
+  totals.copies = (totals.copies || 0) + index.copies.length
 
   // 2. no-op content edit gives back identical bytes, for every closed element
   for (const e of index.list) {
@@ -155,7 +156,7 @@ for (const file of files) {
 }
 
 console.log(`\nfiles ${totals.files}, failed ${totals.failed}`)
-console.log(`rearranged (quote-only) ${totals.rearranged || 0}`)
+console.log(`rearranged (quote-only) ${totals.rearranged || 0}, parser copies (quote-only) ${totals.copies || 0}`)
 console.log(`elements ${totals.elements}, no-op edits ${totals.noop}, text edits ${totals.text}, attr edits ${totals.attr}`)
 console.log(`slowest instrument: ${slowest.ms.toFixed(1)} ms (${slowest.kb} KB) ${slowest.file}`)
 process.exit(totals.failed ? 1 : 0)

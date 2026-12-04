@@ -35,15 +35,28 @@ const childrenOf = (node) => (node.tagName === 'template' && node.content ? node
 // Every element written in the source (implied <html>/<head>/<body>/<tbody> have
 // no start tag and are skipped), in document order. The walks in this file use
 // an explicit stack: real pages can nest deeper than the call stack allows.
+//
+// Two kinds of element are left out:
+// - Parser-made copies. The parser rebuilds formatting elements that were still
+//   open (`<p><b>x</p>y</b>` gives two <b>); the copy reuses the start tag of the
+//   element written in the source, which comes first in document order. That
+//   first one is indexed; copies are listed in `copies` only. (Copies made by the
+//   adoption agency carry no source location at all.) In the page every copy has
+//   the same data-rh-loc as its original; the runtime keeps it on the first one.
+// - Template content. It is not in the page: scripts clone it, and the clones
+//   are script-made content (quote-only), so it carries no locations either.
 export function indexElements(source, doc = parseSource(source)) {
   const byLoc = new Map()
   const list = []
+  const copies = []
   const stack = [[doc, null, 0]] // node, entry of the nearest written ancestor, depth (html = 1)
   while (stack.length) {
     const [node, parent, depth] = stack.pop()
     const loc = node.sourceCodeLocation
     let entry = parent
-    if (node.tagName && loc?.startTag) {
+    if (node.tagName && loc?.startTag && byLoc.has(loc.startTag.startOffset)) {
+      copies.push({ loc: loc.startTag.startOffset, node })
+    } else if (node.tagName && loc?.startTag) {
       entry = {
         loc: loc.startTag.startOffset,
         tag: node.tagName,
@@ -60,10 +73,11 @@ export function indexElements(source, doc = parseSource(source)) {
       byLoc.set(entry.loc, entry)
       list.push(entry)
     }
-    const kids = childrenOf(node)
+    if (node.tagName === 'template' && node.content) continue
+    const kids = node.childNodes || []
     for (let i = kids.length - 1; i >= 0; i--) if (kids[i].tagName) stack.push([kids[i], entry, depth + 1])
   }
-  return { doc, byLoc, list }
+  return { doc, byLoc, list, copies }
 }
 
 // True when the element's children sit in the source exactly as the parser
@@ -145,7 +159,7 @@ export function textEditable(entry, index) {
       if (!n.tagName) return false // comments and the like
       const l = n.sourceCodeLocation?.startTag?.startOffset
       const e = l != null && index.byLoc.get(l)
-      if (!e || !INLINE_OK.has(n.tagName)) return false
+      if (!e || e.node !== n || !INLINE_OK.has(n.tagName)) return false // not written, or a parser copy
       if (n.tagName === 'br') continue
       if (!isContiguous(e) || e.depth >= MAX_DEPTH) return false
       stack.push(n)
@@ -247,7 +261,7 @@ export function serializeItems(source, index, parentEntry, items) {
   const anchorPos = new Map()
   original.forEach((n, i) => {
     const l = n.sourceCodeLocation?.startTag?.startOffset
-    if (n.tagName && l != null) anchorPos.set(l, i)
+    if (n.tagName && l != null && index.byLoc.get(l)?.node === n) anchorPos.set(l, i) // a parser copy is no anchor
   })
   let cursor = 0 // index into original children of the current segment start
   let textSeen = 0 // text items seen in the current segment
@@ -255,7 +269,7 @@ export function serializeItems(source, index, parentEntry, items) {
     const out = []
     for (let i = from; i < original.length; i++) {
       const n = original[i]
-      if (n.tagName && anchorPos.has(n.sourceCodeLocation?.startTag?.startOffset)) break
+      if (n.tagName && anchorPos.get(n.sourceCodeLocation?.startTag?.startOffset) === i) break
       if (n.nodeName === '#text') out.push(n)
     }
     return out

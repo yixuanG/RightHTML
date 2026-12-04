@@ -55,8 +55,22 @@ written in the source is identified by **`loc`**, the offset of its start tag.
 - **Guards**: `isContiguous` (the element's children sit in the source in
   order and cover its content — false where the parser moved nodes, e.g. text
   after `</body>` or foster-parented table content) and `textEditable`
-  (contiguous, text plus inline elements only). The shell asks before letting the
-  runtime start an edit.
+  (contiguous, text plus inline elements only, not inside `<svg>`/`<math>`,
+  where contentEditable does nothing, and above depth 512, past which Chrome
+  attaches elements somewhere else than parse5 does). The shell asks before
+  letting the runtime start an edit. The tree walks use explicit stacks, so a
+  page nested thousands of levels deep is indexed, not a stack overflow.
+- **Copies**: the parser rebuilds formatting elements that were still open
+  (`<p><b>x</p>y</b>` gives two `<b>`), and scripts clone elements. A copy
+  carries its original's start tag and so its `data-rh-loc`. `indexElements`
+  indexes the first one in document order, the one written in the source, and
+  lists the rest in `copies`; in the page, the runtime keeps the attribute on
+  the first element that claims a location (a `MutationObserver` from the top of
+  `<head>`) and removes it from later copies, which are then quote-only like
+  anything a script drew. The runtime never starts an edit on a location several
+  elements share, and reports the nearest ancestor with a location of its own.
+  `<template>` content is neither indexed nor instrumented: the page shows
+  clones of it, which are script-made.
 
 ## The flows
 

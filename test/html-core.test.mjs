@@ -229,3 +229,44 @@ test('SVG and MathML content is never text-editable (contentEditable does not wo
   assert.equal(textEditable(inForeign, ix), false, 'HTML inside <foreignObject>')
   assert.equal(textEditable(plain, ix), true)
 })
+
+// ---------- parser-made copies and template content ----------
+
+test('a formatting element the parser reconstructs is indexed once, at the element written in the source', async () => {
+  const { textEditable } = await import('../html-core/index.mjs')
+  // the parser closes <b> with the first <p> and makes a second <b> for "two"
+  const src = '<p class=a><b>one</p><p class=b>two</b></p>'
+  const ix = indexElements(src)
+  const loc = src.indexOf('<b>')
+  assert.equal(ix.list.filter((e) => e.loc === loc).length, 1)
+  const b = ix.byLoc.get(loc)
+  assert.equal(b.node.parentNode.attrs[0].value, 'a', 'the first <b>, inside p.a, is the source element')
+  assert.equal(ix.copies.length, 1)
+  assert.equal(ix.copies[0].loc, loc)
+  assert.equal(ix.copies[0].node.parentNode.attrs[0].value, 'b')
+  const out = instrument(src)
+  assert.equal(out.match(/data-rh-loc="\d+"/g).length, 3) // p.a, b, p.b: the copy has no tag of its own
+  // the paragraph holding the copy is quote-only
+  const pb = ix.list.find((e) => e.tag === 'p' && e.node.attrs[0].value === 'b')
+  assert.equal(textEditable(pb, ix), false)
+})
+
+test('an inline child that is a parser copy makes its parent quote-only', async () => {
+  const { textEditable } = await import('../html-core/index.mjs')
+  // the second <i> is rebuilt from the first one's token inside the <div>
+  const src = '<p><i>a</p><div>b <em>c</em></div>'
+  const ix = indexElements(src)
+  const div = ix.list.find((e) => e.tag === 'div')
+  assert.equal(ix.copies.length, 1)
+  assert.equal(textEditable(div, ix), false)
+})
+
+test('template content is neither indexed nor instrumented', async () => {
+  const src = '<template id=t><p class=in>inside <b>x</b></p></template><p class=out>outside</p>'
+  const ix = indexElements(src)
+  assert.deepEqual(ix.list.map((e) => e.tag), ['template', 'p'])
+  assert.equal(ix.list[1].node.attrs[0].value, 'out')
+  const out = instrument(src)
+  assert.match(out, /<template id=t data-rh-loc="0"><p class=in>inside <b>x<\/b><\/p><\/template>/)
+  assert.equal(elementAtLines(src, ix, 1).tag, 'template')
+})

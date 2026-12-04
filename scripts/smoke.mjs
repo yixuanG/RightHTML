@@ -71,6 +71,25 @@ const PAGE = `<!doctype html>
 </html>
 `.replace('\n<html', '\r\n<html')
 
+// Parser and script copies, template clones, a shared location.
+const EDGE = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Edge cases</title>
+<style>body{font:16px/1.5 sans-serif;margin:40px} p{margin:8px 0}</style>
+</head>
+<body>
+<p class="c1"><b class="bc">one</p><p class="c2">two</b></p>
+<template id="tpl"><p class="tp">from a template</p></template>
+<div id="host"></div>
+<p class="orig">Original text</p>
+<p class="dup">Another paragraph</p>
+<script>
+  document.getElementById('host').append(document.getElementById('tpl').content.cloneNode(true))
+  document.body.append(document.querySelector('p.orig').cloneNode(true))
+</script>
+</body>
+</html>
+`
+
 function connect(wsUrl) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl)
@@ -368,6 +387,39 @@ async function main() {
     )
     await waitFor(async () => (await fs.readFile(file, 'utf8')).includes('ZZQ'), 'source edit saved', 4000).catch(() => null)
     await sleep(800)
+
+    // 8d. copies: parser-made and script-made copies carry no location; an
+    // element whose location is shared is never edited
+    const edgeFile = path.join(ROOT, 'edge.html')
+    await fs.writeFile(edgeFile, EDGE)
+    const openFile = async (abs, name) => {
+      await fetch(`http://127.0.0.1:${PORT}/api/current`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-righthtml': '1', 'x-righthtml-token': TOKEN }, body: JSON.stringify({ path: abs }) })
+      await waitFor(() => evalTop(`document.querySelector('#fname').textContent === ${JSON.stringify(name)} && document.querySelector('#source').hidden`), `${name} open`)
+    }
+    await openFile(edgeFile, 'edge.html')
+    await waitFor(() => evalPage(`document.title === 'Edge cases' && document.readyState === 'complete'`), 'edge page ready')
+    const bold = await evalPage(`[...document.querySelectorAll('b.bc')].map((b) => b.hasAttribute('data-rh-loc'))`)
+    check(JSON.stringify(bold) === '[true,false]', `a parser-made copy has no location, its original keeps it (${JSON.stringify(bold)})`)
+    check(await evalPage(`!!document.querySelector('p.tp') && !document.querySelector('p.tp').hasAttribute('data-rh-loc')`), 'content cloned from a <template> has no location')
+    const origs = await evalPage(`[...document.querySelectorAll('p.orig')].map((p) => p.hasAttribute('data-rh-loc'))`)
+    check(JSON.stringify(origs) === '[true,false]', `a script-made clone has no location, the original keeps it (${JSON.stringify(origs)})`)
+    const editable = () => evalPage(`[...document.querySelectorAll('p.orig, p.dup')].map((p) => p.isContentEditable)`)
+    await click(await pointOf('p.orig ~ p.orig'), 2)
+    await sleep(400)
+    check(JSON.stringify(await editable()) === '[false,false,false]', 'double-clicking a clone edits neither it nor its original')
+    await click(await pointOf('p.orig'), 2)
+    await waitFor(async () => (await editable())[0], 'edit on the original', 3000).then(
+      () => check(true, 'the original stays editable'),
+      () => check(false, 'the original stays editable'),
+    )
+    await key('Escape')
+    await waitFor(async () => !(await editable())[0], 'edit cancelled', 3000).catch(() => null)
+    await evalPage(`document.querySelector('p.dup').setAttribute('data-rh-loc', document.querySelector('p.orig').getAttribute('data-rh-loc'))`)
+    await click(await pointOf('p.orig'), 2)
+    await sleep(400)
+    check(!(await editable()).some(Boolean), 'an element whose location is shared is not edited')
+    check((await fs.readFile(edgeFile, 'utf8')) === EDGE, 'the edge page is unchanged on disk')
+    await openFile(file, 'page.html')
 
     // 8c. a visual edit being typed survives an external change (conflict, not reload)
     await waitFor(() => evalPage(`!!document.querySelector('ul li')`), 'page ready for draft test')

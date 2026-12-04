@@ -85,7 +85,52 @@
     const v = el?.getAttribute?.(LOC)
     return v == null ? null : Number(v)
   }
-  const anchorOf = (el) => (el?.closest ? el.closest(`[${LOC}]`) : null)
+  const withLoc = (loc) => document.querySelectorAll(`[${LOC}="${loc}"]`)
+  // One element per location: a loc shared by several elements names none of them.
+  const unique = (el) => {
+    const loc = locOf(el)
+    return loc != null && withLoc(loc).length === 1
+  }
+  // The nearest element (itself or an ancestor) whose location is its own.
+  const anchorOf = (el) => {
+    let a = el?.closest ? el.closest(`[${LOC}]`) : null
+    while (a && !unique(a)) a = a.parentElement ? a.parentElement.closest(`[${LOC}]`) : null
+    return a
+  }
+
+  // ---------- copies keep no location ----------
+  // The parser rebuilds formatting elements that were still open (`<p><b>x</p>y</b>`
+  // gives two <b>), and scripts clone elements (cloneNode, innerHTML of a copy).
+  // Each copy carries the original's data-rh-loc. The first element to claim a
+  // location keeps it, which for parser copies is the one written in the source
+  // (html-core indexes that one); later copies lose the attribute and become
+  // quote-only, like anything else a script drew. The observer runs before any
+  // page script can see a parser copy: the parser checks microtasks before a script.
+  const owners = new Map() // loc -> element
+  function claim(el) {
+    const loc = locOf(el)
+    if (loc == null) return
+    const owner = owners.get(loc)
+    if (owner && owner !== el && owner.isConnected) el.removeAttribute(LOC)
+    else owners.set(loc, el)
+  }
+  function claimTree(node) {
+    if (node.nodeType !== 1 || !node.isConnected || isOurs(node)) return
+    claim(node)
+    for (const d of node.querySelectorAll(`[${LOC}]`)) claim(d)
+  }
+  const claimAdded = (records) => {
+    for (const r of records) for (const n of r.addedNodes) claimTree(n)
+  }
+  const copies = new MutationObserver(claimAdded)
+  copies.observe(document, { childList: true, subtree: true })
+  for (const el of document.querySelectorAll(`[${LOC}]`)) claim(el)
+  // after locations moved: drop the stale keys, the first element in document order keeps each
+  function reclaim() {
+    claimAdded(copies.takeRecords())
+    owners.clear()
+    for (const el of document.querySelectorAll(`[${LOC}]`)) claim(el)
+  }
 
   function selectorOf(el) {
     const parts = []
@@ -197,13 +242,22 @@
       post('edit-denied', { reason: 'generated', element: describe(el) })
       return
     }
+    if (!unique(el)) {
+      post('edit-denied', { reason: 'ambiguous', element: describe(el) })
+      return
+    }
     post('edit-request', { loc, element: describe(el) })
   }
 
   // ---------- direct text edit ----------
   function beginEdit(loc) {
-    const el = document.querySelector(`[${LOC}="${loc}"]`)
-    if (!el) return
+    const all = withLoc(loc)
+    const el = all.length === 1 ? all[0] : null
+    if (!el) {
+      // gone, or shared by copies since the request: never edit a guess
+      post('edit-cancel', { loc })
+      return
+    }
     getSelection()?.removeAllRanges()
     const childLocs = new Set()
     const snapshot = new Map()
@@ -310,9 +364,11 @@
       }
     }
     if (inner) {
-      const el = document.querySelector(`[${LOC}="${inner.loc}"]`)
+      const all = withLoc(inner.loc)
+      const el = all.length === 1 ? all[0] : null
       if (el && el.innerHTML !== inner.html) el.innerHTML = inner.html
     }
+    reclaim()
     repaint()
   }
 
@@ -418,7 +474,8 @@
 
   function target({ loc, selector, text }) {
     if (loc != null) {
-      const el = document.querySelector(`[${LOC}="${loc}"]`)
+      // copies lose their location; if one still shares it, the first is the source element
+      const el = withLoc(loc)[0]
       if (el) return el
     }
     if (selector) {
