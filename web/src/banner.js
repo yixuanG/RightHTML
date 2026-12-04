@@ -1,21 +1,41 @@
 // The thin bar under the tabs: save conflicts, deleted files, auth loss.
 // It offers the three ways out of a conflict: see the diff, take the disk
 // version, or force the editor's version.
+//
+// The editor also keeps a standing notice here about the page's scripts (the
+// question before the first visual edit of a page with scripts, or that its
+// scripts are blocked). A message (show) covers it; hide() brings it back.
 import { h, modal } from './dom.js'
 import { lineDiff } from './diff.js'
 import { app } from './state.js'
 import { t } from './i18n.js'
 
 export function createBanner(ctx) {
-  function show(kids, kind = '') {
+  let notice = null // { kids, kind }
+  let message = false
+
+  function render(kids, kind) {
     const b = document.querySelector('#banner')
     b.className = kind
     b.replaceChildren(...kids)
     b.hidden = false
   }
 
+  function show(kids, kind = '') {
+    message = true
+    render(kids, kind)
+  }
+
   function hide() {
-    document.querySelector('#banner').hidden = true
+    message = false
+    if (notice) render(notice.kids, notice.kind)
+    else document.querySelector('#banner').hidden = true
+  }
+
+  // The editor's standing notice, or null to take it down.
+  function setNotice(kids, kind = '') {
+    notice = kids ? { kids, kind } : null
+    if (!message) hide()
   }
 
   function conflict(msg) {
@@ -53,5 +73,5 @@ export function createBanner(ctx) {
     modal(t('banner.diffTitle'), pre)
   }
 
-  return { show, hide, conflict, showDiff }
+  return { show, hide, conflict, showDiff, notice: setNotice }
 }

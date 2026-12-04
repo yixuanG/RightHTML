@@ -3,9 +3,12 @@
 // (preview-runtime/runtime.js) handles hover, selection and in-place text edits.
 // Every change is applied here to the source with html-core, byte-exact outside
 // the edited element, then saved through the normal conflict-checked PUT.
+// A page that runs scripts of its own is edited only once the person allows it
+// or blocks those scripts ("page scripts" below).
 import {
   applyEdit,
   EditError,
+  hasScripts,
   headingBefore,
   indexElements,
   instrumentRange,
@@ -57,6 +60,40 @@ export function createEditor(ctx) {
     })
   }
 
+  // ---------- page scripts ----------
+  // Page scripts share the runtime's realm and can post its messages, edits
+  // included. So the editor reads from its own text, never from the page,
+  // whether the page runs code of its own:
+  // - It runs none: the preview serves it with scripts blocked (?__rhns=1, a CSP
+  //   nonce only the runtime carries). The runtime is then the only code in the
+  //   page, and visual edits go through.
+  // - It does: its scripts run, and visual editing stays locked (no edit-begin
+  //   sent, no commit written) until the person allows it for this file, or
+  //   blocks the page's scripts to edit. Both last until the editor is reloaded.
+  const allowed = new Set() // paths whose scripts may run while visual edits are taken
+  const blocked = new Set() // paths shown with their scripts blocked
+  let noScripts = false // the page in the frame was served with its scripts blocked
+  let consent = null // { loc, frame, path }: the edit waiting for the person's answer
+  const unlocked = () => noScripts || allowed.has(app.path)
+
+  // A random id per load, in the URL (__rh) and so on the runtime tag: every
+  // runtime message names it. A document the frame is sent to afterwards (a
+  // link, a refresh) is served without it and cannot pass for the file's page.
+  let loadId = null
+  const newLoadId = () =>
+    btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+  // The frame shows another document than the file's page (a followed link):
+  // editing waits, and the next mode switch loads the file again.
+  function leave() {
+    if (app.pageAway) return
+    app.pageAway = true
+    frameReady = false
+    activeEdit = null
+    app.pageDraft = false
+    setStatus(t('preview.away'), 'warn')
+  }
+
   // Each document the iframe shows fires 'load'; the open file's page says
   // 'ready' first. A load without one is a page the preview was navigated to (a
   // link followed in interact mode): the preview serves it without the runtime,
@@ -68,28 +105,105 @@ export function createEditor(ctx) {
     app.pageAway = false
     loads = readies = 0
     queue = queue.filter(({ msg }) => usesLocation(msg))
+    const text = app.text ?? ''
+    app.scripted = hasScripts(text, indexFor(text).index.doc)
+    noScripts = !app.scripted || blocked.has(app.path)
+    app.noScripts = noScripts
+    loadId = newLoadId()
+    consent = null
     const f = h('iframe', { id: 'page', sandbox: SANDBOX, title: app.name || 'page', referrerpolicy: 'no-referrer' })
     // __rh marks the document the editor loads: only it gets the runtime.
     // __rhrev names the revision expected; the page says which one it got.
     const u = new URL(url)
     if (app.baseHash) u.searchParams.set('__rhrev', app.baseHash)
-    u.searchParams.set('__rh', String(Date.now()))
+    u.searchParams.set('__rh', loadId)
+    if (noScripts) u.searchParams.set('__rhns', '1')
     f.src = u.href
     f.addEventListener('load', () => {
       const n = ++loads
+      if (frame !== f) return
+      // with scripts blocked the page cannot reload or leave by itself: a second
+      // document is not the file's page, whatever it says
+      if (noScripts && n > 1) return leave()
       // 'ready' is posted at DOMContentLoaded; give it time to arrive
       setTimeout(() => {
         if (frame !== f || readies >= n || app.pageAway) return
-        app.pageAway = true
-        frameReady = false
-        setStatus(t('preview.away'), 'warn')
+        leave()
       }, 600)
     })
     $('#editor').replaceChildren(f)
     frame = f
+    showNotice()
+  }
+
+  // The banner's word on scripts: the question before a first edit, or that the
+  // page's scripts are blocked (the person chose that) with the way back.
+  function showNotice() {
+    const name = app.name || ''
+    const button = (act, label, onclick, primary = false) =>
+      h('button', { type: 'button', class: primary ? 'primary' : null, 'data-act': act, onclick }, label)
+    if (consent && consent.frame === frame && frame) {
+      ctx.banner.notice(
+        [
+          h('span', {}, t('edit.consent', { name })),
+          h('div', { class: 'spacer' }),
+          button('cancel', t('edit.cancel'), cancelConsent),
+          button('block', t('edit.blockScripts'), blockScripts),
+          button('allow', t('edit.allowFile'), allowScripts, true),
+        ],
+        'warn',
+      )
+    } else if (frame && noScripts && app.scripted) {
+      ctx.banner.notice([
+        h('span', {}, t('preview.noScripts', { name })),
+        h('div', { class: 'spacer' }),
+        button('run-scripts', t('preview.runScripts'), runScripts),
+      ])
+    } else ctx.banner.notice(null)
+  }
+
+  // Only for a request the person just made in the page (it has the focus), so
+  // a script firing while they are elsewhere cannot put the question up.
+  function askConsent(loc) {
+    if (document.activeElement !== frame) return
+    consent = { loc, frame, path: app.path }
+    showNotice()
+  }
+  function cancelConsent() {
+    consent = null
+    showNotice()
+  }
+  function allowScripts() {
+    const c = consent
+    consent = null
+    if (c?.path === app.path) allowed.add(c.path)
+    showNotice()
+    if (!c || c.frame !== frame || c.path !== app.path) return
+    if (activeEdit !== null || !canReadPreview() || app.mode !== 'edit' || ctx.source.shown() || app.readOnly) return
+    if (!describeLoc(c.loc)?.editable) return
+    frame.focus()
+    beginEdit(c.loc)
+  }
+  // Reload this file with its scripts blocked, or running again (locked again
+  // unless the file is allowed). An edit being typed is finished first.
+  function blockScripts() {
+    if (activeEdit !== null || app.pageDraft) return toast(t('undo.finishEdit'))
+    consent = null
+    blocked.add(app.path)
+    refreshPreview()
+  }
+  function runScripts() {
+    if (activeEdit !== null || app.pageDraft) return toast(t('undo.finishEdit'))
+    blocked.delete(app.path)
+    refreshPreview()
   }
 
   let activeEdit = null
+  // one begin, one commit: a commit for any other element is ignored
+  function beginEdit(loc) {
+    activeEdit = loc
+    send('edit-begin', { loc })
+  }
 
   // The preview reads the file from disk on its own. A write between the editor's
   // read and the page's, or a reload while the text here is not saved yet, leaves
@@ -211,6 +325,7 @@ export function createEditor(ctx) {
     if (!app.previewUrl) {
       $('#editor').replaceChildren(h('div', { class: 'page-error' }, t('preview.unavailable')))
       frame = null
+      showNotice()
       return
     }
     load(app.previewUrl)
@@ -296,8 +411,21 @@ export function createEditor(ctx) {
     if (!frame || ev.source !== frame.contentWindow) return
     const m = ev.data
     if (!m || m.rh !== 1) return
+    // every runtime message names this load; another document in the frame cannot
+    if (m.load !== loadId) {
+      if (noScripts || m.type === 'ready') leave()
+      return
+    }
     switch (m.type) {
+      case 'leaving':
+        if (noScripts) leave()
+        break
       case 'ready': {
+        // with scripts blocked the file's page says 'ready' once
+        if (noScripts && readies > 0) {
+          leave()
+          break
+        }
         readies++
         app.pageAway = false
         frameReady = true
@@ -340,12 +468,9 @@ export function createEditor(ctx) {
         }
         const info = describeLoc(m.loc)
         if (app.readOnly) toast(t('file.readOnly'), 'err')
-        else if (info?.editable) {
-          // one begin, one commit: a commit for any other element is ignored
-          activeEdit = m.loc
-          send('edit-begin', { loc: m.loc })
-        }
-        else toast(t('edit.notText'))
+        else if (!info?.editable) toast(t('edit.notText'))
+        else if (!unlocked()) askConsent(m.loc)
+        else beginEdit(m.loc)
         break
       }
       case 'edit-denied':
@@ -361,6 +486,12 @@ export function createEditor(ctx) {
         }
         break
       case 'edit-commit':
+        // locked: the page's scripts run and the person has not allowed editing
+        // here, so nothing the page sends is written
+        if (!unlocked()) {
+          refuseForged()
+          break
+        }
         if (activeEdit === null || m.loc !== activeEdit) break
         activeEdit = null
         app.pageDraft = false

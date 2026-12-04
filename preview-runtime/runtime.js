@@ -4,6 +4,8 @@
 // write. Page scripts share this realm and could forge messages, so the shell
 // treats them as requests about this one file, never as authority over others,
 // and takes an edit only when it reports real input (see "trusted input" below).
+// A page with scripts is edited only once the person allows it; a page without
+// is served with scripts blocked (data-rh-noscript), where this is the only code.
 ;(() => {
   if (window.__rhRuntime) return
   window.__rhRuntime = true
@@ -13,9 +15,26 @@
   // the file revision this page was instrumented from; the shell compares it with
   // the text it holds, since the preview reads the file from disk on its own
   const REV = document.currentScript?.getAttribute('data-rh-rev') || null
+  // the editor's random id for this load; every message names it, so a document
+  // the preview was sent to afterwards cannot pass for this one
+  const LOAD = document.currentScript?.getAttribute('data-rh-load') || null
+  // served with the page's scripts blocked: this runtime is the only code here
+  const NO_SCRIPTS = document.currentScript?.hasAttribute('data-rh-noscript') === true
   const parentWin = window.parent
   if (!parentWin || parentWin === window) return
-  const post = (type, data = {}) => parentWin.postMessage({ rh: 1, type, ...data }, '*')
+  const post = (type, data = {}) => parentWin.postMessage({ rh: 1, type, ...data, load: LOAD }, '*')
+
+  // With scripts blocked the editor lets edits through without asking, so the
+  // page must stay this document: no link, refresh or form takes the frame to
+  // another one (whose scripts might run). The preview already turned meta
+  // refresh off; the Navigation API stops the rest where the browser has it, and
+  // the editor pauses editing if another document loads anyway ('leaving').
+  if (NO_SCRIPTS) {
+    window.navigation?.addEventListener('navigate', (e) => {
+      if (e.cancelable && !e.destination?.sameDocument && e.downloadRequest == null) e.preventDefault()
+    })
+    addEventListener('pagehide', () => post('leaving'))
+  }
 
   let mode = 'edit' // 'edit': clicks select, page handlers are held back; 'interact': the page works as is
   let hovered = null
