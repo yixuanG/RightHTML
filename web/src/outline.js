@@ -48,8 +48,10 @@ export function createOutline(ctx) {
                 class: 'ol-item',
                 style: `padding-left: ${10 + (it.level - min) * 12}px`,
                 title: it.text,
-                onclick: () => {
-                  if (ctx.source.shown()) ctx.source.toggle(false)
+                onclick: async () => {
+                  const path = app.path
+                  if (ctx.source.shown()) await ctx.source.toggle(false)
+                  if (ctx.source.shown() || app.path !== path) return
                   ctx.editor.selectLoc(it.loc)
                   if (narrowPane.matches) {
                     toggle(false)

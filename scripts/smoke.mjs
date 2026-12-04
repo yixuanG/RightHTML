@@ -73,7 +73,7 @@ const PAGE = `<!doctype html>
 
 // Parser and script copies, template clones, a shared location.
 const EDGE = `<!doctype html>
-<html><head><meta charset="utf-8"><title>Edge cases</title>
+<html><head><meta charset="utf-8"><title>Edge cases</title><base href="/assets/">
 <style>body{font:16px/1.5 sans-serif;margin:40px} p{margin:8px 0}</style>
 </head>
 <body>
@@ -82,8 +82,10 @@ const EDGE = `<!doctype html>
 <div id="host"></div>
 <p class="orig">Original text</p>
 <p class="dup">Another paragraph</p>
+<p id="replaced">Text replaced by a script</p>
 <p class="linkp">See <a class="rl" href="/edge.html">this page</a> now</p>
 <img id="rimg" src="/edge.svg" alt="">
+<img id="base-img" src="base.svg?v=2#logo" alt="">
 <script src="/edge-root.js"></script>
 <script>
   window.__kids = {}
@@ -95,6 +97,7 @@ const EDGE = `<!doctype html>
 <iframe id="kid2" src="/edge-child.html" style="display:block;width:320px;height:120px;border:1px solid #999"></iframe>
 <p><a id="away" href="/edge-child.html">Leave the file</a> <a id="offsite" href="https://example.invalid/">Off the machine</a></p>
 <form id="frm" action="//127.0.0.1:9/collect" method="post"><input name="q" value="x"><button id="sendbtn">Send</button></form>
+<button id="inline-handler" onclick="this.dataset.clicked = 'yes'">Inline handler</button>
 <script>
   window.__violations = []
   document.addEventListener('securitypolicyviolation', (e) => window.__violations.push(\`\${e.effectiveDirective} \${e.blockedURI}\`))
@@ -302,6 +305,15 @@ async function main() {
     const h2loc = Number(await evalPage(`document.querySelector('section h2').getAttribute('data-rh-loc')`))
     check((await fs.readFile(file, 'utf8')).startsWith('<h2>', h2loc), 'later elements were re-located after the edit')
 
+    // Saving from inside a visual edit writes the active draft immediately.
+    await click(await pointOf('h1'), 2)
+    await waitFor(() => evalPage(`document.querySelector('h1').isContentEditable`), 'title edit for manual save')
+    await send('Input.insertText', { text: ' revised' })
+    await key('s', MOD)
+    const manualSave = expected.replace('Quarterly   report', 'Quarterly   report revised')
+    check(await waitFor(async () => (await fs.readFile(file, 'utf8')) === manualSave, 'manual save of active visual edit', 1000).catch(() => false), '⌘S saves an active visual draft')
+    await key('Escape')
+
     // 4. script-generated content cannot be edited, but can be quoted
     await click(await pointOf('p.made'), 2)
     await sleep(300)
@@ -419,14 +431,45 @@ async function main() {
     await waitFor(() => evalTop(`!!document.querySelector('#source .cm-content') && !document.querySelector('#source').hidden`), 'source shown again')
     await evalTop(`document.querySelector('#source .cm-content').focus()`)
     await send('Input.insertText', { text: 'ZZQ' })
-    await sleep(200)
-    await evalTop(`document.querySelector('#btn-source').click()`)
+    const holdSourceSave = () => evalTop(`(() => {
+      const fetchNow = window.fetch
+      window.releaseSourceSave = null
+      window.fetch = (url, init) => {
+        if (init?.method !== 'PUT') return fetchNow(url, init)
+        window.fetch = fetchNow
+        return new Promise((resolve) => { window.releaseSourceSave = () => resolve(fetchNow(url, init)) })
+      }
+    })()`)
+    await holdSourceSave()
+    await evalTop(`(() => {
+      if (document.querySelector('#outline').hidden) document.querySelector('#btn-outline').click()
+      document.querySelector('#outline .ol-item').click()
+    })()`)
+    await waitFor(() => evalTop(`!!window.releaseSourceSave`), 'source save held')
+    check(await evalTop(`document.querySelector('#editor').hidden`), 'the previous preview stays hidden while a source save is pending')
+    await evalTop(`window.releaseSourceSave()`)
     await waitFor(() => evalPage(`document.body.textContent.includes('ZZQ')`), 'preview shows the source edit', 6000).then(
       () => check(true, 'a source-mode edit shows in the preview after switching back'),
       () => check(false, 'a source-mode edit shows in the preview after switching back'),
     )
     await waitFor(async () => (await fs.readFile(file, 'utf8')).includes('ZZQ'), 'source edit saved', 4000).catch(() => null)
+    check(await waitFor(() => evalPage(`document.querySelector('rh-overlay').shadowRoot.querySelector('.tag.s').textContent.startsWith('h1')`), 'outline selects the heading in the refreshed preview', 4000).catch(() => false), 'an outline click selects its heading after the source save')
     await sleep(800)
+
+    await evalTop(`document.querySelector('#btn-source').click()`)
+    await send('Input.insertText', { text: '<!-- keep local -->' })
+    const syncedSource = await fs.readFile(file, 'utf8')
+    await fs.writeFile(file, syncedSource.replace('id="title"', 'id="disk-title"'))
+    await waitFor(() => evalTop(`!document.querySelector('#banner').hidden`), 'source edit conflict')
+    await holdSourceSave()
+    await evalTop(`document.querySelector('#btn-source').click()`)
+    await waitFor(() => evalTop(`window.releaseSourceSave`), 'source conflict save held')
+    await evalTop(`window.releaseSourceSave()`)
+    await waitFor(() => evalTop(`document.querySelector('#status').classList.contains('err')`), 'source conflict response')
+    check(await evalTop(`!document.querySelector('#source').hidden && document.querySelector('#source .cm-content').textContent.includes('keep local')`), 'a source conflict keeps the draft visible in source mode')
+    await evalTop(`([...document.querySelectorAll('#banner button')][1]).click()`)
+    await waitFor(() => evalTop(`document.querySelector('#banner').hidden`), 'disk version accepted')
+    if (await evalTop(`!document.querySelector('#source').hidden`)) await evalTop(`document.querySelector('#btn-source').click()`)
 
     // 8d. copies: parser-made and script-made copies carry no location; an
     // element whose location is shared is never edited
@@ -435,6 +478,8 @@ async function main() {
     await fs.writeFile(path.join(ROOT, 'edge-root.js'), 'window.__rootScript = true')
     await fs.writeFile(path.join(ROOT, 'edge-child.html'), EDGE_CHILD)
     await fs.writeFile(path.join(ROOT, 'edge.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>')
+    await fs.mkdir(path.join(ROOT, 'assets'))
+    await fs.copyFile(path.join(ROOT, 'edge.svg'), path.join(ROOT, 'assets', 'base.svg'))
     const openFile = async (abs, name) => {
       await fetch(`http://127.0.0.1:${PORT}/api/current`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-righthtml': '1', 'x-righthtml-token': TOKEN }, body: JSON.stringify({ path: abs }) })
       await waitFor(() => evalTop(`document.querySelector('#fname').textContent === ${JSON.stringify(name)} && document.querySelector('#source').hidden`), `${name} open`)
@@ -462,13 +507,21 @@ async function main() {
     await sleep(400)
     check(!(await editable()).some(Boolean), 'an element whose location is shared is not edited')
     check((await fs.readFile(edgeFile, 'utf8')) === EDGE, 'the edge page is unchanged on disk')
+    await evalPage(`(() => { const p = document.getElementById('replaced'); p.replaceWith(p.cloneNode(true)) })()`)
+    check(await evalPage(`!document.getElementById('replaced').hasAttribute('data-rh-loc')`), 'a replacement clone stays quote-only after the original is removed')
 
     // 8e. root-relative URLs ("/x") resolve under the workspace root
     check(await evalPage('window.__rootScript === true'), 'a root-relative <script src="/…"> loads')
     check(await evalPage(`(() => { const i = document.getElementById('rimg'); return i.complete && i.naturalWidth > 0 })()`), 'a root-relative <img src="/…"> loads')
+    check(await evalPage(`document.getElementById('base-img').naturalWidth > 0`), 'a rebased <base> resolves a relative image with a query and hash')
     const capPath = new URL(await evalPage('location.href')).pathname.split('/').slice(0, 3).join('/') // /<cap>/f
     await click(await pointOf('p.linkp'), 2)
     await waitFor(() => evalPage(`document.querySelector('p.linkp').isContentEditable`), 'edit on p.linkp')
+    await send('Input.insertText', { text: 'cancel this' })
+    await key('Escape')
+    check(await evalPage(`document.querySelector('p.linkp').textContent === 'See this page now' && document.querySelector('a.rl').hasAttribute('data-rh-loc')`), 'cancelling restores the original inline link and its location')
+    await click(await pointOf('p.linkp'), 2)
+    await waitFor(() => evalPage(`document.querySelector('p.linkp').isContentEditable`), 'edit after cancellation')
     await evalPage(`(() => { const t = document.querySelector('p.linkp').firstChild; const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 3); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
     await send('Input.insertText', { text: 'Read' })
     await key('Enter')
@@ -526,6 +579,8 @@ async function main() {
     await evalTop(`document.querySelector('#btn-mode').click()`)
     await waitFor(() => evalTop(`document.querySelector('#btn-mode').getAttribute('aria-pressed') === 'true'`), 'interact mode for CSP')
     await sleep(200)
+    await click(await pointOf('#inline-handler'))
+    check(await evalPage(`document.getElementById('inline-handler').dataset.clicked === 'yes'`), 'the preview CSP allows an inline handler in interact mode')
     await click(await pointOf('#sendbtn'))
     await sleep(800)
     const afterSubmit = await evalPage(`[document.title, window.__violations.filter((v) => v.startsWith('form-action'))]`).catch(() => null)
@@ -555,6 +610,37 @@ async function main() {
     )
     check(await evalPage(`(document.querySelector('ul li')?.textContent || '').includes('DRAFT')`).catch(() => false), 'the typed draft is still in the page')
     await key('Escape')
+    await evalTop(`document.querySelectorAll('#banner button')[1].click()`)
+    await waitFor(() => evalTop(`document.querySelector('#banner').hidden`), 'external revision accepted')
+    await waitFor(() => evalPage(`document.readyState === 'complete' && !!document.querySelector('ul li')`), 'external revision preview ready')
+
+    await click(await pointOf('ul li:first-child'), 2)
+    await waitFor(() => evalPage(`document.querySelector('ul li').isContentEditable`), 'active edit to quote')
+    await send('Input.insertText', { text: ' quoted' })
+    await key('l', MOD)
+    await waitFor(() => evalTop(`!!document.querySelector('.qp-text')`), 'quote opened from an active edit')
+    check(await evalTop(`document.querySelector('.qp-text').textContent.includes('<li>Supply delays quoted</li>')`), '⌘L quotes the text just typed in the visual edit')
+    await key('Escape')
+
+    await click(await pointOf('ul li:first-child'), 2)
+    await waitFor(() => evalPage(`document.querySelector('ul li').isContentEditable`), 'active edit to quote from the toolbar')
+    await send('Input.insertText', { text: ' twice' })
+    await evalTop(`document.querySelector('#btn-quote').click()`)
+    await waitFor(() => evalTop(`!!document.querySelector('.qp-text')`), 'toolbar quote opened from an active edit')
+    check(await evalTop(`document.querySelector('.qp-text').textContent.includes('<li>Supply delays quoted twice</li>')`), 'the quote button commits the draft before building the quote')
+    await key('Escape')
+
+    await click(await pointOf('ul li:last-child'), 2)
+    await waitFor(() => evalPage(`document.querySelector('ul li:last-child').isContentEditable`), 'active edit before switching tabs')
+    await send('Input.insertText', { text: ' on tab switch' })
+    const edgeTab = await evalTop(`(() => {
+      const tab = [...document.querySelectorAll('#tabs .tab-name')].find((b) => b.textContent === 'edge.html')
+      const r = tab.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })()`)
+    await click(edgeTab)
+    await waitFor(() => evalTop(`document.querySelector('#fname').textContent === 'edge.html'`), 'tab switches after visual edit', 4000).catch(() => false)
+    check(await evalTop(`document.querySelector('#fname').textContent === 'edge.html'`) && (await fs.readFile(file, 'utf8')).includes('<li>FX exposure on tab switch</li>'), 'clicking another tab saves the active visual draft before switching')
 
     const realErrors = errors.filter((e) => !/Failed to fetch|ERR_|net::|blocked|CORS/i.test(e))
     check(realErrors.length === 0, `no script errors${realErrors.length ? `: ${realErrors.join(' | ')}` : ''}`)

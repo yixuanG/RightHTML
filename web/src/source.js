@@ -40,6 +40,7 @@ export function createSource(ctx) {
   let view = null
   let loadedPath = null
   let editedHere = false
+  let leaving = false
   const theme = new Compartment()
   const readOnly = new Compartment()
 
@@ -75,6 +76,7 @@ export function createSource(ctx) {
     if (loadedPath !== app.path || !view.state.doc.eq(view.state.toText(text))) {
       // Replaced source has a different history, even if the new file is identical.
       view.setState(sourceState(text))
+      editedHere = false
     } else if (view.state.readOnly !== !!app.readOnly) {
       view.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(!!app.readOnly)) })
     }
@@ -82,8 +84,8 @@ export function createSource(ctx) {
 
   const shown = () => !$('#source').hidden
 
-  function toggle(show = !shown()) {
-    if (show === shown()) return
+  async function toggle(show = !shown()) {
+    if (show === shown() || leaving) return
     const src = $('#source')
     if (show) {
       ctx.quote.close()
@@ -99,14 +101,22 @@ export function createSource(ctx) {
       }
       v.focus()
     } else {
+      if (editedHere) {
+        const path = app.path
+        leaving = true
+        try {
+          // Keep the source visible while the preview still refers to the previous file revision.
+          await ctx.files.save({ quiet: true })
+        } finally {
+          leaving = false
+        }
+        if (path !== app.path || app.pendingDisk || ctx.editor.hasLocalEdits()) return
+        editedHere = false
+        ctx.editor.refreshPreview()
+      }
       src.hidden = true
       $('#editor').hidden = false
       const head = view && sourceOffset(view.state.doc, view.state.selection.main.head, lineStarts(app.text))
-      if (editedHere) {
-        editedHere = false
-        // the preview reads the file from disk: write the source edits first
-        void Promise.resolve(ctx.files.save({ quiet: true })).catch(() => {}).finally(() => ctx.editor.refreshPreview())
-      }
       if (head != null && app.text) {
         const e = elementAtRange(ctx.editor.indexFor().index, head, head)
         if (e && e.tag !== 'body') ctx.editor.selectLoc(e.loc)

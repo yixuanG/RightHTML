@@ -336,3 +336,27 @@ test('rebaseCss rebases url() and @import, and instrumentRange rebases the edite
     `See <a href="${ROOT}/doc.html" data-rh-loc="${src.indexOf('<a')}">the doc</a> <img src="${ROOT}/i.png" data-rh-loc="${src.indexOf('<img')}">`,
   )
 })
+
+test('CSS rebasing preserves literal text and leaves other URL schemes alone', async () => {
+  const { rebaseCss } = await import('../html-core/index.mjs')
+  const unchanged = [
+    '/* Example: url(/image.svg) */',
+    '.demo::before { content: "url(/shown-as-text.svg)" }',
+    '.demo { --value: custom-url(/custom.svg); background: url(//cdn.example/bg.svg) }',
+    '.icon { background: url(data:image/svg+xml;base64,AAAA); fill: url(#paint) }',
+  ].join('\n')
+  const sheet = `${unchanged}\n@import /* theme */ "/theme.css?mode=light#version"; .box{background:URL('/bg.svg?v=2#logo')}`
+  assert.equal(rebaseCss(sheet, ROOT), `${unchanged}\n@import /* theme */ "${ROOT}/theme.css?mode=light#version"; .box{background:URL('${ROOT}/bg.svg?v=2#logo')}`)
+  const html = '<p style="--label: &quot;url(/label.svg)&quot;; background: url(&quot;/bg.svg?x=1&amp;y=2#icon&quot;)">x</p>'
+  assert.equal(instrument(html, { root: ROOT }), instrument(html).replace('/bg.svg', `${ROOT}/bg.svg`))
+})
+
+test('mixed srcset candidates preserve data, external URLs and query/hash details', () => {
+  const src = '<img srcset="data:image/png;base64,AAAA 1x, /a.png?v=2&amp;y=3#icon 2x, //cdn.example/b.png 3x, /c.png 4x">'
+  assert.equal(instrument(src, { root: ROOT }), instrument(src).replace('/a.png', `${ROOT}/a.png`).replace('/c.png', `${ROOT}/c.png`))
+})
+
+test('srcset splits candidates on decoded ASCII whitespace and preserves entity spellings', () => {
+  const src = '<img srcset="data:image/png;base64,AAAA&#32;1x,&#32;/a.png 2x, /with\u00a0space.png 3x">'
+  assert.equal(instrument(src, { root: ROOT }), instrument(src).replace('/a.png', `${ROOT}/a.png`).replace('/with', `${ROOT}/with`))
+})

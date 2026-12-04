@@ -200,6 +200,7 @@ export function createEditor(ctx) {
         break
       }
       case 'edit-request': {
+        if (activeEdit !== null || !frameReady || app.mode !== 'edit' || ctx.source.shown()) break
         const info = describeLoc(m.loc)
         if (app.readOnly) toast(t('file.readOnly'), 'err')
         else if (info?.editable) {
@@ -214,14 +215,16 @@ export function createEditor(ctx) {
         toast(t(m.reason === 'ambiguous' ? 'edit.ambiguous' : 'edit.generated'))
         break
       case 'edit-dirty':
-        if (m.loc === activeEdit) app.pageDraft = true
+        if (activeEdit !== null && m.loc === activeEdit) app.pageDraft = true
         break
       case 'edit-cancel':
-        if (m.loc === activeEdit) activeEdit = null
-        app.pageDraft = false
+        if (activeEdit !== null && m.loc === activeEdit) {
+          activeEdit = null
+          app.pageDraft = false
+        }
         break
       case 'edit-commit':
-        if (m.loc !== activeEdit) break
+        if (activeEdit === null || m.loc !== activeEdit) break
         activeEdit = null
         app.pageDraft = false
         commit(m.loc, m.items)

@@ -23,15 +23,15 @@ An agent writes you a 900-line HTML report. One heading is too long, a number is
 
 ## Features
 
-- **Live page, real rendering**: your HTML, CSS and scripts run in a sandboxed preview, exactly as in a browser.
+- **Live page, real rendering**: a browser renders your HTML, CSS and scripts in a sandboxed preview. See [preview limits](SECURITY.md#the-page-being-edited-runs-its-own-scripts).
 - **Click to select**: hover outlines elements; a click selects one and shows its tag and source lines.
 - **Edit text in place**: double-click (or `Enter`) on a text element, type, press `Enter`. Only that element's bytes change on disk — entities like `&amp;`, untouched children, formatting and everything else stay exactly as they were.
 - **Quote to chat (`⌘L`)**: the agent receives the element's source markup and line range (and a CSS selector when a script drew the element). Select text instead to quote just those words.
 - **Jump back**: after an edit the agent calls `html_locate` with lines, a selector or visible text; the editor scrolls there and flashes it.
 - **Source mode**: the same file in CodeMirror, editable. Switching keeps your place in both directions.
-- **Interact mode (`⌘E`)**: click buttons, follow links, flip slides — the page behaves normally until you switch back.
+- **Interact mode (`⌘E`)**: use page controls, flip slides and follow local links. Switch back to return to the file you opened.
 - **No silent overwrites**: every save is hash-checked; an external change while you edit opens a conflict bar with a diff.
-- **Safe by construction**: page scripts run on a separate, cookie-less origin in a sandbox; they cannot reach the editor, the bridge API or other files.
+- **Sandboxed preview**: page scripts run on a separate, cookie-less origin. They can load assets from the workspace and opened folders. Only open pages you trust to run locally.
 - Outline of the page's headings, tabs, `⌘P` quick open, light/dark, English and Chinese UI.
 
 Files: `.html`, `.htm`.
@@ -160,7 +160,7 @@ More: [ARCHITECTURE.md](ARCHITECTURE.md), [SECURITY.md](SECURITY.md), [docs/http
 
 ## Security
 
-A single-user local service bound to `127.0.0.1`. The page you edit runs its scripts in an `<iframe sandbox="allow-scripts">` without `allow-same-origin`, loaded from a separate port that sets no cookies and answers no API; the bridge refuses requests with an opaque or cross-site origin, requires a per-run token and a CSRF header on writes, and only reads or writes `.html`/`.htm` after resolving symlinks. Details and known limits: [SECURITY.md](SECURITY.md).
+A single-user local service bound to `127.0.0.1`. The preview iframe runs scripts with an opaque origin, served from a separate port that sets no cookies and offers no API. The bridge rejects opaque and cross-site API requests and checks the session token and write header. The page shares a JavaScript realm with the preview runtime, so page scripts can request edits to the open file. See [SECURITY.md](SECURITY.md).
 
 ## Contributing
 

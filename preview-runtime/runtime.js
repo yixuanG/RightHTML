@@ -108,13 +108,14 @@
   // (html-core indexes that one); later copies lose the attribute and become
   // quote-only, like anything else a script drew. The observer runs before any
   // page script can see a parser copy: the parser checks microtasks before a script.
-  const owners = new Map() // loc -> element
+  // Keep the claim when a node is detached, without keeping the node alive.
+  const owners = new Map() // loc -> WeakRef(element)
   function claim(el) {
     const loc = locOf(el)
     if (loc == null) return
     const owner = owners.get(loc)
-    if (owner && owner !== el && owner.isConnected) el.removeAttribute(LOC)
-    else owners.set(loc, el)
+    if (owner && owner.deref() !== el) el.removeAttribute(LOC)
+    else if (!owner) owners.set(loc, new WeakRef(el))
   }
   function claimTree(node) {
     if (node.nodeType !== 1 || !node.isConnected || isOurs(node)) return
@@ -127,11 +128,12 @@
   const copies = new MutationObserver(claimAdded)
   copies.observe(document, { childList: true, subtree: true })
   for (const el of document.querySelectorAll(`[${LOC}]`)) claim(el)
-  // after locations moved: drop the stale keys, the first element in document order keeps each
-  function reclaim() {
-    claimAdded(copies.takeRecords())
-    owners.clear()
-    for (const el of document.querySelectorAll(`[${LOC}]`)) claim(el)
+  // The runtime can replace anchored children from source. Retire displaced
+  // owners that page scripts may have moved elsewhere in the DOM.
+  function releaseChild(loc, parent) {
+    const node = owners.get(loc)?.deref()
+    if (node?.isConnected && !parent?.contains(node) && locOf(node) === loc) node.removeAttribute(LOC)
+    owners.delete(loc)
   }
 
   function selectorOf(el) {
@@ -360,8 +362,11 @@
   }
   function cancelEdit() {
     if (!editing) return
-    const { el, before, loc } = editing
+    const { el, before, loc, snapshot } = editing
+    claimAdded(copies.takeRecords())
+    for (const childLoc of snapshot.keys()) releaseChild(childLoc, el)
     el.innerHTML = before
+    claimTree(el)
     stopEditing()
     post('edit-cancel', { loc })
   }
@@ -402,18 +407,28 @@
   // After the shell wrote an edit: shift every later location, and put the
   // instrumented new content in place so nested elements get their locations.
   function reloc({ from, delta, inner }) {
+    claimAdded(copies.takeRecords())
+    const all = inner ? withLoc(inner.loc) : []
+    const parent = all.length === 1 ? all[0] : null
+    const shifted = []
+    for (const [loc, owner] of owners) {
+      if (inner && loc > inner.loc && loc < from) releaseChild(loc, parent)
+      else if (loc >= from && delta) {
+        owners.delete(loc)
+        shifted.push([loc + delta, owner])
+      }
+    }
+    for (const [loc, owner] of shifted) owners.set(loc, owner)
     if (delta) {
       for (const el of document.querySelectorAll(`[${LOC}]`)) {
         const v = locOf(el)
         if (v >= from) el.setAttribute(LOC, String(v + delta))
       }
     }
-    if (inner) {
-      const all = withLoc(inner.loc)
-      const el = all.length === 1 ? all[0] : null
-      if (el && el.innerHTML !== inner.html) el.innerHTML = inner.html
+    if (parent) {
+      if (parent.innerHTML !== inner.html) parent.innerHTML = inner.html
+      claimTree(parent)
     }
-    reclaim()
     repaint()
   }
 
@@ -448,8 +463,8 @@
         if (k === 'z' && editing) return // native undo inside the edited text
         e.preventDefault()
         e.stopImmediatePropagation()
+        if ((k === 's' || k === 'l') && editing && !e.isComposing) commitEdit()
         if (k === 'l') {
-          if (editing) commitEdit()
           post('quote', { quote: currentQuote() })
         } else post('key', { key: k, shift: e.shiftKey })
         return
@@ -576,6 +591,7 @@
         repaint()
         break
       case 'get-quote':
+        if (editing) commitEdit()
         post('quote', { id: m.id, quote: currentQuote(), silent: !!m.silent })
         break
       case 'scroll-to':

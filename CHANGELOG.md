@@ -23,12 +23,14 @@ First release. RightHTML is forked from [RightMD](https://github.com/yixuanG/Rig
 
 - Review fixes: mixed line endings, BOM and entity spellings survive edits; undo
   cannot carry one file into another; a force-save no longer hides a newer conflict.
-- Only an edit the editor started can be committed; a visual edit being typed
-  survives an external change (conflict bar); source edits are saved before the
-  preview refreshes.
-- Deep pages (thousands of nested elements) no longer overflow; parser-made
-  copies and `<template>` content are quote-only.
-- Root-relative URLs (`/x.css`, `<base href="/…">`) load in the preview.
+- The shell pairs each commit with an active edit. A visual draft survives an
+  external change and `⌘S` commits it immediately. Source mode stays visible
+  while saving changes and when a save conflicts.
+- Deep pages (thousands of nested elements) no longer overflow. Parser copies,
+  script clones and `<template>` content are quote-only.
+- Root-relative URLs (`/x.css`, `<base href="/…">`) load in the preview. CSS
+  rewrites preserve literal strings and comments, and `srcset` handles decoded
+  whitespace between candidates.
 - Child frames are selected as a whole in edit mode.
 - Preview CSP: `form-action 'none'`, plain `http:` from other hosts blocked;
   the editor confines preview navigation to this machine.

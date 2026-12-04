@@ -5,6 +5,7 @@
 // The preview copy carries it as data-rh-loc, so a click in the page names the
 // exact bytes to change. Bytes outside an edited range are never touched.
 import { decodeHTML, decodeHTMLAttribute } from 'entities'
+import { DecodingMode, EntityDecoder, htmlDecodeTree } from 'entities/decode'
 import { parse } from 'parse5'
 
 export const LOC_ATTR = 'data-rh-loc'
@@ -163,14 +164,31 @@ const URL_ATTRS = {
 }
 const SVG_URL_ATTRS = ['href', 'xlink:href']
 // one leading slash: "//host" and "/\host" name another host
-const rootRelative = (url) => /^[\x00-\x20]*\/(?![/\\])/.test(url)
-const CSS_QUOTE = String.raw`(?:["']|&quot;|&#0*3[49];|&#[xX]0*2[27];|&apos;)`
-const CSS_URLS = [new RegExp(String.raw`url\(\s*${CSS_QUOTE}?\s*(\/)(?![/\\])`, 'dgi'), new RegExp(String.raw`@import\s*${CSS_QUOTE}(\/)(?![/\\])`, 'dgi')]
+const rootRelative = (url) => /^[\x00-\x20]*\/(?![/\\])/.test(url.replace(/[\t\n\r]/g, ''))
+const CSS_STRING = String.raw`"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'`
+const CSS_COMMENT = String.raw`\/\*[\s\S]*?(?:\*\/|$)`
+const CSS_SPACE = String.raw`[\t\n\f\r ]`
+const CSS_BOUNDARY = String.raw`(?<![\w\u0080-\uFFFF@#\\-])`
+const CSS_TOKENS = new RegExp([
+  String.raw`${CSS_BOUNDARY}url\(${CSS_SPACE}*(?<url>${CSS_STRING}|(?:\\[\s\S]|[^()\t\n\f\r "'\\])+)${CSS_SPACE}*\)`,
+  `${CSS_BOUNDARY}@import(?:${CSS_SPACE}|${CSS_COMMENT})*(?<import>${CSS_STRING})`,
+  CSS_STRING,
+  CSS_COMMENT,
+].join('|'), 'dgi')
 
 // Offsets of the leading "/" of root-relative url() and @import in CSS text.
 function cssUrlOffsets(css, base = 0) {
   const out = []
-  for (const re of CSS_URLS) for (const m of css.matchAll(re)) out.push(base + m.indices[1][0])
+  for (const m of css.matchAll(CSS_TOKENS)) {
+    const token = m.groups.url ?? m.groups.import
+    if (!token) continue // A standalone CSS string or comment.
+    const quoted = token[0] === '"' || token[0] === "'"
+    const value = quoted ? token.slice(1, -1) : token
+    // Escaped CSS URLs need CSS decoding before they can be classified.
+    if (value.includes('\\') || !rootRelative(value)) continue
+    const [start] = m.indices.groups.url ?? m.indices.groups.import
+    out.push(base + start + token.indexOf('/'))
+  }
   return out
 }
 
@@ -193,6 +211,37 @@ function attrValueRange(source, a) {
   return [a.startOffset + i, a.startOffset + end]
 }
 
+// Match tokens after HTML decoding, then translate their offsets back to the
+// original attribute so its entity spellings are preserved.
+function attributeUrlOffsets(raw, base, offsetsOf) {
+  if (!raw.includes('&')) return offsetsOf(raw).map((at) => base + at)
+  let value = ''
+  let start = 0
+  let decoded = ''
+  const shifts = []
+  const decoder = new EntityDecoder(htmlDecodeTree, (cp) => { decoded += String.fromCodePoint(cp) })
+  for (let at = raw.indexOf('&'); at >= 0; at = raw.indexOf('&', at + 1)) {
+    decoder.startEntity(DecodingMode.Attribute)
+    decoded = ''
+    let length = decoder.write(raw, at + 1)
+    if (length < 0) length = decoder.end()
+    if (length === 0) continue
+    value += raw.slice(start, at) + decoded
+    start = at + length
+    shifts.push([value.length, start - value.length])
+    at = start - 1
+  }
+  value += raw.slice(start)
+  let i = 0
+  const out = []
+  for (const at of offsetsOf(value)) {
+    while (i < shifts.length && shifts[i][0] <= at) i++
+    const offset = at + (shifts[i - 1]?.[1] ?? 0)
+    if (raw[offset] === '/') out.push(base + offset)
+  }
+  return out
+}
+
 // Where to put the root in one URL written at source[start, end): before its
 // raw leading "/", when the decoded value is root-relative.
 function urlOffset(source, start, end) {
@@ -203,20 +252,20 @@ function urlOffset(source, start, end) {
 }
 
 // Candidate URLs in a srcset: separated by commas, each followed by descriptors.
-function srcsetOffsets(source, start, end) {
+function srcsetOffsets(value) {
   const out = []
-  let i = start
+  const end = value.length
+  let i = 0
   while (i < end) {
-    while (i < end && /[\s,]/.test(source[i])) i++
+    while (i < end && /[\t\n\f\r ,]/.test(value[i])) i++
     const urlStart = i
-    while (i < end && !/\s/.test(source[i])) i++
+    while (i < end && !/[\t\n\f\r ]/.test(value[i])) i++
     if (i === urlStart) break
-    const at = urlOffset(source, urlStart, source[i - 1] === ',' ? i - 1 : i)
-    if (at != null) out.push(at)
-    if (source[i - 1] === ',') continue
-    for (let depth = 0; i < end && (source[i] !== ',' || depth); i++) {
-      if (source[i] === '(') depth++
-      else if (source[i] === ')') depth = Math.max(0, depth - 1)
+    if (value[urlStart] === '/' && rootRelative(value.slice(urlStart, i))) out.push(urlStart)
+    if (value[i - 1] === ',') continue
+    for (let depth = 0; i < end && (value[i] !== ',' || depth); i++) {
+      if (value[i] === '(') depth++
+      else if (value[i] === ')') depth = Math.max(0, depth - 1)
     }
   }
   return out
@@ -241,9 +290,11 @@ function rootUrlOffsets(source, doc, from = 0, to = source.length) {
     for (const [name, a] of Object.entries(st.attrs || {})) {
       const range = (names.includes(name) || name === 'style') && attrValueRange(source, a)
       if (!range) continue
-      if (name === 'style') out.push(...cssUrlOffsets(source.slice(range[0], range[1]), range[0]))
-      else if (name === 'srcset' || name === 'imagesrcset') out.push(...srcsetOffsets(source, range[0], range[1]))
-      else {
+      const offsetsOf = name === 'style' ? cssUrlOffsets : name === 'srcset' || name === 'imagesrcset' ? srcsetOffsets : null
+      if (offsetsOf) {
+        const [start, end] = range
+        for (const at of attributeUrlOffsets(source.slice(start, end), start, offsetsOf)) out.push(at)
+      } else {
         const at = urlOffset(source, range[0], range[1])
         if (at != null) out.push(at)
       }

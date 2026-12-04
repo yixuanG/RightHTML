@@ -36,7 +36,7 @@ running its scripts. They are treated as untrusted:
 - The page is served by a second listener, the **preview origin**
   (`server/preview.mjs`, `127.0.0.1:<RIGHTHTML_PREVIEW_PORT>`, default 4529, any
   free port if taken). It is read-only (GET/HEAD), sets no cookie, answers no API,
-  and checks `Host`. Its URLs carry a 24-byte random capability made at start:
+  and checks `Host`. Its URLs carry an 18-byte random capability made at start:
   `/<capability>/f/<absolute path>`; anything else is 404.
 - It serves only files under the workspace root or under the folder of an HTML
   file the editor opened through the authenticated API, after resolving symlinks
