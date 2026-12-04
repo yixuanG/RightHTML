@@ -4,12 +4,14 @@
 // For every file: instrumenting must not change the parsed tree (other than the
 // added attribute and the root put in front of root-relative URLs); a no-op
 // content edit of every element must give back the exact bytes; random text and
-// attribute edits must only touch their element.
+// attribute edits must only touch their element. Also: whether each page runs
+// scripts (the rest the editor shows with scripts blocked), and that the
+// scripts-blocked copy keeps no live meta refresh and changes nothing else.
 import fs from 'node:fs'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 
-import { applyEdit, indexElements, instrument, isContiguous, LOC_ATTR, parseSource } from '../html-core/index.mjs'
+import { applyEdit, hasScripts, indexElements, instrument, isContiguous, LOC_ATTR, parseSource } from '../html-core/index.mjs'
 
 const args = process.argv.slice(2)
 if (!args.length) {
@@ -66,6 +68,12 @@ function sameTree(rootA, rootB, root = '') {
   }
   return null
 }
+
+// Live <meta http-equiv=refresh> elements (template content is not in the page).
+const refreshes = (doc) =>
+  indexElements('', doc).list.filter(
+    (e) => e.tag === 'meta' && e.node.namespaceURI === 'http://www.w3.org/1999/xhtml' && e.node.attrs.find((a) => a.name === 'http-equiv')?.value.trim().toLowerCase() === 'refresh',
+  ).length
 
 // What the editor would send if nothing changed.
 const itemsFor = (index, entry) =>
@@ -153,6 +161,17 @@ for (const file of files) {
       problems.push(`attr remove on <${e.tag}> at ${e.loc} did not restore the tree`)
   }
 
+  // 5. scripts: the editor's call on this page, and the scripts-blocked copy
+  if (hasScripts(source, index.doc)) totals.scripted = (totals.scripted || 0) + 1
+  const live = refreshes(index.doc)
+  if (live) {
+    totals.refresh = (totals.refresh || 0) + live
+    const blocked = instrument(source, { inject: '<script src="/__rh/runtime.js"></script>', index, root: ROOT, noRefresh: true })
+    if (refreshes(parseSource(blocked)) || blocked.length !== inst.length + live * 'x-rh-'.length) {
+      problems.push('the scripts-blocked copy keeps a meta refresh or changes more than its value')
+    }
+  }
+
   if (problems.length) {
     totals.failed++
     console.log(`✖ ${path.relative(process.cwd(), file)}`)
@@ -163,5 +182,6 @@ for (const file of files) {
 console.log(`\nfiles ${totals.files}, failed ${totals.failed}`)
 console.log(`rearranged (quote-only) ${totals.rearranged || 0}, parser copies (quote-only) ${totals.copies || 0}`)
 console.log(`elements ${totals.elements}, no-op edits ${totals.noop}, text edits ${totals.text}, attr edits ${totals.attr}, root-relative URLs rebased ${totals.rebased || 0}`)
+console.log(`run scripts ${totals.scripted || 0} of ${totals.files} (the rest are shown with scripts blocked), meta refreshes made inert ${totals.refresh || 0}`)
 console.log(`slowest instrument: ${slowest.ms.toFixed(1)} ms (${slowest.kb} KB) ${slowest.file}`)
 process.exit(totals.failed ? 1 : 0)

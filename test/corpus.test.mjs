@@ -48,3 +48,13 @@ test('the corpus check rebases root-relative URLs without changing the tree', as
   assert.equal(r.code, 0, r.out)
   assert.match(r.out, /root-relative URLs rebased 8/)
 })
+
+test('the corpus check counts pages that run scripts and makes every meta refresh inert in the scripts-blocked copy', async () => {
+  const r = await runCorpus({
+    'static.html': '<!doctype html><head><meta http-equiv=Refresh http-equiv=refresh content="0;url=x.html"><meta http-equiv="&#114;efresh" content=5></head><body><p>x</p><template><meta http-equiv=refresh content=0></template></body>',
+    'scripted.html': '<!doctype html><body><button onclick="go()">Go</button></body>',
+  })
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /run scripts 1 of 2/)
+  assert.match(r.out, /meta refreshes made inert 2/)
+})
