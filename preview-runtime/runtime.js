@@ -7,6 +7,8 @@
   if (window.__rhRuntime) return
   window.__rhRuntime = true
   const LOC = 'data-rh-loc'
+  // the path the preview put in front of root-relative URLs ("/x" -> ROOT + "/x")
+  const ROOT = document.currentScript?.getAttribute('data-rh-root') || ''
   const parentWin = window.parent
   if (!parentWin || parentWin === window) return
   const post = (type, data = {}) => parentWin.postMessage({ rh: 1, type, ...data }, '*')
@@ -386,7 +388,8 @@
     const el = editing?.el || selected
     if (el?.isConnected) {
       const d = describe(el)
-      const html = el.outerHTML.replace(/ data-rh-loc="\d+"/g, '')
+      let html = el.outerHTML.replace(/ data-rh-loc="\d+"/g, '')
+      if (ROOT) html = html.split(`${ROOT}/`).join('/') // URLs as the source writes them
       return { kind: 'element', ...d, html: html.length > 4000 ? `${html.slice(0, 4000)}…` : html }
     }
     return null

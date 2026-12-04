@@ -41,6 +41,18 @@ running its scripts. They are treated as untrusted:
 - It serves only files under the workspace root or under the folder of an HTML
   file the editor opened through the authenticated API, after resolving symlinks
   (a link pointing outside is 404), and only known media types.
+- Root-relative URLs (`src="/app.js"`, `<base href="/slides/">`) would leave the
+  capability behind, so the preview rewrites them instead of guessing where a
+  capability-less request came from: it reads no `Referer` and no cookie. In
+  served HTML (attributes that load or link something, `style` attributes,
+  `<style>` text, template content included) and in served UTF-8 stylesheets,
+  a URL that starts with a single `/` gets `/<capability>/f/<site root>` put in
+  front. The site root is the workspace root, or for a file outside it, the
+  folder of the HTML file it was opened from. The rewritten URL passes the same
+  capability and folder checks as any other; a request without the capability
+  is still 404. Not rewritten, so they miss: URLs that scripts build at run time
+  (`fetch('/data.json')`, `import('/x.js')`, module `import` statements),
+  `srcdoc` documents, and stylesheets that are not UTF-8.
 - The editor shows it in `<iframe sandbox="allow-scripts allow-forms
   allow-modals allow-popups allow-downloads">`, **without `allow-same-origin`**.
   The page gets an opaque origin: it cannot read the editor's DOM, its

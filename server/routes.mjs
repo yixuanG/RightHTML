@@ -13,7 +13,7 @@ import { MAX_BYTES, PREVIEW_ARM_MS } from './config.mjs'
 import { httpError } from './errors.mjs'
 import { readBody, send } from './http.mjs'
 import { readFile, writeFile } from './files.mjs'
-import { previewUrl } from './preview.mjs'
+import { previewRoot, previewUrl } from './preview.mjs'
 import { listDocs, resolveFilePath, resolvePath } from './paths.mjs'
 import {
   ackQuotes,
@@ -175,7 +175,8 @@ export const routes = [
       state.lastHash.set(abs, info.hash)
       touchRecent(abs)
       watchFile(abs, real)
-      return send(res, 200, { path: abs, rel: rel(abs), name: path.basename(abs), ...info, preview: previewUrl(abs) })
+      const preview = previewUrl(abs) // allows the file's folder first
+      return send(res, 200, { path: abs, rel: rel(abs), name: path.basename(abs), ...info, preview, previewRoot: preview && (await previewRoot(real)) })
     },
   },
   {

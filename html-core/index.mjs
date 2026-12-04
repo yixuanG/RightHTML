@@ -4,7 +4,7 @@
 // An element is identified by `loc`: the offset of its start tag in the source.
 // The preview copy carries it as data-rh-loc, so a click in the page names the
 // exact bytes to change. Bytes outside an edited range are never touched.
-import { decodeHTML } from 'entities'
+import { decodeHTML, decodeHTMLAttribute } from 'entities'
 import { parse } from 'parse5'
 
 export const LOC_ATTR = 'data-rh-loc'
@@ -121,27 +121,139 @@ function locationPatch(source, entry, offset = 0) {
 }
 
 // The preview copy: data-rh-loc on every source element, plus an injected head
-// snippet (the runtime). The original source is never written from here.
-export function instrument(source, { inject = '', index = indexElements(source) } = {}) {
+// snippet (the runtime), and with `root` root-relative URLs rebased (see below).
+// The original source is never written from here.
+export function instrument(source, { inject = '', index = indexElements(source), root = '' } = {}) {
   const inserts = []
   for (const e of index.list) {
     if (RAW_TEXT.has(e.tag) && e.tag !== 'iframe' && e.tag !== 'textarea') continue
     inserts.push(locationPatch(source, e))
   }
+  if (root) for (const at of rootUrlOffsets(source, index.doc)) inserts.push([at, root])
   if (inject) inserts.push([injectPoint(source, index), inject])
   return splice(source, inserts)
 }
 
 // The instrumented text of source[from, to): what the preview should hold for a
 // piece of content after an edit (the edited element's new inner HTML).
-export function instrumentRange(source, from, to, index = indexElements(source)) {
+export function instrumentRange(source, from, to, index = indexElements(source), { root = '' } = {}) {
   const inserts = []
   for (const e of index.list) {
     if (e.loc < from || e.tagEnd > to) continue
     if (RAW_TEXT.has(e.tag) && e.tag !== 'iframe' && e.tag !== 'textarea') continue
     inserts.push(locationPatch(source, e, from))
   }
+  if (root) for (const at of rootUrlOffsets(source, index.doc, from, to)) inserts.push([at - from, root])
   return splice(source.slice(from, to), inserts)
+}
+
+// ---------- root-relative URLs ----------
+// The preview serves a page at /<capability>/f/<absolute path>, so a URL that
+// starts with one "/" (src="/app.js", <base href="/slides/">) would drop the
+// capability and miss. In the preview copy such URLs get `root` put in front:
+// a path that stands for the workspace root, /<capability>/f/<root path>. Only
+// markup is rebased: attributes that load or link something, style attributes,
+// <style> text, and (rebaseCss) stylesheets the preview serves. URLs that
+// scripts build at run time (fetch('/data.json'), import '/x.js') are not.
+const URL_ATTRS = {
+  a: ['href'], area: ['href'], base: ['href'], link: ['href', 'imagesrcset'],
+  script: ['src'], img: ['src', 'srcset'], source: ['src', 'srcset'], iframe: ['src'], frame: ['src'],
+  embed: ['src'], track: ['src'], audio: ['src'], video: ['src', 'poster'], input: ['src'], object: ['data'],
+  body: ['background'], table: ['background'], td: ['background'], th: ['background'],
+}
+const SVG_URL_ATTRS = ['href', 'xlink:href']
+// one leading slash: "//host" and "/\host" name another host
+const rootRelative = (url) => /^[\x00-\x20]*\/(?![/\\])/.test(url)
+const CSS_QUOTE = String.raw`(?:["']|&quot;|&#0*3[49];|&#[xX]0*2[27];|&apos;)`
+const CSS_URLS = [new RegExp(String.raw`url\(\s*${CSS_QUOTE}?\s*(\/)(?![/\\])`, 'dgi'), new RegExp(String.raw`@import\s*${CSS_QUOTE}(\/)(?![/\\])`, 'dgi')]
+
+// Offsets of the leading "/" of root-relative url() and @import in CSS text.
+function cssUrlOffsets(css, base = 0) {
+  const out = []
+  for (const re of CSS_URLS) for (const m of css.matchAll(re)) out.push(base + m.indices[1][0])
+  return out
+}
+
+export function rebaseCss(css, root) {
+  return splice(css, cssUrlOffsets(css).map((at) => [at, root]))
+}
+
+// The raw value of an attribute: [start, end) without quotes.
+function attrValueRange(source, a) {
+  const raw = source.slice(a.startOffset, a.endOffset)
+  const eq = raw.indexOf('=')
+  if (eq < 0) return null
+  let i = eq + 1
+  while (i < raw.length && /[\t\n\f\r ]/.test(raw[i])) i++
+  let end = raw.length
+  if ((raw[i] === '"' || raw[i] === "'") && raw.length - 1 > i && raw[raw.length - 1] === raw[i]) {
+    i++
+    end--
+  }
+  return [a.startOffset + i, a.startOffset + end]
+}
+
+// Where to put the root in one URL written at source[start, end): before its
+// raw leading "/", when the decoded value is root-relative.
+function urlOffset(source, start, end) {
+  if (!rootRelative(decodeHTMLAttribute(source.slice(start, end)))) return null
+  let i = start
+  while (i < end && /[\t\n\f\r ]/.test(source[i])) i++
+  return source[i] === '/' ? i : null // an encoded slash (&#47;) is left alone
+}
+
+// Candidate URLs in a srcset: separated by commas, each followed by descriptors.
+function srcsetOffsets(source, start, end) {
+  const out = []
+  let i = start
+  while (i < end) {
+    while (i < end && /[\s,]/.test(source[i])) i++
+    const urlStart = i
+    while (i < end && !/\s/.test(source[i])) i++
+    if (i === urlStart) break
+    const at = urlOffset(source, urlStart, source[i - 1] === ',' ? i - 1 : i)
+    if (at != null) out.push(at)
+    if (source[i - 1] === ',') continue
+    for (let depth = 0; i < end && (source[i] !== ',' || depth); i++) {
+      if (source[i] === '(') depth++
+      else if (source[i] === ')') depth = Math.max(0, depth - 1)
+    }
+  }
+  return out
+}
+
+// Every root-relative URL in the markup of source[from, to), template content
+// included (its clones load the same URLs).
+function rootUrlOffsets(source, doc, from = 0, to = source.length) {
+  const out = []
+  const seen = new Set() // parser copies share a start tag
+  const stack = [doc]
+  while (stack.length) {
+    const node = stack.pop()
+    const kids = childrenOf(node)
+    for (let i = kids.length - 1; i >= 0; i--) if (kids[i].tagName) stack.push(kids[i])
+    const loc = node.sourceCodeLocation
+    const st = loc?.startTag
+    if (!node.tagName || !st || seen.has(st.startOffset) || st.startOffset < from || st.endOffset > to) continue
+    seen.add(st.startOffset)
+    const html = node.namespaceURI === HTML_NS
+    const names = html ? URL_ATTRS[node.tagName] || [] : node.namespaceURI === 'http://www.w3.org/2000/svg' ? SVG_URL_ATTRS : []
+    for (const [name, a] of Object.entries(st.attrs || {})) {
+      const range = (names.includes(name) || name === 'style') && attrValueRange(source, a)
+      if (!range) continue
+      if (name === 'style') out.push(...cssUrlOffsets(source.slice(range[0], range[1]), range[0]))
+      else if (name === 'srcset' || name === 'imagesrcset') out.push(...srcsetOffsets(source, range[0], range[1]))
+      else {
+        const at = urlOffset(source, range[0], range[1])
+        if (at != null) out.push(at)
+      }
+    }
+    if (node.tagName === 'style') {
+      const end = loc.endTag ? loc.endTag.startOffset : loc.endOffset
+      if (end <= to) out.push(...cssUrlOffsets(source.slice(st.endOffset, end), st.endOffset))
+    }
+  }
+  return out
 }
 
 // Can this element be edited in place as text? Its content must sit in the

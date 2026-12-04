@@ -3,6 +3,7 @@
 export const app = {
   text: null, // the open file's source as edited here
   previewUrl: null,
+  previewRoot: '', // what "/" means in the preview: root-relative URLs are rebased onto it
   mode: 'edit', // 'edit' or 'interact'
   selected: null, // what the page reports as selected
   selectedInfo: null,

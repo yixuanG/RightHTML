@@ -40,3 +40,11 @@ test('the corpus check passes pages with parser-made copies and template content
   assert.match(r.out, /files 2, failed 0/)
   assert.match(r.out, /parser copies \(quote-only\) [1-9]/)
 })
+
+test('the corpus check rebases root-relative URLs without changing the tree', async () => {
+  const r = await runCorpus({
+    'urls.html': '<!doctype html><head><base href="/s/"><style>a{b:url(/x.png)}</style></head><body style="c:url(&quot;/y.png&quot;)"><img src=/a.png srcset="/a.png 1x,/b.png 2x"><a href=/>h</a><a href="//cdn/x">c</a><template><img src="/t.png"></template></body>',
+  })
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /root-relative URLs rebased 8/)
+})

@@ -41,7 +41,11 @@ written in the source is identified by **`loc`**, the offset of its start tag.
   ` data-rh-loc="<loc>"` inserted into each start tag (before `/>` only when that
   slash really closes the tag), plus the runtime `<script>` right after `<head>`.
   The parsed tree of the copy equals the original's apart from the attribute;
-  `scripts/corpus.mjs` checks this on real files.
+  `scripts/corpus.mjs` checks this on real files. The preview also passes a
+  `root`, `/<capability>/f/<site root>`, which `instrument` (and `rebaseCss`
+  for served stylesheets) puts in front of root-relative URLs in markup, so
+  `/app.js` and `<base href="/slides/">` resolve under the capability path; the
+  corpus check compares the trees with that prefix taken out again.
 - **Edit** (`applyEdit`): a change names a `loc` and replaces a byte range in
   the original text: an element's content, or one attribute. Nothing outside the
   range is touched.

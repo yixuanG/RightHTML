@@ -82,6 +82,9 @@ const EDGE = `<!doctype html>
 <div id="host"></div>
 <p class="orig">Original text</p>
 <p class="dup">Another paragraph</p>
+<p class="linkp">See <a class="rl" href="/edge.html">this page</a> now</p>
+<img id="rimg" src="/edge.svg" alt="">
+<script src="/edge-root.js"></script>
 <script>
   document.getElementById('host').append(document.getElementById('tpl').content.cloneNode(true))
   document.body.append(document.querySelector('p.orig').cloneNode(true))
@@ -392,6 +395,8 @@ async function main() {
     // element whose location is shared is never edited
     const edgeFile = path.join(ROOT, 'edge.html')
     await fs.writeFile(edgeFile, EDGE)
+    await fs.writeFile(path.join(ROOT, 'edge-root.js'), 'window.__rootScript = true')
+    await fs.writeFile(path.join(ROOT, 'edge.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>')
     const openFile = async (abs, name) => {
       await fetch(`http://127.0.0.1:${PORT}/api/current`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-righthtml': '1', 'x-righthtml-token': TOKEN }, body: JSON.stringify({ path: abs }) })
       await waitFor(() => evalTop(`document.querySelector('#fname').textContent === ${JSON.stringify(name)} && document.querySelector('#source').hidden`), `${name} open`)
@@ -419,6 +424,23 @@ async function main() {
     await sleep(400)
     check(!(await editable()).some(Boolean), 'an element whose location is shared is not edited')
     check((await fs.readFile(edgeFile, 'utf8')) === EDGE, 'the edge page is unchanged on disk')
+
+    // 8e. root-relative URLs ("/x") resolve under the workspace root
+    check(await evalPage('window.__rootScript === true'), 'a root-relative <script src="/…"> loads')
+    check(await evalPage(`(() => { const i = document.getElementById('rimg'); return i.complete && i.naturalWidth > 0 })()`), 'a root-relative <img src="/…"> loads')
+    const capPath = new URL(await evalPage('location.href')).pathname.split('/').slice(0, 3).join('/') // /<cap>/f
+    await click(await pointOf('p.linkp'), 2)
+    await waitFor(() => evalPage(`document.querySelector('p.linkp').isContentEditable`), 'edit on p.linkp')
+    await evalPage(`(() => { const t = document.querySelector('p.linkp').firstChild; const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 3); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
+    await send('Input.insertText', { text: 'Read' })
+    await key('Enter')
+    const linkEdited = EDGE.replace('<p class="linkp">See <a', '<p class="linkp">Read <a')
+    await waitFor(async () => (await fs.readFile(edgeFile, 'utf8')) === linkEdited, 'link paragraph saved', 6000).then(
+      () => check(true, 'the edit around a root-relative link saved only the text'),
+      () => check(false, 'the edit around a root-relative link saved only the text'),
+    )
+    const href = await evalPage(`document.querySelector('a.rl').getAttribute('href')`)
+    check(href.startsWith(`${capPath}/`) && href.endsWith('/edge.html'), `the link in the edited text stays rebased (${href})`)
     await openFile(file, 'page.html')
 
     // 8c. a visual edit being typed survives an external change (conflict, not reload)

@@ -270,3 +270,69 @@ test('template content is neither indexed nor instrumented', async () => {
   assert.match(out, /<template id=t data-rh-loc="0"><p class=in>inside <b>x<\/b><\/p><\/template>/)
   assert.equal(elementAtLines(src, ix, 1).tag, 'template')
 })
+
+// ---------- root-relative URLs ----------
+
+const ROOT = '/CAP/f/Users/me/my%20site'
+
+test('root-relative URLs in attributes and CSS are rebased under the preview root', () => {
+  const src = [
+    '<html><head><base href="/slides/"><link rel=stylesheet href=\'/css/a.css\'>',
+    '<style>body{background:url(/img/bg.png)} @import "/x.css"; .k{background:url( "//cdn.example/y.png" )}</style></head>',
+    '<body style="background-image:url(&quot;/img/b.png&quot;)" background=/bg.gif>',
+    '<script src=/app.js></script><img src="  /a.png" srcset="/a.png 1x, /b.png 2x,https://x.example/c.png 3x">',
+    '<video poster="/p.jpg"><source src="/v.mp4"></video><object data="/doc.pdf"></object>',
+    '<a href="/">home</a><a href="rel.html">rel</a><a href="https://example.com/x">abs</a>',
+    '<svg><image href="/i.svg"/><use xlink:href="/s.svg#a"/></svg>',
+    '<template><img src="/t.png"></template><form action="/submit"></form></body></html>',
+  ].join('')
+  const out = instrument(src, { root: ROOT })
+  for (const want of [
+    `<base href="${ROOT}/slides/"`,
+    `href='${ROOT}/css/a.css'`,
+    `url(${ROOT}/img/bg.png)`,
+    `@import "${ROOT}/x.css"`,
+    'url( "//cdn.example/y.png" )',
+    `url(&quot;${ROOT}/img/b.png&quot;)`,
+    `background=${ROOT}/bg.gif`,
+    `src=${ROOT}/app.js`,
+    `src="  ${ROOT}/a.png"`,
+    `srcset="${ROOT}/a.png 1x, ${ROOT}/b.png 2x,https://x.example/c.png 3x"`,
+    `poster="${ROOT}/p.jpg"`,
+    `<source src="${ROOT}/v.mp4"`,
+    `data="${ROOT}/doc.pdf"`,
+    `<a href="${ROOT}/"`,
+    '<a href="rel.html"',
+    '<a href="https://example.com/x"',
+    `<image href="${ROOT}/i.svg"`,
+    `xlink:href="${ROOT}/s.svg#a"`,
+    `<template data-rh-loc="${src.indexOf('<template>')}"><img src="${ROOT}/t.png"></template>`,
+    '<form action="/submit"',
+  ]) assert.ok(out.includes(want), `missing ${want}`)
+  // without a root nothing is rebased
+  assert.doesNotMatch(instrument(src), /CAP/)
+  // the tree is the original one once the prefix is taken out again
+  assert.equal(instrument(src, { root: ROOT }).split(ROOT).join(''), instrument(src))
+})
+
+test('protocol-relative, backslash and encoded-slash URLs are not rebased', () => {
+  for (const href of ['//evil.example/', '/\\evil.example/', '/&#47;evil.example/', '&#47;x', ' //x']) {
+    const src = `<a href="${href}">x</a>`
+    assert.equal(instrument(src, { root: ROOT }), instrument(src), href)
+  }
+})
+
+test('rebaseCss rebases url() and @import, and instrumentRange rebases the edited content', async () => {
+  const { instrumentRange, rebaseCss } = await import('../html-core/index.mjs')
+  assert.equal(
+    rebaseCss('@font-face{src:url(/f.woff2)} @import url("/a.css"); @import \'/b.css\'; a{b:url(//c/d)} e{f:url(g.png)}', ROOT),
+    `@font-face{src:url(${ROOT}/f.woff2)} @import url("${ROOT}/a.css"); @import '${ROOT}/b.css'; a{b:url(//c/d)} e{f:url(g.png)}`,
+  )
+  const src = '<p>See <a href="/doc.html">the doc</a> <img src="/i.png"></p>'
+  const ix = indexElements(src)
+  const p = ix.list[0]
+  assert.equal(
+    instrumentRange(src, p.innerStart, p.innerEnd, ix, { root: ROOT }),
+    `See <a href="${ROOT}/doc.html" data-rh-loc="${src.indexOf('<a')}">the doc</a> <img src="${ROOT}/i.png" data-rh-loc="${src.indexOf('<img')}">`,
+  )
+})

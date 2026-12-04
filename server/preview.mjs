@@ -7,13 +7,18 @@
 //
 // The capability is random per run. Files are served only from the workspace root
 // and from the folders of HTML files the editor opened.
+//
+// Root-relative URLs ("/app.js", <base href="/slides/">) would drop the
+// capability, so HTML and CSS are served with them rebased: "/x" becomes
+// /<capability>/f/<site root>/x, where the site root is the workspace root, or
+// for a file outside it, the folder of the HTML file it was opened from.
 import crypto from 'node:crypto'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { instrument } from '../html-core/index.mjs'
+import { instrument, rebaseCss } from '../html-core/index.mjs'
 import { DOC_EXT, HOST, MAX_BYTES, PORT, PREVIEW_PORT } from './config.mjs'
 import { getRoot } from './store.mjs'
 
@@ -71,14 +76,42 @@ export function allowDir(dir) {
   preview.dirs.add(path.resolve(dir))
 }
 
+// An absolute path as URL path segments. Also escapes the characters that would end
+// an attribute value or an unquoted CSS url(): the root is spliced into both.
+const urlPath = (abs) => {
+  const encoded = abs
+    .split(path.sep)
+    .map((p) => encodeURIComponent(p).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
+    .join('/')
+  return encoded.startsWith('/') ? encoded : `/${encoded}`
+}
+
 export function previewUrl(abs) {
   if (!preview.port) return null
   allowDir(path.dirname(abs))
-  const encoded = abs.split(path.sep).map(encodeURIComponent).join('/')
-  return `http://${HOST}:${preview.port}/${preview.cap}/f${encoded.startsWith('/') ? '' : '/'}${encoded}`
+  return `http://${HOST}:${preview.port}/${preview.cap}/f${urlPath(abs)}`
 }
 
-export const runtimeTag = () => `<script src="/${preview.cap}/__rh/runtime.js" data-rh-runtime></script>`
+// What "/" means for a served file: the workspace root when the file is in it,
+// else the deepest opened folder holding it. A path prefix, without a trailing slash.
+export async function previewRoot(real) {
+  const root = getRoot()
+  const realRoot = root && (await fsp.realpath(root).catch(() => null))
+  let site = realRoot && within(realRoot, real) ? realRoot : null
+  if (!site) {
+    for (const d of preview.dirs) {
+      const rd = await fsp.realpath(d).catch(() => null)
+      if (rd && within(rd, real) && (!site || rd.length > site.length)) site = rd
+    }
+  }
+  site ??= path.dirname(real)
+  const p = urlPath(site)
+  return `/${preview.cap}/f${p === '/' ? '' : p}`
+}
+
+const escapeAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+export const runtimeTag = (root = '') =>
+  `<script src="/${preview.cap}/__rh/runtime.js" data-rh-runtime${root ? ` data-rh-root="${escapeAttr(root)}"` : ''}></script>`
 
 function reply(res, status, body, headers = {}) {
   res.writeHead(status, {
@@ -136,18 +169,30 @@ export async function handlePreview(req, res) {
   if (st.size > 64 * 1024 * 1024) return reply(res, 413, 'too large')
   if (DOC_EXT.has(ext) && st.size <= MAX_BYTES) {
     const source = await fsp.readFile(real, 'utf8')
+    const root = await previewRoot(real)
     let html
     try {
-      html = instrument(source, { inject: runtimeTag() })
+      html = instrument(source, { inject: runtimeTag(root), root })
     } catch {
-      html = runtimeTag() + source
+      html = runtimeTag(root) + source
     }
     return reply(res, 200, html, {
       'content-type': type,
       'content-security-policy': FRAME_ANCESTORS,
     })
   }
-  const buf = await fsp.readFile(real)
+  let buf = await fsp.readFile(real)
+  if (ext === '.css' && st.size <= MAX_BYTES) {
+    // only UTF-8 text is rewritten; anything else is served as it is
+    let css = null
+    try {
+      css = new TextDecoder('utf-8', { fatal: true }).decode(buf)
+    } catch {}
+    if (css != null) {
+      const rebased = rebaseCss(css, await previewRoot(real))
+      if (rebased !== css) buf = Buffer.from(rebased)
+    }
+  }
   return reply(res, 200, req.method === 'HEAD' ? '' : buf, { 'content-type': type })
 }
 

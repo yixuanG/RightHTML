@@ -799,7 +799,7 @@ test('the file response names a preview URL on another port that serves the page
   assert.match(page.headers['content-security-policy'], /frame-ancestors/)
   assert.equal(page.headers['set-cookie'], undefined)
   assert.match(page.body, /<h1 data-rh-loc="\d+">Hi<\/h1>/)
-  assert.match(page.body, /<head data-rh-loc="\d+"><script src="\/[\w-]+\/__rh\/runtime\.js" data-rh-runtime><\/script>/)
+  assert.match(page.body, /<head data-rh-loc="\d+"><script src="\/[\w-]+\/__rh\/runtime\.js" data-rh-runtime data-rh-root="[^"]+"><\/script>/)
   const css = await previewGet(new URL('s.css', r.body.preview).href)
   assert.equal(css.status, 200)
   assert.equal(css.body, 'h1{color:red}')
@@ -835,4 +835,42 @@ test('the bridge API refuses calls from a sandboxed page (Origin: null) and cros
   assert.equal((await j('/api/state', { headers: { 'sec-fetch-site': 'same-origin' } })).status, 200)
   // a navigation to the editor from another app stays allowed
   assert.notEqual(await getStatus('/', { host: `127.0.0.1:${PORT}`, 'sec-fetch-site': 'cross-site' }), 403)
+})
+
+test('root-relative URLs in a preview page and its stylesheets resolve under the workspace root', async () => {
+  await fs.mkdir(path.join(dir, 'rr', 'slides'), { recursive: true })
+  await fs.mkdir(path.join(dir, 'img'), { recursive: true })
+  await fs.writeFile(path.join(dir, 'app.js'), 'window.x = 1')
+  await fs.writeFile(path.join(dir, 'img', 'a.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+  await fs.writeFile(path.join(dir, 'rr', 'site.css'), '@import "/rr/more.css"; body{background:url(/img/a.svg)} a{b:url(//cdn.example/x.png)}')
+  await fs.writeFile(path.join(dir, 'rr', 'slides', 'one.png'), 'png')
+  await fs.writeFile(path.join(dir, 'rr', 'index.html'), '<!doctype html><html><head><base href="/rr/slides/"><link rel=stylesheet href="/rr/site.css"><script src="/app.js"></script></head><body><img src="one.png"></body></html>')
+  const r = await j('/api/file?path=rr/index.html')
+  assert.equal(r.status, 200)
+  const root = r.body.previewRoot
+  assert.equal(root, `/${new URL(r.body.preview).pathname.split('/')[1]}/f${await fs.realpath(dir)}`)
+  const page = await previewGet(r.body.preview)
+  const at = (u) => new URL(u, r.body.preview).href
+  const base = page.body.match(/<base href="([^"]+)"/)[1]
+  assert.equal(base, `${root}/rr/slides/`)
+  assert.equal((await previewGet(at(page.body.match(/<script src="([^"]+\/app\.js)"/)[1]))).body, 'window.x = 1')
+  assert.equal((await previewGet(at(`${base}one.png`))).status, 200)
+  const css = await previewGet(at(page.body.match(/<link rel=stylesheet href="([^"]+)"/)[1]))
+  assert.equal(css.body, `@import "${root}/rr/more.css"; body{background:url(${root}/img/a.svg)} a{b:url(//cdn.example/x.png)}`)
+  assert.equal((await previewGet(at(`${root}/img/a.svg`))).status, 200)
+  // the runtime tag names the root, so quotes can show the URLs as written
+  assert.match(page.body, new RegExp(`data-rh-root="${root}"`))
+})
+
+test('a page opened outside the workspace resolves root-relative URLs in its own folder', async () => {
+  const outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'righthtml-site-')))
+  await fs.writeFile(path.join(outside, 'p.html'), '<script src="/x.js"></script>')
+  await fs.writeFile(path.join(outside, 'x.js'), 'ok()')
+  const r = await j(`/api/file?path=${encodeURIComponent(path.join(outside, 'p.html'))}`)
+  assert.equal(r.status, 200)
+  assert.match(r.body.previewRoot, new RegExp(`/f${outside}$`))
+  const page = await previewGet(r.body.preview)
+  const src = page.body.match(/<script src="([^"]+\/x\.js)"/)[1]
+  assert.equal((await previewGet(new URL(src, r.body.preview).href)).body, 'ok()')
+  await fs.rm(outside, { recursive: true, force: true })
 })

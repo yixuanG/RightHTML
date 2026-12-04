@@ -2,8 +2,9 @@
 // Phase-0 check of html-core against real HTML files.
 //   node scripts/corpus.mjs <dir|file>...
 // For every file: instrumenting must not change the parsed tree (other than the
-// added attribute); a no-op content edit of every element must give back the
-// exact bytes; random text and attribute edits must only touch their element.
+// added attribute and the root put in front of root-relative URLs); a no-op
+// content edit of every element must give back the exact bytes; random text and
+// attribute edits must only touch their element.
 import fs from 'node:fs'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -37,22 +38,24 @@ const rand = (n) => {
 
 const kids = (n) => (n.tagName === 'template' && n.content ? n.content.childNodes : n.childNodes) || []
 
-// Compare two parse trees, ignoring LOC_ATTR on the instrumented one. An
-// explicit stack: real pages nest deeper than the call stack allows.
-function sameTree(rootA, rootB) {
+// Compare two parse trees, ignoring LOC_ATTR on the instrumented one, and with
+// `root` taken out of its attribute values and text. An explicit stack: real
+// pages nest deeper than the call stack allows.
+function sameTree(rootA, rootB, root = '') {
+  const unroot = (v) => (root && typeof v === 'string' ? v.split(root).join('') : v)
   const stack = [[rootA, rootB, 'doc']]
   while (stack.length) {
     const [a, b, where] = stack.pop()
     if (a.nodeName !== b.nodeName) return `${where}: ${a.nodeName} vs ${b.nodeName}`
     if (a.nodeName === '#text' || a.nodeName === '#comment') {
       const va = a.value ?? a.data
-      const vb = b.value ?? b.data
+      const vb = unroot(b.value ?? b.data)
       if (va !== vb) return `${where}: text differs`
       continue
     }
     if (a.attrs) {
       const fa = a.attrs.map((x) => `${x.name}=${x.value}`).join('\u0001')
-      const fb = b.attrs.filter((x) => x.name !== LOC_ATTR).map((x) => `${x.name}=${x.value}`).join('\u0001')
+      const fb = b.attrs.filter((x) => x.name !== LOC_ATTR).map((x) => `${x.name}=${unroot(x.value)}`).join('\u0001')
       if (fa !== fb) return `${where}<${a.tagName}>: attrs differ`
     }
     const ka = kids(a)
@@ -76,6 +79,7 @@ const itemsFor = (index, entry) =>
   })
 
 const files = args.flatMap((a) => collect(path.resolve(a), []))
+const ROOT = '/__rh_cap__/f/__rh_root__' // stands for the preview's site root
 const totals = { files: 0, failed: 0, elements: 0, noop: 0, text: 0, attr: 0 }
 let slowest = { ms: 0, file: '' }
 
@@ -85,13 +89,14 @@ for (const file of files) {
   totals.files++
   const t0 = performance.now()
   const index = indexElements(source)
-  const inst = instrument(source, { inject: '<script src="/__rh/runtime.js"></script>', index })
+  const inst = instrument(source, { inject: '<script src="/__rh/runtime.js"></script>', index, root: ROOT })
+  totals.rebased = (totals.rebased || 0) + inst.split(ROOT).length - 1
   const ms = performance.now() - t0
   if (ms > slowest.ms) slowest = { ms, file, kb: Math.round(source.length / 1024) }
 
   // 1. instrumented tree == original tree (runtime script removed)
   const withoutRuntime = inst.replace('<script src="/__rh/runtime.js"></script>', '')
-  const diff = sameTree(index.doc, parseSource(withoutRuntime))
+  const diff = sameTree(index.doc, parseSource(withoutRuntime), ROOT)
   if (diff) problems.push(`instrument changed the tree: ${diff}`)
   totals.elements += index.list.length
   totals.copies = (totals.copies || 0) + index.copies.length
@@ -157,6 +162,6 @@ for (const file of files) {
 
 console.log(`\nfiles ${totals.files}, failed ${totals.failed}`)
 console.log(`rearranged (quote-only) ${totals.rearranged || 0}, parser copies (quote-only) ${totals.copies || 0}`)
-console.log(`elements ${totals.elements}, no-op edits ${totals.noop}, text edits ${totals.text}, attr edits ${totals.attr}`)
+console.log(`elements ${totals.elements}, no-op edits ${totals.noop}, text edits ${totals.text}, attr edits ${totals.attr}, root-relative URLs rebased ${totals.rebased || 0}`)
 console.log(`slowest instrument: ${slowest.ms.toFixed(1)} ms (${slowest.kb} KB) ${slowest.file}`)
 process.exit(totals.failed ? 1 : 0)

@@ -69,6 +69,7 @@ export function createEditor(ctx) {
     app.pageDraft = false
     app.text = text
     app.previewUrl = file.preview || null
+    app.previewRoot = file.previewRoot || ''
     lastY = 0
     restoreY = null
     if (!app.previewUrl) {
@@ -139,7 +140,9 @@ export function createEditor(ctx) {
     app.text = after
     const next = indexFor(after)
     const innerEnd = e.innerEnd + delta
-    send('reloc', { from: e.innerEnd, delta, inner: { loc, html: instrumentRange(after, e.innerStart, innerEnd, next.index) } })
+    // rebased like the served page, so links and images in the edited text keep working
+    const html = instrumentRange(after, e.innerStart, innerEnd, next.index, { root: app.previewRoot })
+    send('reloc', { from: e.innerEnd, delta, inner: { loc, html } })
     ctx.files.scheduleDirtyCheck()
   }
 
