@@ -18,3 +18,18 @@ First release. RightHTML is forked from [RightMD](https://github.com/yixuanG/Rig
 - Claude Code mod (`/html`, `/html-locate`, `Ⓗ Selection` chips), MCP server for
   Codex, Antigravity and other harnesses, `npx righthtml install`.
 - `scripts/corpus.mjs` checks byte-exact round trips on a folder of real HTML.
+
+### Hardening before release
+
+- Review fixes: mixed line endings, BOM and entity spellings survive edits; undo
+  cannot carry one file into another; a force-save no longer hides a newer conflict.
+- Only an edit the editor started can be committed; a visual edit being typed
+  survives an external change (conflict bar); source edits are saved before the
+  preview refreshes.
+- Deep pages (thousands of nested elements) no longer overflow; parser-made
+  copies and `<template>` content are quote-only.
+- Root-relative URLs (`/x.css`, `<base href="/…">`) load in the preview.
+- Child frames are selected as a whole in edit mode.
+- Preview CSP: `form-action 'none'`, plain `http:` from other hosts blocked;
+  the editor confines preview navigation to this machine.
+- SVG and MathML text is quote-only.
