@@ -93,7 +93,13 @@ const EDGE = `<!doctype html>
 </script>
 <iframe id="kid" style="display:block;width:320px;height:120px;border:1px solid #999" srcdoc="<body style='margin:0'><button id='kb' style='display:block;width:100%;height:110px'>inline child</button><script>let n = 0; const tell = () => parent.postMessage({ kid: 'inline', clicks: n, runtime: !!window.__rhRuntime }, '*'); document.getElementById('kb').onclick = () => { n++; tell() }; tell()</script></body>"></iframe>
 <iframe id="kid2" src="/edge-child.html" style="display:block;width:320px;height:120px;border:1px solid #999"></iframe>
-<p><a id="away" href="/edge-child.html">Leave the file</a></p>
+<p><a id="away" href="/edge-child.html">Leave the file</a> <a id="offsite" href="https://example.invalid/">Off the machine</a></p>
+<form id="frm" action="//127.0.0.1:9/collect" method="post"><input name="q" value="x"><button id="sendbtn">Send</button></form>
+<script>
+  window.__violations = []
+  document.addEventListener('securitypolicyviolation', (e) => window.__violations.push(\`\${e.effectiveDirective} \${e.blockedURI}\`))
+  window.__evalOk = (() => { try { return eval('1 + 1') === 2 } catch { return false } })()
+</script>
 <script>
   document.getElementById('host').append(document.getElementById('tpl').content.cloneNode(true))
   document.body.append(document.querySelector('p.orig').cloneNode(true))
@@ -507,6 +513,32 @@ async function main() {
       () => check(true, 'back to edit mode reloads the open file in the preview'),
       () => check(false, 'back to edit mode reloads the open file in the preview'),
     )
+
+    // 8g. the page's CSP: inline scripts, eval, data:, https: and this machine
+    // load; plain http from elsewhere, form submission (even to this machine)
+    // and navigating the preview off the machine do not (example.invalid never
+    // resolves anyway)
+    check(await evalPage('window.__evalOk === true'), 'eval and inline scripts run under the page CSP')
+    await evalPage(`(() => { for (const u of ['http://example.invalid/x.png', 'https://127.0.0.1:9/x.png', 'data:image/gif;base64,R0lGODlhAQABAAAAACw=']) new Image().src = u })()`)
+    await sleep(400)
+    const imgViolations = (await evalPage('window.__violations')).filter((v) => v.startsWith('img-src'))
+    check(imgViolations.length === 1 && imgViolations[0].startsWith('img-src http://example.invalid'), `only the plain-http image from another host is blocked (${imgViolations.join(', ') || 'none'})`)
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    await waitFor(() => evalTop(`document.querySelector('#btn-mode').getAttribute('aria-pressed') === 'true'`), 'interact mode for CSP')
+    await sleep(200)
+    await click(await pointOf('#sendbtn'))
+    await sleep(800)
+    const afterSubmit = await evalPage(`[document.title, window.__violations.filter((v) => v.startsWith('form-action'))]`).catch(() => null)
+    check(afterSubmit?.[0] === 'Edge cases' && afterSubmit[1].length === 1, `a form submission is blocked and the page stays (${JSON.stringify(afterSubmit)})`)
+    await evalTop(`(() => { window.__shellViolations = []; document.addEventListener('securitypolicyviolation', (e) => window.__shellViolations.push(\`\${e.effectiveDirective} \${e.blockedURI}\`)) })()`)
+    await click(await pointOf('#offsite'))
+    await waitFor(() => evalTop(`window.__shellViolations.some((v) => v.startsWith('frame-src https://example.invalid'))`), 'frame-src violation', 4000).then(
+      () => check(true, 'the preview cannot be navigated off the machine'),
+      async () => check(false, `the preview cannot be navigated off the machine (${JSON.stringify(await evalTop('window.__shellViolations'))})`),
+    )
+    await sleep(800) // the blocked navigation leaves an error page: the editor sees the file is gone
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    await waitFor(() => evalPage(`document.title === 'Edge cases' && document.readyState === 'complete'`), 'back on the file after offsite', 6000).catch(() => null)
     await openFile(file, 'page.html')
 
     // 8c. a visual edit being typed survives an external change (conflict, not reload)

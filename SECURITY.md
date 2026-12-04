@@ -70,6 +70,26 @@ running its scripts. They are treated as untrusted:
   (an adopted style sheet sets `pointer-events: none` on `iframe`, `frame`,
   `object` and `embed`), so a click selects the frame element instead of
   reaching the page inside; in interact mode they work as usual.
+- Every served page carries a `Content-Security-Policy` that lets typical pages
+  run as written and stops some outbound traffic:
+  - Allowed: scripts, styles, images, fonts, media, frames and workers from this
+    machine (`'self'`, `http://127.0.0.1:*`, `http://localhost:*`), inline code
+    and `eval`, `data:`, `blob:`, and any `https:` host, so CDNs (jsDelivr,
+    cdnjs, unpkg, Google Fonts) keep working. `fetch`, XHR and WebSockets may also
+    use `wss:` and `ws://` on this machine.
+  - Blocked: plain `http:` from other hosts, other schemes, and every form
+    submission (`form-action 'none'`), to this machine included.
+  - Navigation: CSP has no working `navigate-to`. The editor page instead sends
+    `Content-Security-Policy: frame-src http://127.0.0.1:* http://localhost:*`,
+    and Chrome applies a parent's `frame-src` to every navigation of its frames,
+    so a followed link, a form or `location.href` cannot take the preview to
+    another machine: the frame shows the browser's "blocked" page, and the next
+    mode switch reloads the file.
+  - Not blocked: a script can still send anything the page holds to any
+    `https:` host (`fetch`, an image URL), so this is no exfiltration barrier;
+    popups (`allow-popups`: `target=_blank` links, `window.open`) open any
+    address in a new, still sandboxed window; and the preview can still be
+    navigated to other pages on this machine.
 - Preview responses send `Access-Control-Allow-Origin: *` so the sandboxed page
   can load its own fonts and module scripts. Anyone who knows the capability can
   therefore read the served files from any local page; the capability lives only in
@@ -204,9 +224,9 @@ that fixes it.
   user can read or write, inside the root or not. The token, not the root, is
   the boundary.
 - The bridge never executes file content; the browser does, inside the sandbox
-  above. Opening an HTML file in RightHTML gives its scripts the same network
-  access they would have in a normal browser tab (they can fetch the internet),
-  but no access to the editor, the bridge or your other files.
+  above. Opening an HTML file in RightHTML lets its scripts reach any `https:`
+  host (the page CSP above blocks plain `http:` and forms, not that), but gives
+  them no access to the editor, the bridge or your other files.
 - A page script can rewrite its own file through forged edit messages while it is
   open in edit mode (see above). Don't open files you don't trust to modify
   themselves; the change is visible as an ordinary edit.

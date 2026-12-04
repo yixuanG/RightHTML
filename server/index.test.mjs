@@ -889,3 +889,25 @@ test('only the document the editor loads gets the runtime; nested and navigated-
   // framed by the (opaque-origin) preview page, which no frame-ancestors source matches
   assert.doesNotMatch(nested.headers['content-security-policy'] || '', /frame-ancestors/)
 })
+
+test('preview pages carry a CSP that keeps pages working but submits no form', async () => {
+  const r = await j('/api/file?path=site/page.html')
+  const directives = (csp) => Object.fromEntries(csp.split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]))
+  for (const [url, top] of [[`${r.body.preview}?__rh=1`, true], [new URL('child.html', r.body.preview).href, false]]) {
+    const page = await previewGet(url)
+    const csp = directives(page.headers['content-security-policy'] || '')
+    assert.deepEqual(csp['form-action'], ["'none'"])
+    for (const src of ["'self'", 'http://127.0.0.1:*', 'http://localhost:*', 'https:', 'data:', 'blob:', "'unsafe-inline'", "'unsafe-eval'"]) {
+      assert.ok(csp['default-src']?.includes(src), `default-src ${src}`)
+    }
+    assert.ok(!csp['default-src'].includes('http:'), 'plain http from other hosts is not allowed')
+    for (const src of ['https:', 'wss:', 'ws://127.0.0.1:*']) assert.ok(csp['connect-src']?.includes(src), `connect-src ${src}`)
+    assert.equal('frame-ancestors' in csp, top)
+  }
+})
+
+test('the editor page frames only pages from this machine', async () => {
+  const r = await fetch(`${B}/`)
+  assert.equal(r.status, 200)
+  assert.equal(r.headers.get('content-security-policy'), 'frame-src http://127.0.0.1:* http://localhost:*')
+})

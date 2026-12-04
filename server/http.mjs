@@ -65,6 +65,12 @@ const MIME = {
   '.json': 'application/json',
 }
 
+// The editor frames the preview, which is on this machine. A page in the preview
+// that navigates itself elsewhere (a followed link, location.href) is stopped by
+// this: CSP has no navigate-to, but a parent's frame-src applies to every
+// navigation of its frames.
+const EDITOR_CSP = 'frame-src http://127.0.0.1:* http://localhost:*'
+
 export async function serveStatic(req, res, pathname, extraHeaders = {}) {
   let file = path.join(DIST, decodeURIComponent(pathname))
   const relative = path.relative(DIST, file)
@@ -77,7 +83,8 @@ export async function serveStatic(req, res, pathname, extraHeaders = {}) {
   }
   try {
     const buf = await fsp.readFile(file)
-    send(res, 200, buf, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', ...extraHeaders })
+    const ext = path.extname(file)
+    send(res, 200, buf, { 'content-type': MIME[ext] || 'application/octet-stream', ...(ext === '.html' ? { 'content-security-policy': EDITOR_CSP } : {}), ...extraHeaders })
   } catch {
     send(res, 503, 'editor not built: run `npm run build`')
   }

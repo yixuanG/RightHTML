@@ -74,6 +74,19 @@ const MIME = {
 // an ancestor, which no source matches, so nested pages go without (they carry
 // no runtime, and their URL still needs the capability).
 const FRAME_ANCESTORS = "frame-ancestors http://127.0.0.1:* http://localhost:*"
+// Every served page: scripts, styles, images, fonts, media and frames load from
+// this machine, inline, data:, blob: and any https: host (CDNs), and eval works,
+// so pages run as written. Not allowed: plain http: from other hosts, and form
+// submission anywhere. CSP cannot stop navigation (navigate-to was dropped from
+// the spec); the editor's frame-src keeps this frame on this machine, popups
+// (allow-popups) can still go anywhere. Scripts can still send data to any https:
+// host: this policy is no exfiltration barrier.
+const LOCAL = 'http://127.0.0.1:* http://localhost:*'
+const PAGE_CSP = [
+  `default-src 'self' ${LOCAL} https: data: blob: 'unsafe-inline' 'unsafe-eval'`,
+  `connect-src 'self' ${LOCAL} ws://127.0.0.1:* ws://localhost:* https: wss: data: blob:`,
+  "form-action 'none'",
+].join('; ')
 export const TOP_MARK = '__rh'
 
 const within = (dir, file) => {
@@ -187,7 +200,7 @@ export async function handlePreview(req, res) {
     } catch {
       html = inject + source
     }
-    return reply(res, 200, html, { 'content-type': type, ...(top ? { 'content-security-policy': FRAME_ANCESTORS } : {}) })
+    return reply(res, 200, html, { 'content-type': type, 'content-security-policy': top ? `${PAGE_CSP}; ${FRAME_ANCESTORS}` : PAGE_CSP })
   }
   let buf = await fsp.readFile(real)
   if (ext === '.css' && st.size <= MAX_BYTES) {

@@ -121,9 +121,9 @@ the scroll position; with unsaved local edits the conflict bar appears instead.
 
 | File | Responsibility |
 |---|---|
-| `html-core/index.mjs` | parse, index, instrument, applyEdit, serializeItems, respell, line helpers |
-| `server/preview.mjs` | the preview origin: capability URLs, allowed folders, instrumentation, media types |
-| `server/http.mjs` | Host guard, write header, and the opaque/cross-site origin refusal for `/api` |
+| `html-core/index.mjs` | parse, index, instrument (root-relative URL rebasing, `rebaseCss`), applyEdit, serializeItems, respell, line helpers |
+| `server/preview.mjs` | the preview origin: capability URLs, allowed folders, instrumentation, the runtime for the editor's document only, page CSP, media types |
+| `server/http.mjs` | Host guard, write header, the opaque/cross-site origin refusal for `/api`, and the editor page's `frame-src` |
 | `server/routes.mjs` | the HTTP API (as in RightMD; `/api/file` also returns `preview`, `/api/locate` takes `selector`) |
 | `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit, quote, locate |
 | `web/src/editor.js` | iframe lifecycle, message handling, applying edits |
