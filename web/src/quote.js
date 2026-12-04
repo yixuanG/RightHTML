@@ -74,7 +74,10 @@ export function createQuote(ctx) {
     return { text, lines, heading: info?.heading, selector: q.exact ? undefined : q.selector || undefined }
   }
 
-  function openWith(q) {
+  // mayWrite: false when a page that may not write opened the box (⌘L pressed in
+  // a page whose scripts run without Allow, which they could send too). Then
+  // submitting does not save the text first; with unsaved text it asks to save.
+  function openWith(q, { mayWrite = true } = {}) {
     if (ui) return ui.input.focus()
     if (!q || !app.path) return toast(t('quote.selectFirst'))
     const { text, lines, heading, selector } = fields(q)
@@ -195,7 +198,10 @@ export function createQuote(ctx) {
       box.setAttribute('aria-busy', 'true')
       error.hidden = true
       try {
-        if (app.path === source && ctx.editor.hasLocalEdits()) await ctx.files.save({ quiet: true })
+        if (app.path === source && ctx.editor.hasLocalEdits()) {
+          if (!mayWrite) return showError(t('quote.saveFirst'))
+          await ctx.files.save({ quiet: true })
+        }
         if (signal.aborted) return
         const composerAvailable = await hasComposer()
         if (signal.aborted) return

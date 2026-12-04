@@ -535,6 +535,8 @@
         if (k === 'z' && editing) return // native undo inside the edited text
         e.preventDefault()
         e.stopImmediatePropagation()
+        // only a key the person pressed goes to the shell (it may save on it)
+        if (!e.isTrusted) return
         if ((k === 's' || k === 'l') && editing && !e.isComposing) commitEdit()
         if (k === 'l') {
           post('quote', { quote: currentQuote() })

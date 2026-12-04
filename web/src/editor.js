@@ -44,6 +44,8 @@ export function createEditor(ctx) {
 
   const canReadPreview = () => frame !== null && frameReady && !app.pageAway && !app.pageStale
   const usesLocation = (m) => m.type === 'locate' || m.type === 'select-loc'
+  // The person is working in the page: it holds the focus, and the visual view is shown.
+  const pressedInPage = () => frame !== null && document.activeElement === frame && !ctx.source.shown()
 
   function send(type, data = {}) {
     const msg = { rh: 1, type, ...data }
@@ -70,11 +72,16 @@ export function createEditor(ctx) {
   // - It does: its scripts run, and visual editing stays locked (no edit-begin
   //   sent, no commit written) until the person allows it for this file, or
   //   blocks the page's scripts to edit. Both last until the editor is reloaded.
+  // The rule for every message: none leads to a disk write unless it came on
+  // the document's own channel (below) and the page may write (unlocked). That
+  // covers commits, a forwarded ⌘S, the save before a realign and the save
+  // before a quote from the page. The person's own actions in the editor (its
+  // ⌘S, buttons, source-mode typing and its autosave) save as usual.
   const allowed = new Set() // paths whose scripts may run while visual edits are taken
   const blocked = new Set() // paths shown with their scripts blocked
   let noScripts = false // the page in the frame was served with its scripts blocked
   let consent = null // { loc, frame, path }: the edit waiting for the person's answer
-  const unlocked = () => noScripts || allowed.has(app.path)
+  const unlocked = () => noScripts || allowed.has(app.path) // the page may write
 
   // A random id per load, in the URL (__rh) and so on the runtime tag: every
   // runtime message names it, and a message with another id is dropped. The id
@@ -211,17 +218,22 @@ export function createEditor(ctx) {
     beginEdit(c.loc)
   }
   // Reload this file with its scripts blocked, or running again (locked again
-  // unless the file is allowed). An edit being typed is finished first.
+  // unless the file is allowed). An edit being typed is finished first, and the
+  // text is saved first (the person clicked; the preview reads the disk).
   function blockScripts() {
     if (activeEdit !== null || app.pageDraft) return toast(t('undo.finishEdit'))
     consent = null
     blocked.add(app.path)
-    refreshPreview()
+    reloadSaved()
   }
   function runScripts() {
     if (activeEdit !== null || app.pageDraft) return toast(t('undo.finishEdit'))
     blocked.delete(app.path)
-    refreshPreview()
+    reloadSaved()
+  }
+  function reloadSaved() {
+    const pending = app.text !== app.savedText ? ctx.files.save({ quiet: true }) : null
+    void Promise.resolve(pending).catch(() => {}).finally(() => refreshPreview())
   }
 
   let activeEdit = null
@@ -237,6 +249,9 @@ export function createEditor(ctx) {
   // elements. Every 'ready' says which revision the page was served; editing waits
   // until page and text agree, and the editor brings them together: it reads the
   // file again, or saves its text first and then reloads the page (saved() below).
+  // A 'ready' is a message from the page, so it has the text saved only where
+  // the page may write; a page whose scripts run without Allow could send one
+  // any time. There the page waits until the person saves.
   let realigns = 0
   function checkRevision(rev) {
     const inStep = rev != null && rev === app.baseHash && app.text === app.savedText
@@ -250,8 +265,10 @@ export function createEditor(ctx) {
       setStatus(t('preview.stale'), 'warn')
       return false
     }
-    if (app.saving || hasLocalEdits()) void ctx.files.save({ quiet: true })
-    else void ctx.files.openFile(app.path, { refresh: true, keepScroll: true })
+    if (app.saving || hasLocalEdits()) {
+      if (unlocked()) void ctx.files.save({ quiet: true })
+      else if (!app.saving) setStatus(t('preview.saveToShow'), 'warn')
+    } else void ctx.files.openFile(app.path, { refresh: true, keepScroll: true })
     return false
   }
   // After a save: a page left out of step with unsaved text can now be reloaded.
@@ -435,6 +452,18 @@ export function createEditor(ctx) {
     ctx.files.scheduleDirtyCheck()
   }
 
+  // ⌘S pressed in the page. Where its scripts run without Allow they could send
+  // this too, so it saves only where the page may write; elsewhere the person
+  // saves from outside the page (the shell's own ⌘S, keys.js).
+  let hintedAt = 0
+  function saveFromPage() {
+    if (unlocked()) return void ctx.files.save()
+    if (!hasLocalEdits() && !app.saving) return setStatus(t('status.saved'), 'ok')
+    if (Date.now() - hintedAt < 3000) return
+    hintedAt = Date.now()
+    toast(t('save.outsidePage'))
+  }
+
   // Messages from the frame's window: 'ready' (which hands over the document's
   // channel), and from page scripts or another document in the frame anything
   // else. The runtime sends the rest on its channel.
@@ -557,9 +586,11 @@ export function createEditor(ctx) {
         if (m.id && waiting.has(m.id)) {
           waiting.get(m.id)(canReadPreview() ? m.quote : null)
           waiting.delete(m.id)
-        } else if (bound && !m.silent && canReadPreview()) {
-          // ⌘L pressed in the page, forwarded like the other shortcuts
-          ctx.quote.openWith(m.quote)
+        } else if (bound && !m.silent && canReadPreview() && pressedInPage()) {
+          // ⌘L pressed in the page (forwarded like the other shortcuts). The
+          // quote box saves the text first only where the page may write;
+          // elsewhere it asks the person to save.
+          ctx.quote.openWith(m.quote, { mayWrite: unlocked() })
         }
         break
       case 'located':
@@ -569,11 +600,12 @@ export function createEditor(ctx) {
         }
         break
       case 'key':
-        // a shortcut the runtime forwards on this document's channel
-        if (!bound) break
-        if (m.key === 's') ctx.files.save()
+        // a shortcut the runtime forwards on this document's channel, while the
+        // page has the focus: a script cannot send one while the person is elsewhere
+        if (!bound || !pressedInPage()) break
+        if (m.key === 's') saveFromPage()
         else if (m.key === 'p') ctx.picker.open()
-        else if (m.key === 'e') setMode(app.mode === 'edit' ? 'interact' : 'edit')
+        else if (m.key === 'e' && !app.pageAway) setMode(app.mode === 'edit' ? 'interact' : 'edit')
         break
     }
   }
