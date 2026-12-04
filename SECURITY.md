@@ -194,9 +194,11 @@ running its scripts. They are treated as untrusted:
     third-party scripts and code in same-origin `srcdoc` or `about:blank`
     children that can access the parent document. They can steer what the
     runtime reports, including the content or locations sent after real input.
-    Changes affect the open file and follow the regular autosave and conflict
-    checks. The undo toast lasts 8 seconds and the history holds 10 edits, so a
-    file whose scripts you allowed can remain changed after the notice expires.
+    The decision is for the file path for this editor session and covers later
+    revisions the editor loads at that path. Changes affect the open file and
+    follow the regular autosave and conflict checks. The undo toast lasts 8
+    seconds and the history holds 10 edits, so a file whose scripts you allowed
+    can remain changed after the notice expires.
 - The preview reads the file separately from the editor. The runtime tag names
   the revision the page was served from (`data-rh-rev`). When it is not the text
   the editor holds, edits are refused until the editor has re-read the file (or
