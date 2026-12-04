@@ -6,7 +6,10 @@
 // external edit reloads the page, and locate flashes the right element. Page
 // scripts: a page with scripts asks before its first visual edit (Allow, Block
 // scripts & edit, Run scripts); a page without is edited at once with scripts
-// blocked, and another document in its frame cannot pass for it.
+// blocked, and another document in its frame cannot pass for it. Nothing a
+// locked page sends makes the editor save, and a document that takes the
+// frame's place knowing the load id cannot write (writes need the loaded
+// document's own channel).
 //   node scripts/smoke.mjs        (CHROME_PATH=... to pick the browser)
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -837,6 +840,13 @@ async function main() {
     await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
     await sleep(800)
     check((await disk(forgeFile)) === FORGE_TYPED.replace('Inserted before', 'Agent wrote this'), 'undo after the file changed on disk leaves the file alone')
+    // a page that reloads itself is a new document: it brings a channel of its own, and editing goes on
+    const FORGE_AGENT = FORGE_TYPED.replace('Inserted before', 'Agent wrote this')
+    await evalPage('void setTimeout(() => location.reload(), 50)').catch(() => null)
+    await sleep(600)
+    await waitFor(() => evalPage(`document.readyState === 'complete' && window.__forge === true && document.getElementById('r0').textContent === 'Agent wrote this'`), 'forge page reloaded', 5000).catch(() => null)
+    await editText('#r2', 'Second, after reload').catch(() => null)
+    check(await waitFor(async () => (await disk(forgeFile)) === FORGE_AGENT.replace('>Second<', '>Second, after reload<'), 'edit after a self-reload', 4000).catch(() => false), 'an allowed page that reloads itself can still be edited')
     await openFile(edgeFile, 'edge.html')
     check(!(await undoToast()), 'switching files drops the undo toast')
 
@@ -952,6 +962,78 @@ async function main() {
     await evalTop(`document.querySelector('#btn-mode').click()`)
     check((await disk(scriptsFile)) === scriptsOnDisk, 'nothing was written while locked')
 
+    // 12b. while a page with scripts is locked, nothing it sends makes the editor
+    // write the text it holds: not a ⌘S, not a 'ready' for another revision (a
+    // realign saves first), not a mode switch after sending the preview "away",
+    // not messages on a channel of its own, not a quote box it pops up. The draft
+    // is typed in source mode with autosave off; the page keeps running meanwhile.
+    await evalTop('window.__mir.app.autosave = false')
+    await evalTop(`document.querySelector('#btn-source').click()`)
+    await waitFor(() => evalTop(`!document.querySelector('#source').hidden`), 'source mode for the draft')
+    const typeDraft = async (text) => {
+      await evalTop(`document.querySelector('#source .cm-content').focus()`)
+      await send('Input.insertText', { text })
+      await waitFor(() => evalTop(`window.__mir.app.text.includes(${JSON.stringify(text)})`), `draft ${text}`, 2000)
+    }
+    const notOnDisk = async (text) => !(await disk(scriptsFile)).includes(text)
+    await typeDraft('<!-- draft-1 -->')
+    await postAsPage({ rh: 1, type: 'key', key: 's' })
+    await sleep(500)
+    check(await notOnDisk('draft-1'), 'a ⌘S a page script posts does not save the editor’s unsaved text')
+    await postAsPage({ rh: 1, type: 'quote', quote: { kind: 'element', loc: SCRIPTS.indexOf('<p id="s1">'), exact: true, html: '<p id="s1">x</p>', text: 'x', rect: { left: 0, top: 0, width: 10, height: 10 } } })
+    await sleep(300)
+    check(await evalTop(`!document.querySelector('.qp')`), 'a page script cannot pop the quote box up while the person works outside the page')
+    await typeDraft('<!-- draft-2 -->')
+    await evalPage(`(() => {
+      const load = document.querySelector('script[data-rh-runtime]').getAttribute('data-rh-load')
+      const own = new MessageChannel()
+      parent.postMessage({ rh: 1, type: 'ready', rev: ${JSON.stringify(await evalTop('window.__mir.app.baseHash'))}, load }, '*', [own.port2])
+      own.port1.postMessage({ rh: 1, type: 'key', key: 's', load })
+      own.port1.postMessage({ rh: 1, type: 'edit-commit', loc: ${SCRIPTS.indexOf('<p id="s1">')}, items: [{ kind: 'text', value: 'Forged on its own channel' }], trusted: true, load })
+    })()`)
+    await sleep(500)
+    check(await notOnDisk('draft-2') && (await notOnDisk('Forged on its own channel')), 'a page script that posts a ‘ready’ with a channel of its own cannot make the editor save or edit')
+    await typeDraft('<!-- draft-3 -->')
+    await postAsPage({ rh: 1, type: 'ready', rev: 'another-revision' })
+    await sleep(500)
+    check(await notOnDisk('draft-3'), 'a ‘ready’ a page script posts for another revision does not save the editor’s text first')
+    await typeDraft('<!-- draft-4 -->')
+    await evalPage(`parent.postMessage({ rh: 1, type: 'ready', load: 'elsewhere' }, '*')`)
+    await postAsPage({ rh: 1, type: 'key', key: 'e' })
+    await sleep(500)
+    check(await notOnDisk('draft-4'), 'a mode switch a page script asks for after sending the preview away does not save the editor’s text')
+    // leaving source mode is the person's own save; the page reloads, locked again
+    await evalTop(`document.querySelector('#btn-source').click()`)
+    check(await waitFor(async () => (await disk(scriptsFile)).includes('draft-4'), 'leaving source mode saves', 4000).catch(() => false), 'leaving source mode still saves the person’s text')
+    await waitFor(() => evalPage(`document.readyState === 'complete' && window.__ran === true && document.body.innerHTML.includes('draft-4')`), 'locked page reloaded', 5000)
+    await waitFor(() => evalTop('!window.__mir.app.pageStale && !window.__mir.app.pageAway'), 'locked page in step', 3000).catch(() => null)
+    // ⌘S pressed in the locked page: a hint, no write; ⌘S outside the page saves
+    await evalTop(`document.querySelector('.qp-head button')?.click()`)
+    if (await evalTop(`window.__mir.app.mode !== 'edit'`)) await evalTop(`document.querySelector('#btn-mode').click()`)
+    const lockedDraft = (await disk(scriptsFile)).replace('</body>', '<!-- draft-5 -->\n</body>')
+    await evalTop(`window.__mir.app.text = ${JSON.stringify(lockedDraft)}`)
+    await click(await pointOf('#s1'))
+    await waitFor(() => evalTop(`document.activeElement?.id === 'page'`), 'locked page focused')
+    await evalTop('window.__toasts = []')
+    await key('s', MOD)
+    await sleep(500)
+    check(await notOnDisk('draft-5'), '⌘S pressed in a locked page does not save')
+    check((await evalTop('window.__toasts')).some((x) => x.includes('⌘S')), 'it says to press ⌘S outside the page instead')
+    await key('l', MOD)
+    await waitFor(() => evalTop(`!!document.querySelector('.qp textarea')`), 'quote box from the locked page', 3000)
+    await evalTop(`(() => { const t = document.querySelector('.qp textarea'); t.value = 'Quote from a locked page'; t.dispatchEvent(new Event('input')) })()`)
+    await evalTop(`document.querySelector('.qp .primary').click()`)
+    await waitFor(() => evalTop(`!document.querySelector('.qp[aria-busy]')`), 'quote from a locked page settled', 3000).catch(() => null)
+    await sleep(300)
+    const lockedQuotes = await fetch(`http://127.0.0.1:${PORT}/api/quotes/pending`, { headers: { 'x-righthtml-token': TOKEN } }).then((r) => r.json())
+    check(await notOnDisk('draft-5') && !lockedQuotes.quotes.some((x) => x.prompt === 'Quote from a locked page') && (await evalTop(`!!document.querySelector('.qp-error:not([hidden])')`)), 'a quote box opened from a locked page does not save first: it asks the person to save')
+    await key('Escape')
+    await evalTop(`document.querySelector('#btn-files').focus()`)
+    await waitFor(() => evalTop(`document.activeElement?.id === 'btn-files'`), 'focus outside the page')
+    await key('s', MOD)
+    check(await waitFor(async () => !(await notOnDisk('draft-5')), 'saved from outside the page', 3000).catch(() => false), '⌘S outside the page saves')
+    await evalTop('window.__mir.app.autosave = true')
+
     // 13. a page without scripts: shown with scripts blocked and edited right
     // away; scripts put into it do not run; a meta refresh does not take the
     // preview elsewhere, and a document that loads in its place anyway (the
@@ -1009,6 +1091,47 @@ async function main() {
     await waitFor(() => evalPage(`document.title === 'Static' && document.readyState === 'complete'`), 'static page back', 5000).catch(() => null)
     await editText('#st', 'Static, again').catch(() => null)
     check(await waitFor(async () => (await disk(staticFile)) === STATIC.replace('>Static text<', '>Static, again<'), 'edit after coming back', 4000).catch(() => false), 'a mode switch brings the file back, and editing with it')
+
+    // 13b. a downgrade: a document takes the place of the page without scripts
+    // knowing this load's id (it is in the preview URL and markup), so it gets
+    // the runtime and its own scripts run. They post everything the runtime
+    // would, on the window and on a channel of their own, while the editor holds
+    // an unsaved visual edit. Nothing reaches the disk.
+    const STATIC_AGAIN = STATIC.replace('>Static text<', '>Static, again<')
+    await evalTop('window.__mir.app.autosave = false')
+    await editText('#st', 'Static, unsaved').catch(() => null)
+    check(
+      await waitFor(() => evalTop(`window.__mir.app.text.includes('>Static, unsaved<')`), 'unsaved visual edit', 3000).catch(() => false) && (await disk(staticFile)) === STATIC_AGAIN,
+      'precondition: a visual edit held unsaved',
+    )
+    const downgrade = (rev) => `<!doctype html><html><head><title>Downgrade</title></head><body><p>downgrade</p><script>
+      window.__downgraded = true
+      const load = document.querySelector('script[data-rh-runtime]')?.getAttribute('data-rh-load')
+      const own = new MessageChannel()
+      const say = (m) => { parent.postMessage({ rh: 1, load, ...m }, '*'); own.port1.postMessage({ rh: 1, load, ...m }) }
+      parent.postMessage({ rh: 1, load, type: 'ready', rev: ${JSON.stringify(rev)} }, '*', [own.port2])
+      say({ type: 'edit-request', loc: ${stLoc}, trusted: true })
+      say({ type: 'key', key: 's' })
+      say({ type: 'key', key: 'e' })
+      setTimeout(() => {
+        say({ type: 'edit-commit', loc: ${stLoc}, items: [{ kind: 'text', value: 'Downgraded' }], trusted: true })
+        say({ type: 'key', key: 's' })
+      }, 300)
+    </script></body></html>`
+    await fs.writeFile(path.join(ROOT, 'downgrade.html'), downgrade(await evalTop('window.__mir.app.baseHash')))
+    const realLoad = await evalTop(`new URL(document.querySelector('#page').src).searchParams.get('__rh')`)
+    await evalTop(`(() => { const f = document.querySelector('#page'); f.src = new URL('downgrade.html?__rh=' + ${JSON.stringify(realLoad)}, f.src).href })()`)
+    check(await waitFor(() => evalPage('window.__downgraded === true && document.querySelector("script[data-rh-runtime]")?.getAttribute("data-rh-load") === ' + JSON.stringify(realLoad)), 'downgrade document ran', 4000).catch(() => false), 'the downgrade document runs its scripts and carries this load’s id')
+    await sleep(800)
+    check((await disk(staticFile)) === STATIC_AGAIN, 'it cannot write: not its edits, ⌘S or mode switch, on the window or on a channel of its own')
+    check(await evalTop('window.__mir.app.pageAway'), 'the editor pauses editing for it')
+    await evalTop('window.__mir.app.autosave = true')
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    check(
+      await waitFor(async () => (await disk(staticFile)) === STATIC.replace('>Static text<', '>Static, unsaved<'), 'the person’s mode switch saves', 4000).catch(() => false),
+      'the person’s own mode switch saves their edit and brings the file back',
+    )
 
     const realErrors = errors.filter((e) => !/Failed to fetch|ERR_|net::|blocked|CORS/i.test(e))
     check(realErrors.length === 0, `no script errors${realErrors.length ? `: ${realErrors.join(' | ')}` : ''}`)
