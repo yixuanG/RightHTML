@@ -110,9 +110,9 @@ running its scripts. They are treated as untrusted:
     on `window` in the capture phase before any page script runs, so the page
     cannot hide your input from them. The editor refuses requests and commits
     without the mark ("A page script tried to edit this file") and puts the
-    element back as the file has it. A page that posts edit messages without the
-    mark, fires synthetic events, or rewrites the element while you edit it is
-    stopped here.
+    element back as the file has it. Messages without the mark and synthetic
+    edit events are refused. Once real input reaches the element, this check
+    cannot tell which changes to its contents came from the user.
   - **Undo.** Every visual edit the editor applies shows "Edited `<tag>` · Undo"
     for 8 seconds. Undo puts back the whole text from before that edit and saves
     it through the same conflict-checked path as any save; the last 10 visual
@@ -122,11 +122,10 @@ running its scripts. They are treated as untrusted:
   - **What they do not stop.** These flags are fields in messages the page can
     write too. A script written against this runtime can post the messages with
     `trusted: true` itself, or patch the built-ins the runtime calls (it shares
-    the realm) to steer what the runtime reports. The checks stop drive-by
-    self-edits and make every change visible and undoable; they are not an
-    isolation boundary. A forged edit is still limited to the open file, still
-    shows the undo toast, and is saved like your own (unsaved dot, conflict
-    checks, source mode to review).
+    the realm) to steer what the runtime reports. A forged edit is limited
+    to the open file and follows the regular autosave and conflict checks. The
+    undo toast lasts 8 seconds, and the 10-edit history can lose older edits.
+    A file can therefore remain changed even if you missed the notification.
 - The preview reads the file separately from the editor. The runtime tag names
   the revision the page was served from (`data-rh-rev`). When it is not the text
   the editor holds, edits are refused until the editor has re-read the file (or
@@ -258,10 +257,7 @@ that fixes it.
   host (the page CSP above blocks plain `http:` and forms, not that), but gives
   them no access to the editor, the bridge or your other files.
 - A page script written against the runtime can still rewrite its own file in
-  edit mode by forging the trusted-input flags or patching the built-ins the
-  runtime calls (see above). Every such edit shows the undo toast and can be undone
-  while nothing else changed the file; don't open files you don't trust to modify
-  themselves.
+  edit mode. Only open files you trust to modify themselves.
 
 ## Reporting
 

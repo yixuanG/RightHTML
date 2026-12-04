@@ -670,9 +670,10 @@ async function main() {
       await waitFor(() => evalTop(`window.__mir.app.text === ${JSON.stringify(RACE_B)}`), 'editor text realigned', 4000).catch(() => false),
       'a write between the editor’s read and the preview’s load: the editor re-reads the revision the page shows',
     )
-    const editText = async (selector, text) => {
+    const editText = async (selector, text, { keyboard = false } = {}) => {
       await waitFor(() => evalPage(`document.readyState === 'complete' && !!document.querySelector(${JSON.stringify(selector)})`), `${selector} ready`)
-      await click(await pointOf(selector), 2)
+      await click(await pointOf(selector), keyboard ? 1 : 2)
+      if (keyboard) await key('Enter')
       await waitFor(() => evalPage(`document.querySelector(${JSON.stringify(selector)}).isContentEditable`), `edit on ${selector}`, 3000)
       await evalPage(`(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector(${JSON.stringify(selector)})); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
       await send('Input.insertText', { text })
@@ -680,8 +681,8 @@ async function main() {
     }
     const disk = (f) => fs.readFile(f, 'utf8')
     const RACE_EDITED = RACE_B.replace('>Second<', '>Second, edited<')
-    await editText('#r2', 'Second, edited').catch(() => null)
-    check(await waitFor(async () => (await disk(raceFile)) === RACE_EDITED, 'edit after realign saved', 4000).catch(() => false), 'after re-reading, a visual edit lands on the right bytes')
+    await editText('#r2', 'Second, edited', { keyboard: true })
+    check(await waitFor(async () => (await disk(raceFile)) === RACE_EDITED, 'edit after realign saved', 4000).catch(() => false), 'after re-reading, an edit started with Enter saves to the right element')
 
     // 10. every visual edit can be undone from the toast it shows
     const undoToast = () => evalTop(`(() => { const t = document.querySelector('#toasts .toast.undo'); return t ? t.textContent : null })()`)
@@ -700,6 +701,58 @@ async function main() {
     await waitFor(async () => (await disk(raceFile)) === RACE_AGAIN, 'first undo saved', 4000).catch(() => null)
     await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
     check(await waitFor(async () => (await disk(raceFile)) === RACE_B, 'second undo saved', 4000).catch(() => false), 'undo steps back through earlier visual edits')
+
+    // Let autosave reach disk, but hold its response until after the user hits Undo.
+    await evalTop(`(() => {
+      const fetchNow = window.fetch
+      window.fetch = async (url, init) => {
+        const response = await fetchNow(url, init)
+        if (url !== '/api/file' || init?.method !== 'PUT') return response
+        window.fetch = fetchNow
+        await new Promise((resolve) => { window.releaseAutosave = resolve })
+        return response
+      }
+    })()`)
+    await editText('#r2', 'Second, saving')
+    await waitFor(() => evalTop('!!window.releaseAutosave'), 'autosave response held')
+    await evalTop(`document.querySelector('#toasts .toast.undo button').click()`)
+    await evalTop('window.releaseAutosave()')
+    check(await waitFor(async () => (await disk(raceFile)) === RACE_B && await evalTop('!window.__mir.app.saving'), 'undo saved after autosave', 4000).catch(() => false), 'undo during an in-flight autosave queues a follow-up save')
+
+    // Pause a quote after confirmation, then let a refresh race the next disk write.
+    await click(await pointOf('#r2'))
+    await key('l', MOD)
+    await waitFor(() => evalTop(`document.querySelector('.qp-text')?.textContent.includes('>Second<')`), 'quote of the aligned page')
+    await evalTop(`(() => {
+      const fetchNow = window.fetch
+      window.fetch = async (url, init) => {
+        const response = await fetchNow(url, init)
+        if (url === '/api/state') {
+          await new Promise((resolve) => { window.releaseComposerLookup = resolve })
+        } else if (!init?.method && url.startsWith('/api/file?') && url.includes('race.html') && !window.releaseQuoteRead) {
+          await new Promise((resolve) => { window.releaseQuoteRead = resolve })
+        }
+        return response
+      }
+      window.restoreQuoteFetch = () => { window.fetch = fetchNow }
+      document.querySelector('.qp textarea').value = 'Quote from the old revision'
+      document.querySelector('.qp .primary').click()
+    })()`)
+    await waitFor(() => evalTop('!!window.releaseComposerLookup'), 'quote composer lookup held')
+    await evalTop(`void window.__mir.openFile(${JSON.stringify(raceFile)}, { refresh: true })`)
+    await waitFor(() => evalTop('!!window.releaseQuoteRead'), 'quote refresh read held')
+    const RACE_C = RACE_B.replace('>Second<', '>Second, changed outside<')
+    await fs.writeFile(raceFile, RACE_C)
+    await evalTop('window.releaseQuoteRead()')
+    await waitFor(() => evalTop(`window.__mir.app.text === ${JSON.stringify(RACE_C)} && !window.__mir.app.pageStale`), 'editor realigned while quote is open')
+    await evalTop('window.restoreQuoteFetch(); window.releaseComposerLookup()')
+    await waitFor(() => evalTop(`!document.querySelector('.qp[aria-busy]')`), 'quote confirmation settled')
+    const pendingQuotes = await fetch(`http://127.0.0.1:${PORT}/api/quotes/pending`, { headers: { 'x-righthtml-token': TOKEN } }).then((r) => r.json())
+    check(!pendingQuotes.quotes.some((quote) => quote.prompt === 'Quote from the old revision'), 'a source refresh during quote confirmation prevents queuing the old quote')
+    check(await evalTop(`!!document.querySelector('.qp-error:not([hidden])') && document.querySelector('.qp textarea').value === 'Quote from the old revision'`), 'a stale quote keeps the instruction and tells the user to select again')
+    await key('Escape')
+    await fs.writeFile(raceFile, RACE_B)
+    await waitFor(() => evalPage(`document.querySelector('#r2')?.textContent === 'Second'`), 'race fixture restored')
 
     // 11. a page script cannot edit its own file by posting the runtime's messages
     const r1loc = await evalPage(`document.getElementById('r1').getAttribute('data-rh-loc')`)
@@ -731,6 +784,62 @@ async function main() {
     check((await disk(raceFile)) === RACE_TYPED.replace('Inserted before', 'Agent wrote this'), 'undo after the file changed on disk leaves the file alone')
     await openFile(edgeFile, 'edge.html')
     check(!(await undoToast()), 'switching files drops the undo toast')
+
+    // Let each re-read finish on disk, then change the file before starting
+    // the preview load. Hold watcher delivery for this file to isolate the
+    // preview revision handshake from SSE-triggered refreshes.
+    const loopFile = path.join(ROOT, 'revision-loop.html')
+    const revision = (n) => RACE_A.replace('>First<', `>Revision ${n}<`)
+    await fs.writeFile(loopFile, revision(0))
+    await evalTop(`(() => {
+      const Stream = window.EventSource
+      window.EventSource = class extends Stream {
+        constructor(url) {
+          super(url)
+          if (url.includes('revision-loop.html')) this.close()
+        }
+      }
+      const fetchNow = window.fetch
+      window.revisionReads = 0
+      window.fetch = async (url, init) => {
+        const response = await fetchNow(url, init)
+        if (init?.method || !url.startsWith('/api/file?') || !url.includes('revision-loop.html')) return response
+        await new Promise((resolve) => {
+          window.releaseRevision = resolve
+          window.revisionReads++
+        })
+        return response
+      }
+      window.restoreRevisionIO = () => {
+        window.EventSource = Stream
+        window.fetch = fetchNow
+      }
+      void window.__mir.openFile(${JSON.stringify(loopFile)})
+    })()`)
+    for (let n = 1; n <= 4; n++) {
+      await waitFor(() => evalTop(`window.revisionReads === ${n}`), `revision read ${n}`)
+      await fs.writeFile(loopFile, revision(n))
+      await evalTop('window.releaseRevision()')
+    }
+    await waitFor(() => evalTop(`window.__mir.app.pageStale && document.querySelector('#status').textContent.includes('Reopen the file')`), 'realign budget exhausted')
+    check(await evalTop('window.revisionReads') === 4, 'four consecutive mismatches stop after three realignment attempts')
+    await click(await pointOf('#r1'), 2)
+    await key('l', MOD)
+    check(
+      !(await waitFor(() => evalTop(`!!document.querySelector('.qp')`), 'quote on a stale preview', 600).catch(() => false)),
+      'a mismatched preview cannot quote a location against another revision',
+    )
+    await key('Escape')
+    check(!(await evalPage(`document.querySelector('#r1').isContentEditable`)) && (await disk(loopFile)) === revision(4), 'autosave leaves disk unchanged while the preview is stale')
+    await evalTop(`window.__mir.locate('', '4')`)
+    check(!(await evalPage(`!!document.querySelector('rh-overlay')?.shadowRoot.querySelector('.flash')`)), 'locate does not flash a source offset in a mismatched preview')
+    await evalTop(`window.restoreRevisionIO(); window.__mir.openFile(${JSON.stringify(loopFile)})`)
+    await waitFor(() => evalTop('!window.__mir.app.pageStale'), 'manual reopen realigned')
+    await editText('#r2', 'Second after reopen')
+    check(
+      await waitFor(async () => (await disk(loopFile)) === revision(4).replace('>Second<', '>Second after reopen<'), 'autosave after reopening', 4000).catch(() => false),
+      'reopening restores visual edits and autosave on the current disk revision',
+    )
 
     const realErrors = errors.filter((e) => !/Failed to fetch|ERR_|net::|blocked|CORS/i.test(e))
     check(realErrors.length === 0, `no script errors${realErrors.length ? `: ${realErrors.join(' | ')}` : ''}`)

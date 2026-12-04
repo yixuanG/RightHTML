@@ -197,12 +197,16 @@ export function createQuote(ctx) {
       try {
         if (app.path === source && ctx.editor.hasLocalEdits()) await ctx.files.save({ quiet: true })
         if (signal.aborted) return
-        if (app.path !== source || app.text !== textAtOpen) return showError(t('quote.stale'))
+        const composerAvailable = await hasComposer()
+        if (signal.aborted) return
+        if (app.path !== source || app.text !== textAtOpen || (q.kind !== 'source' && !ctx.editor.canReadPreview())) {
+          return showError(t('quote.stale'))
+        }
         if (app.pendingDisk || ctx.editor.hasLocalEdits()) {
           showError(t('quote.resolveFirst'))
           return
         }
-        setComposer(await hasComposer())
+        setComposer(composerAvailable)
         if (!composer) {
           const { ref } = await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, mode: 'clipboard', selector })
           const line = prompt ? `${ref} ${prompt}` : `${ref} `

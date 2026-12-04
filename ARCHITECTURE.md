@@ -135,12 +135,16 @@ would name the wrong element. So:
   the runtime tag, `data-rh-rev`. The runtime reports it in `ready`.
 - On every `ready` (first open, external change, source-mode switch, back from
   interact mode) the shell checks `rev === app.baseHash` and
-  `app.text === app.savedText`. Out of step, `app.pageStale` is set and edit
-  requests are refused; with nothing unsaved the shell re-reads the file
-  (`openFile` with `refresh` and `keepScroll`), otherwise it saves and reloads
-  the page once the text is on disk (`editor.saved()`). Queued locate/select
-  requests wait for a page in step. After three realigns in a row it stops and
-  says so in the status bar.
+  `app.text === app.savedText`. Out of step, `app.pageStale` is set and the
+  shell pauses editing, quoting and locating in the preview. With nothing
+  unsaved it re-reads the file (`openFile` with `refresh` and `keepScroll`).
+  Otherwise it saves and reloads the page once the text is on disk
+  (`editor.saved()`). Queued locate/select requests wait for a page in step
+  and are discarded if their source changes.
+  After three realigns in a row it stops and says so in the status bar.
+- The quote popover checks its source again after looking up the chat connection.
+  If the source changed while it was waiting, the popover keeps the instruction
+  and asks the user to select the passage again.
 
 ## Modes
 

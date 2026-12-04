@@ -39,10 +39,14 @@ export function createEditor(ctx) {
   const waiting = new Map()
   app.mode = 'edit'
 
+  const canReadPreview = () => frame !== null && frameReady && !app.pageAway && !app.pageStale
+  const usesLocation = (m) => m.type === 'locate' || m.type === 'select-loc'
+
   function send(type, data = {}) {
     const msg = { rh: 1, type, ...data }
-    if (frame && frameReady) frame.contentWindow.postMessage(msg, '*')
-    else queue.push(msg)
+    if (frame && frameReady) {
+      if (!usesLocation(msg) || canReadPreview()) frame.contentWindow.postMessage(msg, '*')
+    } else queue.push({ msg, path: app.path, text: app.text })
   }
   function ask(type, data = {}, ms = 1500) {
     const id = ++seq
@@ -63,7 +67,7 @@ export function createEditor(ctx) {
     frameReady = false
     app.pageAway = false
     loads = readies = 0
-    queue = queue.filter((m) => m.type === 'locate' || m.type === 'select-loc')
+    queue = queue.filter(({ msg }) => usesLocation(msg))
     const f = h('iframe', { id: 'page', sandbox: SANDBOX, title: app.name || 'page', referrerpolicy: 'no-referrer' })
     // __rh marks the document the editor loads: only it gets the runtime.
     // __rhrev names the revision expected; the page says which one it got.
@@ -299,8 +303,12 @@ export function createEditor(ctx) {
         frameReady = true
         const inStep = checkRevision(m.rev)
         send('mode', { mode: app.mode })
-        // locate and select requests wait for a page whose locations are the text's
-        if (inStep) for (const q of queue.splice(0)) frame.contentWindow.postMessage(q, '*')
+        // A queued offset belongs to the source it was computed against.
+        if (inStep) {
+          for (const { msg, path, text } of queue.splice(0)) {
+            if (path === app.path && text === app.text) frame.contentWindow.postMessage(msg, '*')
+          }
+        }
         if (restoreY != null) {
           send('scroll-to', { y: restoreY })
           restoreY = null
@@ -312,6 +320,7 @@ export function createEditor(ctx) {
         lastY = m.y || 0
         break
       case 'select': {
+        if (!canReadPreview()) break
         app.selected = m.element
         const info = m.element?.loc != null ? describeLoc(m.element.loc) : null
         app.selectedInfo = info
@@ -355,6 +364,7 @@ export function createEditor(ctx) {
         if (activeEdit === null || m.loc !== activeEdit) break
         activeEdit = null
         app.pageDraft = false
+        if (!canReadPreview()) break
         // changed without real input reaching it (a page script did it): not written
         if (m.trusted !== true) {
           refuseForged()
@@ -365,13 +375,13 @@ export function createEditor(ctx) {
         break
       case 'quote':
         if (m.id && waiting.has(m.id)) {
-          waiting.get(m.id)(m.quote)
+          waiting.get(m.id)(canReadPreview() ? m.quote : null)
           waiting.delete(m.id)
-        } else if (!m.silent) ctx.quote.openWith(m.quote)
+        } else if (!m.silent && canReadPreview()) ctx.quote.openWith(m.quote)
         break
       case 'located':
         if (m.id && waiting.has(m.id)) {
-          waiting.get(m.id)(m.ok)
+          waiting.get(m.id)(canReadPreview() && m.ok)
           waiting.delete(m.id)
         }
         break
@@ -401,8 +411,8 @@ export function createEditor(ctx) {
   }
 
   // Ask the page what to quote now (the toolbar button, or ⌘L outside the page).
-  const currentQuote = () => ask('get-quote', { silent: true })
-  const locateIn = (target) => ask('locate', target, 2500)
+  const currentQuote = () => canReadPreview() ? ask('get-quote', { silent: true }) : Promise.resolve(null)
+  const locateIn = (target) => frameReady && !canReadPreview() ? Promise.resolve(null) : ask('locate', target, 2500)
   const selectLoc = (loc, scroll = true) => send('select-loc', { loc, scroll })
   const clear = () => send('clear')
 
@@ -416,6 +426,7 @@ export function createEditor(ctx) {
     setMode,
     describeLoc,
     currentQuote,
+    canReadPreview,
     locateIn,
     selectLoc,
     clear,

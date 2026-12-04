@@ -707,6 +707,26 @@ test('an older save put back by someone else reaches the editor', async () => {
   await sse.stop()
 })
 
+test('a save restored externally reaches the editor after a re-read of newer disk contents', async () => {
+  const file = 'reread-restore.html'
+  const abs = path.join(dir, file)
+  await fs.writeFile(abs, '<p>Start</p>')
+  const { body: initial } = await j(`/api/file?path=${file}`)
+  const sse = await listen(file)
+  try {
+    const saved = '<p>Saved by RightHTML</p>'
+    assert.equal((await put({ path: file, content: saved, baseHash: initial.hash })).status, 200)
+    const newer = '<p>Written by another editor</p>'
+    await fs.writeFile(abs, newer)
+    assert.equal((await j(`/api/file?path=${file}`)).body.content, newer)
+    await fs.writeFile(abs, saved)
+    await sleep(700)
+    assert.deepEqual(sse.events.filter((e) => e.type === 'file-changed').map((e) => e.content), [saved])
+  } finally {
+    await sse.stop()
+  }
+})
+
 test('a file that is not UTF-8 is shown read-only and saving leaves its bytes alone', async () => {
   const bytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])
   await fs.writeFile(path.join(dir, 'legacy.html'), bytes)

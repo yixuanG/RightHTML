@@ -20,6 +20,7 @@ import {
   composerActive,
   composerQueueFull,
   enqueueQuote,
+  forgetSelfWrites,
   getRoot,
   pendingQuotes,
   quoteByRef,
@@ -29,6 +30,7 @@ import {
   sseClients,
   state,
   touchRecent,
+  withPathLock,
 } from './store.mjs'
 import { broadcast, watchFile } from './watch.mjs'
 import { holdsRoot } from './workspace.mjs'
@@ -171,8 +173,14 @@ export const routes = [
         throw e.status ? e : httpError(404, `not found: ${abs}`)
       }
       const real = await resolveFilePath(abs).catch(fail)
-      const info = await readFile(real).catch(fail)
-      state.lastHash.set(abs, info.hash)
+      const info = await withPathLock(real, async () => {
+        const file = await readFile(real)
+        // A re-read can see an external change before the watcher does. A later
+        // external restore of our previous bytes must still reach the editor.
+        if (state.selfWrites.get(real)?.hash !== file.hash) forgetSelfWrites(real)
+        state.lastHash.set(abs, file.hash)
+        return file
+      }).catch(fail)
       touchRecent(abs)
       watchFile(abs, real)
       // allows the file's folder first; names the revision read here, the page
