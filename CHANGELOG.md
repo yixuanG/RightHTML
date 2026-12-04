@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-04
 
 First release. RightHTML is forked from [RightMD](https://github.com/yixuanG/RightMD)
 0.3.0 and keeps its bridge, installer and harness integrations.
