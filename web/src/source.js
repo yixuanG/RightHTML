@@ -88,6 +88,7 @@ export function createSource(ctx) {
     if (show === shown() || leaving) return
     const src = $('#source')
     if (show) {
+      ctx.editor.cancelConsent()
       ctx.quote.close()
       src.hidden = false
       $('#editor').hidden = true

@@ -104,7 +104,7 @@ running its scripts. They are treated as untrusted:
   can only change the open file's content; a "quote" message only opens the quote
   popover, which you must confirm before anything reaches the chat. The page
   cannot choose another file, call the bridge, or send to the chat by itself.
-- **Opening a file never grants its scripts write access to it.** The editor
+- **Opening a file keeps visual commits locked for its scripts by default.** The editor
   decides from its own copy of the text (html-core `hasScripts`), never from
   anything the page says, whether the page runs code of its own: `<script>`
   (HTML or SVG), an `on*` attribute, a `javascript:` URL in an attribute that
@@ -135,14 +135,14 @@ running its scripts. They are treated as untrusted:
     runtime. Each load gets a random id from the editor (`__rh=<id>`); the
     preview echoes it on the runtime tag (`data-rh-load`), the runtime puts it in
     every message, and the editor drops messages with another id (a `ready`
-    with another id pauses editing). A document the frame is sent to is served
-    without that id and cannot read it (`Referrer-Policy: no-referrer`). With
-    scripts blocked the editor also pauses editing on a second `load` or
-    `ready` or the runtime's `pagehide`; the preview gives a
-    `<meta http-equiv=refresh>` an inert value; and the runtime cancels
-    cross-document navigations through the Navigation API where the browser has
-    it, links in interact mode included. A paused page comes back with the
-    next mode switch.
+    with another id pauses editing). The id correlates messages with the load.
+    It is visible in the preview markup and appears in its URL. The preview
+    sends a default `Referrer-Policy: no-referrer`, which page markup can
+    override for its own requests. With scripts blocked the editor also pauses
+    editing on a second `load` or `ready` or the runtime's `pagehide`. The
+    preview gives `<meta http-equiv=refresh>` an inert value and the runtime
+    blocks ordinary in-frame link clicks to other documents in interact mode.
+    A paused page comes back with the next mode switch.
 - Once a page with scripts is allowed, two more checks stand in front of edits
   (they apply to every page):
   - **Real input.** The runtime marks an edit request `trusted` only when it
@@ -170,8 +170,7 @@ running its scripts. They are treated as untrusted:
     and follows the regular autosave and conflict checks. The undo toast lasts
     8 seconds, and the 10-edit history can lose older edits. A file whose
     scripts you allowed can therefore remain changed even if you missed the
-    notification. This is the remaining risk, and only after Allow: before
-    it, and with scripts blocked, no page script can write the file.
+    notification. The visual commit path grants this authority after Allow.
 - The preview reads the file separately from the editor. The runtime tag names
   the revision the page was served from (`data-rh-rev`). When it is not the text
   the editor holds, edits are refused until the editor has re-read the file (or

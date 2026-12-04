@@ -24,15 +24,27 @@
   if (!parentWin || parentWin === window) return
   const post = (type, data = {}) => parentWin.postMessage({ rh: 1, type, ...data, load: LOAD }, '*')
 
-  // With scripts blocked the editor lets edits through without asking, so the
-  // page must stay this document: no link, refresh or form takes the frame to
-  // another one (whose scripts might run). The preview already turned meta
-  // refresh off; the Navigation API stops the rest where the browser has it, and
-  // the editor pauses editing if another document loads anyway ('leaving').
+  // The Navigation API doesn't dispatch navigate events in this opaque frame.
+  // Keep ordinary link activation in the current document. The shell still
+  // pauses editing on document replacement through pagehide and iframe load.
   if (NO_SCRIPTS) {
-    window.navigation?.addEventListener('navigate', (e) => {
-      if (e.cancelable && !e.destination?.sameDocument && e.downloadRequest == null) e.preventDefault()
-    })
+    addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return
+      const link = e.composedPath().find((node) => node.matches?.('a, area'))
+      const href = link?.getAttribute('href') ?? link?.getAttributeNS('http://www.w3.org/1999/xlink', 'href')
+      if (href == null) return
+      const target = link.getAttribute('target') ?? document.querySelector('base[target]')?.getAttribute('target')
+      if (target?.toLowerCase() === '_blank') return
+      let destination
+      try {
+        destination = new URL(href, document.baseURI)
+      } catch {
+        e.preventDefault()
+        return
+      }
+      const sameDocument = destination.href.includes('#') && destination.href.split('#')[0] === location.href.split('#')[0]
+      if (!sameDocument) e.preventDefault()
+    }, true)
     addEventListener('pagehide', () => post('leaving'))
   }
 

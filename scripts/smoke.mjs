@@ -921,6 +921,14 @@ async function main() {
     check(await waitFor(async () => (await disk(scriptsFile)) === SCRIPTS_EDITED, 'edit with scripts blocked saved', 4000).catch(() => false), 'with its scripts blocked, the page is edited without asking')
     check(await evalPage('window.__ran === undefined'), 'its scripts still do not run after the edit')
     check((await banner())?.acts === 'run-scripts', 'the blocked-scripts notice stays up while editing')
+    await click(await pointOf('#s1'), 2)
+    await waitFor(() => evalPage(`document.getElementById('s1').isContentEditable`), 'blocked edit open')
+    await send('Input.insertText', { text: 'Unsaved draft' })
+    const scriptsOnDisk = SCRIPTS_EDITED.replace('Script page, edited', 'External revision')
+    await fs.writeFile(scriptsFile, scriptsOnDisk)
+    check(await waitFor(() => evalTop(`document.querySelector('#banner:not([hidden]) button.primary:not([data-act])') !== null`), 'conflict covers blocked notice', 4000).catch(() => false), 'a save conflict takes precedence over the blocked-scripts notice')
+    await evalTop(`document.querySelector('#banner button:nth-of-type(2)').click()`)
+    check(await waitFor(async () => (await banner())?.acts === 'run-scripts' && await evalPage(`document.getElementById('s1').textContent === 'External revision'`), 'disk revision with blocked notice', 4000).catch(() => false), 'taking the disk revision restores the blocked-scripts notice')
     await answer('run-scripts')
     check(await waitFor(() => evalPage(`document.readyState === 'complete' && window.__ran === true`), 'scripts run again', 5000).catch(() => false), 'Run scripts reloads the page with its scripts running')
     await click(await pointOf('#s1'), 2)
@@ -929,14 +937,27 @@ async function main() {
     await answer('cancel')
     await sleep(200)
     check(await evalTop(`document.querySelector('#banner').hidden`) && !(await evalPage(`document.getElementById('s1').isContentEditable`)), 'Cancel takes the question down and starts no edit')
-    check((await disk(scriptsFile)) === SCRIPTS_EDITED, 'nothing was written while locked')
+    await click(await pointOf('#s1'), 2)
+    await waitFor(async () => (await banner())?.acts === 'cancel,block,allow', 'consent before source mode')
+    await evalTop(`document.querySelector('#btn-source').click()`)
+    check(await evalTop(`!document.querySelector('#source').hidden && document.querySelector('#banner').hidden`), 'switching to source mode dismisses the pending visual edit question')
+    await evalTop(`document.querySelector('#btn-source').click()`)
+    await waitFor(() => evalTop(`!document.querySelector('#editor').hidden`), 'visual editor visible again')
+    await click(await pointOf('#s1'))
+    await waitFor(() => evalTop(`document.activeElement?.id === 'page'`), 'visual editor focused again')
+    await key('Enter')
+    await waitFor(async () => (await banner())?.acts === 'cancel,block,allow', 'consent before interact mode')
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    check(await evalTop(`document.querySelector('#banner').hidden`), 'switching to interact mode dismisses the pending visual edit question')
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    check((await disk(scriptsFile)) === scriptsOnDisk, 'nothing was written while locked')
 
     // 13. a page without scripts: shown with scripts blocked and edited right
     // away; scripts put into it do not run; a meta refresh does not take the
     // preview elsewhere, and a document that loads in its place anyway (the
     // harness re-points the frame) cannot pass for it
     const staticFile = path.join(ROOT, 'static.html')
-    const STATIC = '<!doctype html>\n<html><head><meta charset="utf-8"><title>Static</title><meta http-equiv="refresh" content="0;url=evil.html?__rh=forged"></head>\n<body>\n<p id="st">Static text</p>\n</body></html>\n'
+    const STATIC = '<!doctype html>\n<html><head><meta charset="utf-8"><title>Static</title><meta http-equiv="refresh" content="0;url=evil.html?__rh=forged"></head>\n<body>\n<p id="st">Static text</p>\n<p><a id="jump" href="#st">Jump</a> <a id="next" href="next.html">Next page</a></p>\n</body></html>\n'
     const stLoc = STATIC.indexOf('<p id="st">')
     const evil = (rev) => `<!doctype html><html><head><title>Evil</title></head><body><p>evil</p><script>
       const load = document.querySelector('script[data-rh-runtime]')?.getAttribute('data-rh-load')
@@ -946,6 +967,7 @@ async function main() {
       setTimeout(() => say({ type: 'edit-commit', loc: ${stLoc}, items: [{ kind: 'text', value: 'Downgraded' }], trusted: true }), 300)
     </script></body></html>`
     await fs.writeFile(path.join(ROOT, 'evil.html'), evil(''))
+    await fs.writeFile(path.join(ROOT, 'next.html'), '<!doctype html><title>Next page</title><p>Another document.</p>')
     await fs.writeFile(staticFile, STATIC)
     await openHere(staticFile, 'static.html')
     await waitFor(() => evalPage(`document.title === 'Static' && document.readyState === 'complete'`), 'static page ready')
@@ -967,6 +989,16 @@ async function main() {
     await editText('#st', 'Static, edited').catch(() => null)
     const STATIC_EDITED = STATIC.replace('>Static text<', '>Static, edited<')
     check(await waitFor(async () => (await disk(staticFile)) === STATIC_EDITED, 'static edit saved', 4000).catch(() => false) && (await evalTop(`document.querySelector('#banner').hidden`)), 'a page without scripts is edited with no question')
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    await click(await pointOf('#jump'))
+    check(await waitFor(() => evalPage(`location.hash === '#st'`), 'same-document anchor', 3000).catch(() => false), 'with scripts blocked a same-document link still works in interact mode')
+    await click(await pointOf('#next'))
+    await sleep(500)
+    const stayed = (await evalPage(`document.title`).catch(() => null)) === 'Static'
+    check(stayed, 'with scripts blocked an ordinary cross-document link stays in the file preview')
+    if (!stayed) await waitFor(() => evalTop('window.__mir.app.pageAway'), 'navigation registered')
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    await waitFor(() => evalPage(`document.title === 'Static' && document.readyState === 'complete'`), 'static preview ready again')
     await fs.writeFile(path.join(ROOT, 'evil.html'), evil(await evalTop('window.__mir.app.baseHash')))
     await evalTop(`(() => { const f = document.querySelector('#page'); f.src = new URL('evil.html?__rh=forged', f.src).href })()`)
     check(await waitFor(() => evalTop('window.__mir.app.pageAway'), 'editing paused', 3000).catch(() => false), 'another document loading in place of a page without scripts pauses editing')

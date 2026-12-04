@@ -162,7 +162,7 @@ More: [ARCHITECTURE.md](ARCHITECTURE.md), [SECURITY.md](SECURITY.md), [docs/http
 
 ## Security
 
-A single-user local service bound to `127.0.0.1`. The preview iframe runs scripts with an opaque origin, served from a separate port that sets no cookies and offers no API. The bridge rejects opaque and cross-site API requests and checks the session token and write header. The page shares a JavaScript realm with the preview runtime, so opening a file never lets its scripts write it: a page without scripts is served with them blocked (a CSP nonce only the runtime carries), and a page with scripts gets no visual edit until you allow it for that file or block its scripts. See [SECURITY.md](SECURITY.md).
+A single-user local service bound to `127.0.0.1`. The preview iframe runs scripts with an opaque origin, served from a separate port that sets no cookies and offers no API. The bridge rejects opaque and cross-site API requests and checks the session token and write header. Page scripts share a JavaScript realm with the preview runtime. The editor blocks page scripts on static pages and locks visual editing on scripted pages until you allow it for the file or block its scripts. See [SECURITY.md](SECURITY.md).
 
 ## Contributing
 

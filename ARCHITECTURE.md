@@ -144,13 +144,14 @@ URLs, `srcdoc`, plugins, SVG animations of links). It does this on every
   sends `edit-begin` for that element; **Block scripts & edit** adds it to
   `blocked` and reloads with `__rhns=1` (the notice then offers **Run
   scripts**, which takes it out and reloads, locked again unless allowed);
-  **Cancel** drops the question. Both sets live until the editor page reloads.
+  **Cancel** drops the question, as does leaving the visual editing view. Both
+  sets live until the editor page reloads.
 - **Load id**: each `load` makes a random id and sends it as `__rh=<id>`; the
   preview echoes it as `data-rh-load`, and the runtime adds `load` to every
   message. The shell drops messages with another id (and pauses on such a
   `ready`). With scripts blocked it pauses (`app.pageAway`) on a second
   `load` or `ready`, or the runtime's `leaving` (`pagehide`), and the
-  runtime cancels cross-document navigations through the Navigation API.
+  runtime cancels ordinary in-frame link clicks to another document.
 
 ## Page and text in step
 
@@ -186,8 +187,9 @@ would name the wrong element. So:
   would take their events past the runtime, so an adopted style sheet makes them
   ignore the pointer; a click over one selects the frame element itself. What is
   inside a frame is quote-only, as part of that element.
-- **Interact** (`⌘E`): events pass through; the page works normally, frames
-  included (with the page's scripts blocked, links do not navigate). A followed
+- **Interact** (`⌘E`): events pass through and frames work normally. With the
+  page's scripts blocked, ordinary link clicks to another page in the preview
+  frame are cancelled. Same-document anchors still work. A followed
   link takes the preview to another page: the preview serves the runtime only
   to the document the editor loads (marked `?__rh=`), so that page cannot
   select or edit anything; the shell notices the load without a `ready` (or

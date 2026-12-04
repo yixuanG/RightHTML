@@ -91,6 +91,7 @@ export function createEditor(ctx) {
     frameReady = false
     activeEdit = null
     app.pageDraft = false
+    cancelConsent()
     setStatus(t('preview.away'), 'warn')
   }
 
@@ -170,17 +171,17 @@ export function createEditor(ctx) {
     showNotice()
   }
   function cancelConsent() {
+    if (!consent) return
     consent = null
     showNotice()
   }
   function allowScripts() {
     const c = consent
-    consent = null
-    if (c?.path === app.path) allowed.add(c.path)
-    showNotice()
+    cancelConsent()
     if (!c || c.frame !== frame || c.path !== app.path) return
-    if (activeEdit !== null || !canReadPreview() || app.mode !== 'edit' || ctx.source.shown() || app.readOnly) return
+    if (activeEdit !== null || !canReadPreview() || app.mode !== 'edit' || ctx.source.shown() || app.readOnly || app.pendingDisk) return
     if (!describeLoc(c.loc)?.editable) return
+    allowed.add(c.path)
     frame.focus()
     beginEdit(c.loc)
   }
@@ -351,6 +352,7 @@ export function createEditor(ctx) {
   const hasLocalEdits = () => !app.loading && app.path != null && (app.text !== app.savedText || app.pageDraft)
 
   function setMode(mode) {
+    if (mode === 'interact') cancelConsent()
     // the preview left the file (a followed link): any mode change brings it back,
     // after saving, since the preview reads the file from disk
     if (app.pageAway) {
@@ -555,6 +557,7 @@ export function createEditor(ctx) {
     output,
     hasLocalEdits,
     setMode,
+    cancelConsent,
     describeLoc,
     currentQuote,
     canReadPreview,
