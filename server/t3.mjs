@@ -10,7 +10,7 @@ import path from 'node:path'
 import { httpError } from './errors.mjs'
 
 // T3 thread ids are UUIDs, sometimes with a short prefix (`mcp:…`). Never a flag.
-const THREAD = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/
+const THREAD = /^[A-Za-z0-9][A-Za-z0-9:._%~-]{0,511}$/
 export const validThread = (id) => typeof id === 'string' && THREAD.test(id)
 
 const SEND_TIMEOUT_MS = 20_000

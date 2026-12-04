@@ -74,7 +74,7 @@ export function setClient(name) {
 export function t3ThreadFrom(env = process.env) {
   const id = env.T3CODE_THREAD_ID
   if (env.CLAUDE_CODE_ENTRYPOINT && env.CLAUDE_CODE_ENTRYPOINT !== 't3-code') return ''
-  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(id) ? id : ''
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9:._%~-]{0,511}$/.test(id) ? id : ''
 }
 
 const text = (value) => ({ type: 'text', text: value })
