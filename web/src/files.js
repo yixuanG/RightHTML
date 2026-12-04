@@ -164,6 +164,7 @@ export function createFiles(ctx) {
       setDirty(ctx.editor.output().text !== app.savedText)
       setStatus(t('status.saved'), 'ok')
       setTimeout(() => $('#status').textContent === t('status.saved') && setStatus(''), 1500)
+      ctx.editor.saved()
     } catch (e) {
       if (app.path !== forPath) return
       if (e.status === 409) {

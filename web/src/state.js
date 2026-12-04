@@ -5,6 +5,7 @@ export const app = {
   previewUrl: null,
   previewRoot: '', // what "/" means in the preview: root-relative URLs are rebased onto it
   pageAway: false, // the preview shows another page than the open file (a followed link)
+  pageStale: false, // the preview shows another revision of the file than app.text: editing waits
   mode: 'edit', // 'edit' or 'interact'
   selected: null, // what the page reports as selected
   selectedInfo: null,

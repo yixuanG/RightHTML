@@ -65,8 +65,12 @@ export function createEditor(ctx) {
     loads = readies = 0
     queue = queue.filter((m) => m.type === 'locate' || m.type === 'select-loc')
     const f = h('iframe', { id: 'page', sandbox: SANDBOX, title: app.name || 'page', referrerpolicy: 'no-referrer' })
-    // __rh marks the document the editor loads: only it gets the runtime
-    f.src = `${url}${url.includes('?') ? '&' : '?'}__rh=${Date.now()}`
+    // __rh marks the document the editor loads: only it gets the runtime.
+    // __rhrev names the revision expected; the page says which one it got.
+    const u = new URL(url)
+    if (app.baseHash) u.searchParams.set('__rhrev', app.baseHash)
+    u.searchParams.set('__rh', String(Date.now()))
+    f.src = u.href
     f.addEventListener('load', () => {
       const n = ++loads
       // 'ready' is posted at DOMContentLoaded; give it time to arrive
@@ -83,8 +87,38 @@ export function createEditor(ctx) {
 
   let activeEdit = null
 
+  // The preview reads the file from disk on its own. A write between the editor's
+  // read and the page's, or a reload while the text here is not saved yet, leaves
+  // the page on other bytes than app.text, and its locations would name other
+  // elements. Every 'ready' says which revision the page was served; editing waits
+  // until page and text agree, and the editor brings them together: it reads the
+  // file again, or saves its text first and then reloads the page (saved() below).
+  let realigns = 0
+  function checkRevision(rev) {
+    const inStep = rev != null && rev === app.baseHash && app.text === app.savedText
+    app.pageStale = !inStep
+    if (inStep) {
+      realigns = 0
+      return true
+    }
+    // a file rewritten over and over (a build loop) must not reload forever
+    if (++realigns > 3) {
+      setStatus(t('preview.stale'), 'warn')
+      return false
+    }
+    if (app.saving || hasLocalEdits()) void ctx.files.save({ quiet: true })
+    else void ctx.files.openFile(app.path, { refresh: true, keepScroll: true })
+    return false
+  }
+  // After a save: a page left out of step with unsaved text can now be reloaded.
+  function saved() {
+    if (app.pageStale && !app.pageAway && !hasLocalEdits() && app.previewUrl) refreshPreview()
+  }
+
   async function mount(text, path, file = {}) {
     activeEdit = null
+    realigns = 0
+    app.pageStale = false
     app.pageDraft = false
     app.text = text
     app.previewUrl = file.preview || null
@@ -177,18 +211,21 @@ export function createEditor(ctx) {
     const m = ev.data
     if (!m || m.rh !== 1) return
     switch (m.type) {
-      case 'ready':
+      case 'ready': {
         readies++
         app.pageAway = false
         frameReady = true
+        const inStep = checkRevision(m.rev)
         send('mode', { mode: app.mode })
-        for (const q of queue.splice(0)) frame.contentWindow.postMessage(q, '*')
+        // locate and select requests wait for a page whose locations are the text's
+        if (inStep) for (const q of queue.splice(0)) frame.contentWindow.postMessage(q, '*')
         if (restoreY != null) {
           send('scroll-to', { y: restoreY })
           restoreY = null
         }
         if (app.loading === false) flashSynced()
         break
+      }
       case 'scroll':
         lastY = m.y || 0
         break
@@ -201,6 +238,10 @@ export function createEditor(ctx) {
       }
       case 'edit-request': {
         if (activeEdit !== null || !frameReady || app.mode !== 'edit' || ctx.source.shown()) break
+        if (app.pageStale) {
+          toast(t('preview.stale'), 'err')
+          break
+        }
         const info = describeLoc(m.loc)
         if (app.readOnly) toast(t('file.readOnly'), 'err')
         else if (info?.editable) {
@@ -276,6 +317,7 @@ export function createEditor(ctx) {
     mount,
     replace,
     refreshPreview,
+    saved,
     output,
     hasLocalEdits,
     setMode,

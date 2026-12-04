@@ -9,6 +9,9 @@
   const LOC = 'data-rh-loc'
   // the path the preview put in front of root-relative URLs ("/x" -> ROOT + "/x")
   const ROOT = document.currentScript?.getAttribute('data-rh-root') || ''
+  // the file revision this page was instrumented from; the shell compares it with
+  // the text it holds, since the preview reads the file from disk on its own
+  const REV = document.currentScript?.getAttribute('data-rh-rev') || null
   const parentWin = window.parent
   if (!parentWin || parentWin === window) return
   const post = (type, data = {}) => parentWin.postMessage({ rh: 1, type, ...data }, '*')
@@ -610,7 +613,7 @@
     { passive: true },
   )
 
-  const ready = () => post('ready', { title: document.title, y: scrollY })
+  const ready = () => post('ready', { title: document.title, y: scrollY, rev: REV })
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready)
   else ready()
 })()

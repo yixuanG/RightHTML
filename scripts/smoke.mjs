@@ -642,6 +642,47 @@ async function main() {
     await waitFor(() => evalTop(`document.querySelector('#fname').textContent === 'edge.html'`), 'tab switches after visual edit', 4000).catch(() => false)
     check(await evalTop(`document.querySelector('#fname').textContent === 'edge.html'`) && (await fs.readFile(file, 'utf8')).includes('<li>FX exposure on tab switch</li>'), 'clicking another tab saves the active visual draft before switching')
 
+    // 9. the file changes between the editor's read and the preview's: the page
+    // names the revision it was served, and the editor reads the file again
+    const raceFile = path.join(ROOT, 'race.html')
+    const RACE_A = '<!doctype html>\n<html><head><meta charset="utf-8"><title>Race</title></head>\n<body>\n<p id="r1">First</p>\n<p id="r2">Second</p>\n</body></html>\n'
+    const RACE_B = RACE_A.replace('<p id="r1">First</p>', '<p id="r0">Inserted before</p>\n<p id="r1">First, changed</p>')
+    await fs.writeFile(raceFile, RACE_A)
+    await evalTop(`(() => {
+      const fetchNow = window.fetch
+      window.raceHeld = false
+      window.fetch = async (url, init) => {
+        const response = await fetchNow(url, init)
+        if (init?.method || !String(url).startsWith('/api/file?') || !String(url).includes('race.html')) return response
+        window.fetch = fetchNow
+        window.raceHeld = true
+        await new Promise((resolve) => { window.releaseRace = resolve })
+        return response
+      }
+    })()`)
+    await fetch(`http://127.0.0.1:${PORT}/api/current`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-righthtml': '1', 'x-righthtml-token': TOKEN }, body: JSON.stringify({ path: raceFile }) })
+    await waitFor(() => evalTop('window.raceHeld'), 'editor read of race.html held')
+    await fs.writeFile(raceFile, RACE_B)
+    await sleep(800) // past the watcher's debounce: its event goes to the previous file's stream
+    await evalTop('window.releaseRace()')
+    await waitFor(() => evalPage(`document.title === 'Race' && !!document.getElementById('r0')`), 'race page shows the newer revision')
+    check(
+      await waitFor(() => evalTop(`window.__mir.app.text === ${JSON.stringify(RACE_B)}`), 'editor text realigned', 4000).catch(() => false),
+      'a write between the editor’s read and the preview’s load: the editor re-reads the revision the page shows',
+    )
+    const editText = async (selector, text) => {
+      await waitFor(() => evalPage(`document.readyState === 'complete' && !!document.querySelector(${JSON.stringify(selector)})`), `${selector} ready`)
+      await click(await pointOf(selector), 2)
+      await waitFor(() => evalPage(`document.querySelector(${JSON.stringify(selector)}).isContentEditable`), `edit on ${selector}`, 3000)
+      await evalPage(`(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector(${JSON.stringify(selector)})); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
+      await send('Input.insertText', { text })
+      await key('Enter')
+    }
+    const disk = (f) => fs.readFile(f, 'utf8')
+    const RACE_EDITED = RACE_B.replace('>Second<', '>Second, edited<')
+    await editText('#r2', 'Second, edited').catch(() => null)
+    check(await waitFor(async () => (await disk(raceFile)) === RACE_EDITED, 'edit after realign saved', 4000).catch(() => false), 'after re-reading, a visual edit lands on the right bytes')
+
     const realErrors = errors.filter((e) => !/Failed to fetch|ERR_|net::|blocked|CORS/i.test(e))
     check(realErrors.length === 0, `no script errors${realErrors.length ? `: ${realErrors.join(' | ')}` : ''}`)
   } finally {
