@@ -62,10 +62,11 @@ running its scripts. They are treated as untrusted:
 - Only the document the editor loads (its iframe URL carries `?__rh=`) gets the
   runtime and `frame-ancestors`. A page nested in it (an iframe or frame) or one
   the preview is navigated to (a link followed in interact mode) is served
-  without the runtime, so it posts no editor messages and nothing in it is
-  edited by location. It also goes without `frame-ancestors`, which a nested
-  page could never pass: its parent is the sandboxed preview, whose opaque origin
-  no source matches. Its URL still needs the capability.
+  without the runtime, and nothing in it is edited by location. Messages its own
+  scripts post come from another window (a nested page) or lack the load id
+  (below), and the editor drops them. It also goes without `frame-ancestors`,
+  which a nested page could never pass: its parent is the sandboxed preview,
+  whose opaque origin no source matches. Its URL still needs the capability.
 - Nested documents are quote-only. In edit mode child frames ignore the pointer
   (an adopted style sheet sets `pointer-events: none` on `iframe`, `frame`,
   `object` and `embed`), so a click selects the frame element instead of
@@ -76,7 +77,9 @@ running its scripts. They are treated as untrusted:
     machine (`'self'`, `http://127.0.0.1:*`, `http://localhost:*`), inline code
     and `eval`, `data:`, `blob:`, and any `https:` host, so CDNs (jsDelivr,
     cdnjs, unpkg, Google Fonts) keep working. `fetch`, XHR and WebSockets may also
-    use `wss:` and `ws://` on this machine.
+    use `wss:` and `ws://` on this machine. A page served with its scripts
+    blocked (below) gets `script-src`, `script-src-attr` and `object-src` on top,
+    which leave only the runtime running.
   - Blocked: plain `http:` from other hosts, other schemes, and every form
     submission (`form-action 'none'`), to this machine included.
   - Navigation: CSP has no working `navigate-to`. The editor page instead sends
@@ -95,13 +98,53 @@ running its scripts. They are treated as untrusted:
   therefore read the served files from any local page; the capability lives only in
   the editor's iframe `src` and in the bridge's memory.
 - The editor runtime (`preview-runtime/runtime.js`) is injected into the page and
-  shares its JavaScript realm. A hostile page can therefore send the editor the
+  shares its JavaScript realm. A page script could therefore send the editor the
   same messages the runtime sends; the editor knows the sender only as the
   iframe's window. It treats them as requests about **that one file**: an edit
   can only change the open file's content; a "quote" message only opens the quote
   popover, which you must confirm before anything reaches the chat. The page
   cannot choose another file, call the bridge, or send to the chat by itself.
-- Two checks stand in front of edits:
+- **Opening a file never grants its scripts write access to it.** The editor
+  decides from its own copy of the text (html-core `hasScripts`), never from
+  anything the page says, whether the page runs code of its own: `<script>`
+  (HTML or SVG), an `on*` attribute, a `javascript:` URL in an attribute that
+  is followed or loaded (`href`, `src`, `action`, `formaction`, `data`, …), an
+  `<iframe srcdoc>` (it shares the page's origin), `<object>`, `<embed>`, or an
+  SVG `<set>`/`<animate>` that can point a link at `javascript:`.
+  - **A page without scripts** is loaded with `?__rhns=1`. The preview adds
+    `script-src 'nonce-<random>'; script-src-attr 'none'; object-src 'none'` to
+    the page CSP, with a fresh nonce per response that only the runtime tag
+    carries. The runtime is then the only code in the page, so nothing else can
+    post its messages, and visual edits go through without a question. Getting
+    the detection wrong is safe either way: a page wrongly counted as static has
+    its scripts blocked by the CSP (it may render incompletely); one wrongly
+    counted as scripted only asks first.
+  - **A page with scripts** runs them, so charts and slides work; selecting,
+    quoting, interact mode and source mode work as usual. Visual editing is
+    locked: the editor sends no `edit-begin` and writes no `edit-commit` ("A page
+    script tried to edit this file"). The first real double-click or `Enter` in
+    the page (only while the page holds the focus, so a script firing while you
+    are elsewhere cannot raise it) shows a question in the bar under the tabs,
+    which takes no focus: **Allow for this file** (kept in memory only, until the
+    editor page reloads), **Block scripts & edit** (the page reloads with
+    `?__rhns=1` and can be edited; a notice stays up with **Run scripts**, which
+    reloads with scripts and locks again unless the file was allowed), or
+    **Cancel**.
+  - **The page stays the file's page.** A page shown without scripts could try
+    to send the frame to another document whose scripts run and post as the
+    runtime. Each load gets a random id from the editor (`__rh=<id>`); the
+    preview echoes it on the runtime tag (`data-rh-load`), the runtime puts it in
+    every message, and the editor drops messages with another id (a `ready`
+    with another id pauses editing). A document the frame is sent to is served
+    without that id and cannot read it (`Referrer-Policy: no-referrer`). With
+    scripts blocked the editor also pauses editing on a second `load` or
+    `ready` or the runtime's `pagehide`; the preview gives a
+    `<meta http-equiv=refresh>` an inert value; and the runtime cancels
+    cross-document navigations through the Navigation API where the browser has
+    it, links in interact mode included. A paused page comes back with the
+    next mode switch.
+- Once a page with scripts is allowed, two more checks stand in front of edits
+  (they apply to every page):
   - **Real input.** The runtime marks an edit request `trusted` only when it
     comes from an `isTrusted` double-click or `Enter`, and an edit commit only
     when that request began the edit and an `isTrusted` key (not `Enter` or
@@ -119,13 +162,16 @@ running its scripts. They are treated as untrusted:
     edits of the open file can be stepped back (the list is cleared when you
     switch files). An undo never overwrites a change made after the edit, by
     source mode or on disk.
-  - **What they do not stop.** These flags are fields in messages the page can
-    write too. A script written against this runtime can post the messages with
-    `trusted: true` itself, or patch the built-ins the runtime calls (it shares
-    the realm) to steer what the runtime reports. A forged edit is limited
-    to the open file and follows the regular autosave and conflict checks. The
-    undo toast lasts 8 seconds, and the 10-edit history can lose older edits.
-    A file can therefore remain changed even if you missed the notification.
+  - **What they do not stop, after Allow.** These flags are fields in messages
+    an allowed page's scripts can write too. A script written against this
+    runtime can read the load id, post the messages with `trusted: true`
+    itself, or patch the built-ins the runtime calls (it shares the realm) to
+    steer what the runtime reports. A forged edit is limited to the open file
+    and follows the regular autosave and conflict checks. The undo toast lasts
+    8 seconds, and the 10-edit history can lose older edits. A file whose
+    scripts you allowed can therefore remain changed even if you missed the
+    notification. This is the remaining risk, and only after Allow: before
+    it, and with scripts blocked, no page script can write the file.
 - The preview reads the file separately from the editor. The runtime tag names
   the revision the page was served from (`data-rh-rev`). When it is not the text
   the editor holds, edits are refused until the editor has re-read the file (or
@@ -256,8 +302,15 @@ that fixes it.
   above. Opening an HTML file in RightHTML lets its scripts reach any `https:`
   host (the page CSP above blocks plain `http:` and forms, not that), but gives
   them no access to the editor, the bridge or your other files.
-- A page script written against the runtime can still rewrite its own file in
-  edit mode. Only open files you trust to modify themselves.
+- Opening a file does not let its scripts write it: a page without scripts is
+  shown with them blocked, and a page with scripts is locked for visual edits.
+  Once you choose **Allow for this file**, a page script written against the
+  runtime can rewrite that file in edit mode until the editor page is reloaded.
+  Allow only files you trust to modify themselves; otherwise use **Block
+  scripts & edit**.
+- With scripts blocked, the page's own scripts do not run: charts, slides and
+  other script-drawn parts may be missing, and links in interact mode do not
+  navigate.
 
 ## Reporting
 

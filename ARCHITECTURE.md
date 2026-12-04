@@ -90,7 +90,8 @@ hands it the instrumented new content of the element. Autosave sends the whole
 text with `PUT /api/file` and `baseHash`, as in RightMD.
 
 Page scripts share the runtime's window and could post these messages
-themselves (SECURITY.md), so two checks sit on this flow:
+themselves (SECURITY.md). The first gate is whether the page runs scripts at
+all ("Page scripts" below); once edits are taken, two checks sit on this flow:
 
 - **Real input.** `edit-request` and `edit-commit` carry `trusted`. The runtime
   sets it on a request only for an `isTrusted` double-click or `Enter`, and on a
@@ -120,6 +121,36 @@ rendered page, then in the source) and asks the runtime to scroll and flash it.
 
 **4. External changes.** The watcher's SSE event reloads the iframe and restores
 the scroll position; with unsaved local edits the conflict bar appears instead.
+
+## Page scripts
+
+The shell decides from `app.text`, never from the page, whether the page runs
+code of its own (`hasScripts` in html-core: `<script>`, `on*`, `javascript:`
+URLs, `srcdoc`, plugins, SVG animations of links). It does this on every
+`load`:
+
+- **No scripts**: the iframe URL gets `__rhns=1`. `server/preview.mjs` adds
+  `script-src 'nonce-<random>'; script-src-attr 'none'; object-src 'none'` to
+  the page CSP, puts the nonce (fresh per response) and `data-rh-noscript` on
+  the runtime tag only, and gives `<meta http-equiv=refresh>` an inert value
+  (`instrument` with `noRefresh`). The runtime is the only code in the page;
+  edits go through at once.
+- **Scripts**: they run. Visual editing is locked unless the path is in the
+  shell's in-memory `allowed` set: no `edit-begin` is sent, every
+  `edit-commit` is refused. A trusted `edit-request` for a text-editable
+  element, while `document.activeElement` is the iframe, puts a non-modal
+  question in `#banner` (a standing notice in `banner.js` that conflict
+  messages cover): **Allow for this file** adds the path to `allowed` and
+  sends `edit-begin` for that element; **Block scripts & edit** adds it to
+  `blocked` and reloads with `__rhns=1` (the notice then offers **Run
+  scripts**, which takes it out and reloads, locked again unless allowed);
+  **Cancel** drops the question. Both sets live until the editor page reloads.
+- **Load id**: each `load` makes a random id and sends it as `__rh=<id>`; the
+  preview echoes it as `data-rh-load`, and the runtime adds `load` to every
+  message. The shell drops messages with another id (and pauses on such a
+  `ready`). With scripts blocked it pauses (`app.pageAway`) on a second
+  `load` or `ready`, or the runtime's `leaving` (`pagehide`), and the
+  runtime cancels cross-document navigations through the Navigation API.
 
 ## Page and text in step
 
@@ -156,10 +187,12 @@ would name the wrong element. So:
   ignore the pointer; a click over one selects the frame element itself. What is
   inside a frame is quote-only, as part of that element.
 - **Interact** (`⌘E`): events pass through; the page works normally, frames
-  included. A followed link takes the preview to another page: the preview serves
-  the runtime only to the document the editor loads (marked `?__rh=`), so that
-  page cannot select or edit anything; the shell notices the load without a
-  `ready`, pauses editing, and the next mode switch reloads the open file.
+  included (with the page's scripts blocked, links do not navigate). A followed
+  link takes the preview to another page: the preview serves the runtime only
+  to the document the editor loads (marked `?__rh=`), so that page cannot
+  select or edit anything; the shell notices the load without a `ready` (or
+  with another load id), pauses editing, and the next mode switch reloads the
+  open file.
 - **Source**: CodeMirror on `app.text`. Leaving it reloads the preview if the
   text changed and selects the element under the cursor.
 
@@ -167,12 +200,12 @@ would name the wrong element. So:
 
 | File | Responsibility |
 |---|---|
-| `html-core/index.mjs` | parse, index, instrument (root-relative URL rebasing, `rebaseCss`), applyEdit, serializeItems, respell, line helpers |
-| `server/preview.mjs` | the preview origin: capability URLs, allowed folders, instrumentation, the runtime (with the served revision) for the editor's document only, page CSP, media types |
+| `html-core/index.mjs` | parse, index, instrument (root-relative URL rebasing, `rebaseCss`, `noRefresh`), `hasScripts`, applyEdit, serializeItems, respell, line helpers |
+| `server/preview.mjs` | the preview origin: capability URLs, allowed folders, instrumentation, the runtime (with the served revision and load id) for the editor's document only, page CSP, the scripts-blocked mode (`__rhns`), media types |
 | `server/http.mjs` | Host guard, write header, the opaque/cross-site origin refusal for `/api`, and the editor page's `frame-src` |
 | `server/routes.mjs` | the HTTP API (as in RightMD; `/api/file` also returns `preview`, `/api/locate` takes `selector`) |
-| `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit (with the trusted-input flags), quote, locate, the served revision in `ready` |
-| `web/src/editor.js` | iframe lifecycle, message handling, applying edits, refusing untrusted ones, visual undo, the revision check |
+| `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit (with the trusted-input flags), quote, locate, the served revision in `ready`, the load id in every message, the navigation guard with scripts blocked |
+| `web/src/editor.js` | iframe lifecycle, message handling, the scripts lock and question, the load id, applying edits, refusing untrusted ones, visual undo, the revision check |
 | `web/src/source.js` | CodeMirror source mode |
 | `web/src/quote.js`, `locate.js`, `outline.js` | quote popover, jump back, heading outline |
 | `web/src/files.js`, `events.js`, `banner.js`, `tabs.js`, `picker.js` | open/save/conflicts, SSE, tabs, quick open (from RightMD) |

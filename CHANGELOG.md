@@ -38,6 +38,15 @@ First release. RightHTML is forked from [RightMD](https://github.com/yixuanG/Rig
 - Visual edits need real input: the runtime marks an edit `trusted` only when it
   began with a real double-click or `Enter` and real typing, paste or drop reached
   the element, and the editor refuses edits a page script posts or makes itself.
+- Opening a file never lets its scripts write it. The editor reads from its own
+  text whether the page runs scripts. A page without them is served with scripts
+  blocked (`?__rhns=1`: a per-response CSP nonce only the runtime carries,
+  `script-src-attr 'none'`, `object-src 'none'`, meta refresh made inert) and
+  edited right away. A page with scripts runs them and is locked for visual
+  edits until you choose **Allow for this file** or **Block scripts & edit**
+  (with **Run scripts** to switch back). A random load id in every runtime
+  message, and a navigation guard with scripts blocked, keep another document
+  in the frame from passing for the file's page.
 - Every visual edit shows "Edited `<tag>` · Undo" for 8 seconds; undo restores the
   text from before the edit and saves it. The last 10 visual edits of a file can
   be stepped back.
