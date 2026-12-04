@@ -487,7 +487,7 @@ async function readT3Thread($: EngineInterface) {
   const entry = await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined)
   t3Session = entry === 't3-code'
   const id = t3Session ? await $.env.get('T3CODE_THREAD_ID').catch(() => undefined) : undefined
-  t3Thread = typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(id) ? id : ''
+  t3Thread = typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9:._%~-]{0,511}$/.test(id) ? id : ''
 }
 
 const editorUrl = (file: string, lines?: string) => {

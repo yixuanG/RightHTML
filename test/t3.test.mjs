@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 
-import { sendToThread, threadMessage } from '../server/t3.mjs'
+import { sendToThread, threadMessage, validThread } from '../server/t3.mjs'
+import { t3ThreadFrom } from '../adapters/mcp/tools.mjs'
 
 // A stand-in for execFile: `behave(child, cb)` decides what the CLI does.
 const fake = (behave) => (_cli, _args, _opts, cb) => {
@@ -47,4 +48,13 @@ test('a selector keeps its backticks in an inline code span', () => {
   assert.equal(m.split('\n')[0], 'L ‹a› · ``[title="`a`"]``')
   const edge = threadMessage({ label: 'L', ref: '‹a›', text: 'x', prompt: '', selector: '`a', fence: 'html' })
   assert.equal(edge.split('\n')[0], 'L ‹a› · `` `a ``')
+})
+
+test("a delegated T3 thread id, long and percent-encoded, is a thread", () => {
+  const id = "thread:delegated-task:command%3Amcp%3Af4657af9-c88a-49f7-95df-23e50214fa49%3Adelegate-task%3Acdceb9be-22f0-4d5e-be14-43476c11ee9d"
+  assert.ok(id.length > 128)
+  assert.equal(validThread(id), true)
+  assert.equal(t3ThreadFrom({ T3CODE_THREAD_ID: id }), id)
+  assert.equal(validThread("-" + id), false)
+  assert.equal(validThread("a b"), false)
 })

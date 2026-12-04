@@ -72,7 +72,7 @@ export function t3Thread() {
       else sessionStorage.removeItem(THREAD_KEY)
     } else id = sessionStorage.getItem(THREAD_KEY) || ''
   } catch {}
-  return /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(id) ? id : ''
+  return /^[A-Za-z0-9][A-Za-z0-9:._%~-]{0,511}$/.test(id) ? id : ''
 }
 
 // Whether quotes may go to Claude Code's prompt box through the mod: only for a page
