@@ -783,6 +783,13 @@ const previewGet = (url, headers = {}) =>
     })
     req.on('error', reject)
   })
+// The document the editor itself loads: only it gets the runtime.
+const topUrl = (url) => {
+  const u = new URL(url)
+  u.searchParams.set('__rh', '1')
+  return u.href
+}
+const servedRev = (body) => body.match(/<script [^>]*data-rh-runtime[^>]* data-rh-rev="([0-9a-f]+)"/)?.[1]
 
 test('the file response names a preview URL on another port that serves the page instrumented', async () => {
   await fs.mkdir(path.join(dir, 'site'), { recursive: true })
@@ -793,13 +800,13 @@ test('the file response names a preview URL on another port that serves the page
   const url = new URL(r.body.preview)
   assert.equal(url.hostname, '127.0.0.1')
   assert.notEqual(url.port, String(PORT))
-  const page = await previewGet(`${r.body.preview}?__rh=1`)
+  const page = await previewGet(topUrl(r.body.preview))
   assert.equal(page.status, 200)
   assert.match(page.headers['content-type'], /text\/html/)
   assert.match(page.headers['content-security-policy'], /frame-ancestors/)
   assert.equal(page.headers['set-cookie'], undefined)
   assert.match(page.body, /<h1 data-rh-loc="\d+">Hi<\/h1>/)
-  assert.match(page.body, /<head data-rh-loc="\d+"><script src="\/[\w-]+\/__rh\/runtime\.js" data-rh-runtime data-rh-root="[^"]+"><\/script>/)
+  assert.match(page.body, new RegExp(String.raw`<head data-rh-loc="\d+"><script src="\/[\w-]+\/__rh\/runtime\.js" data-rh-runtime data-rh-root="[^"]+" data-rh-rev="${r.body.hash}"><\/script>`))
   const css = await previewGet(new URL('s.css', r.body.preview).href)
   assert.equal(css.status, 200)
   assert.equal(css.body, 'h1{color:red}')
@@ -849,7 +856,7 @@ test('root-relative URLs in a preview page and its stylesheets resolve under the
   assert.equal(r.status, 200)
   const root = r.body.previewRoot
   assert.equal(root, `/${new URL(r.body.preview).pathname.split('/')[1]}/f${await fs.realpath(dir)}`)
-  const page = await previewGet(`${r.body.preview}?__rh=1`)
+  const page = await previewGet(topUrl(r.body.preview))
   const at = (u) => new URL(u, r.body.preview).href
   const base = page.body.match(/<base href="([^"]+)"/)[1]
   assert.equal(base, `${root}/rr/slides/`)
@@ -879,7 +886,7 @@ test('only the document the editor loads gets the runtime; nested and navigated-
   await fs.writeFile(path.join(dir, 'site', 'child.html'), '<!doctype html><p>child <a href="/x">x</a></p>')
   const r = await j('/api/file?path=site/page.html')
   const child = new URL('child.html', r.body.preview).href
-  const top = await previewGet(`${child}?__rh=1`)
+  const top = await previewGet(topUrl(child))
   assert.match(top.body, /data-rh-runtime/)
   assert.match(top.headers['content-security-policy'], /frame-ancestors http:\/\/127\.0\.0\.1:\*/)
   const nested = await previewGet(child)
@@ -893,7 +900,7 @@ test('only the document the editor loads gets the runtime; nested and navigated-
 test('preview pages carry a CSP that keeps pages working but submits no form', async () => {
   const r = await j('/api/file?path=site/page.html')
   const directives = (csp) => Object.fromEntries(csp.split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]))
-  for (const [url, top] of [[`${r.body.preview}?__rh=1`, true], [new URL('child.html', r.body.preview).href, false]]) {
+  for (const [url, top] of [[topUrl(r.body.preview), true], [new URL('child.html', r.body.preview).href, false]]) {
     const page = await previewGet(url)
     const csp = directives(page.headers['content-security-policy'] || '')
     assert.deepEqual(csp['form-action'], ["'none'"])
@@ -903,6 +910,38 @@ test('preview pages carry a CSP that keeps pages working but submits no form', a
     assert.ok(!csp['default-src'].includes('http:'), 'plain http from other hosts is not allowed')
     for (const src of ['https:', 'wss:', 'ws://127.0.0.1:*']) assert.ok(csp['connect-src']?.includes(src), `connect-src ${src}`)
     assert.equal('frame-ancestors' in csp, top)
+  }
+})
+
+test('the preview URL names the revision /api/file read, and the page names the revision it served', async () => {
+  await fs.mkdir(path.join(dir, 'site'), { recursive: true })
+  const file = path.join(dir, 'site', 'rev.html')
+  await fs.writeFile(file, '<!doctype html><p>one</p>')
+  const r = await j('/api/file?path=site/rev.html')
+  assert.equal(new URL(r.body.preview).searchParams.get('__rhrev'), r.body.hash)
+  const page = await previewGet(topUrl(r.body.preview))
+  assert.equal(servedRev(page.body), r.body.hash)
+  // written between the API read and the preview fetch: the page names what it really served
+  await fs.writeFile(file, '<!doctype html><p>two, and longer</p>')
+  const raced = await previewGet(topUrl(r.body.preview))
+  assert.match(raced.body, /two, and longer/)
+  assert.notEqual(servedRev(raced.body), r.body.hash)
+  assert.equal(servedRev(raced.body), (await j('/api/file?path=site/rev.html')).body.hash)
+  // pages without the runtime name no revision
+  assert.doesNotMatch((await previewGet(r.body.preview)).body, /data-rh-rev/)
+})
+
+test('the served revision is hashed exactly like /api/file: BOM, CRLF and bytes that are not UTF-8', async () => {
+  const cases = [
+    ['bom.html', Buffer.from('\ufeff<!doctype html>\r\n<p>bom</p>\r\n')],
+    ['latin1.html', Buffer.from([...Buffer.from('<p>caf'), 0xe9, ...Buffer.from('</p>')])],
+  ]
+  await fs.mkdir(path.join(dir, 'site'), { recursive: true })
+  for (const [name, bytes] of cases) {
+    await fs.writeFile(path.join(dir, 'site', name), bytes)
+    const r = await j(`/api/file?path=site/${name}`)
+    assert.equal(r.status, 200)
+    assert.equal(servedRev((await previewGet(topUrl(r.body.preview))).body), r.body.hash, name)
   }
 })
 

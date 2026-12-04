@@ -175,7 +175,9 @@ export const routes = [
       state.lastHash.set(abs, info.hash)
       touchRecent(abs)
       watchFile(abs, real)
-      const preview = previewUrl(abs) // allows the file's folder first
+      // allows the file's folder first; names the revision read here, the page
+      // names the one it was served (they differ if the file changed in between)
+      const preview = previewUrl(abs, info.hash)
       return send(res, 200, { path: abs, rel: rel(abs), name: path.basename(abs), ...info, preview, previewRoot: preview && (await previewRoot(real)) })
     },
   },

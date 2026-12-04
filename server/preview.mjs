@@ -17,6 +17,12 @@
 // gets the runtime. A page nested in it (an iframe) or one the preview was
 // navigated to (a link followed in interact mode) is served without: it cannot
 // talk to the editor, so nothing in it is selected or edited by location.
+//
+// The editor reads the file through /api/file and the preview reads it again
+// from disk: a write in between would give the page other locations than the
+// editor's text. The runtime tag names the revision actually served
+// (data-rh-rev, the /api/file hash of the bytes instrumented), the runtime
+// reports it, and the editor re-reads the file when it is not the one it holds.
 import crypto from 'node:crypto'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
@@ -25,6 +31,7 @@ import { fileURLToPath } from 'node:url'
 
 import { instrument, rebaseCss } from '../html-core/index.mjs'
 import { DOC_EXT, HOST, MAX_BYTES, PORT, PREVIEW_PORT } from './config.mjs'
+import { readFile } from './files.mjs'
 import { getRoot } from './store.mjs'
 
 const RUNTIME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../preview-runtime/runtime.js')
@@ -88,6 +95,9 @@ const PAGE_CSP = [
   "form-action 'none'",
 ].join('; ')
 export const TOP_MARK = '__rh'
+// the revision the URL was made for (the hash /api/file returned); informational,
+// and it makes each revision's URL distinct
+export const REV_MARK = '__rhrev'
 
 const within = (dir, file) => {
   const r = path.relative(dir, file)
@@ -108,10 +118,11 @@ const urlPath = (abs) => {
   return encoded.startsWith('/') ? encoded : `/${encoded}`
 }
 
-export function previewUrl(abs) {
+export function previewUrl(abs, rev) {
   if (!preview.port) return null
   allowDir(path.dirname(abs))
-  return `http://${HOST}:${preview.port}/${preview.cap}/f${urlPath(abs)}`
+  const url = `http://${HOST}:${preview.port}/${preview.cap}/f${urlPath(abs)}`
+  return rev ? `${url}?${REV_MARK}=${encodeURIComponent(rev)}` : url
 }
 
 // What "/" means for a served file: the workspace root when the file is in it,
@@ -132,8 +143,8 @@ export async function previewRoot(real) {
 }
 
 const escapeAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-export const runtimeTag = (root = '') =>
-  `<script src="/${preview.cap}/__rh/runtime.js" data-rh-runtime${root ? ` data-rh-root="${escapeAttr(root)}"` : ''}></script>`
+export const runtimeTag = (root = '', rev = '') =>
+  `<script src="/${preview.cap}/__rh/runtime.js" data-rh-runtime${root ? ` data-rh-root="${escapeAttr(root)}"` : ''}${rev ? ` data-rh-rev="${escapeAttr(rev)}"` : ''}></script>`
 
 function reply(res, status, body, headers = {}) {
   res.writeHead(status, {
@@ -190,10 +201,13 @@ export async function handlePreview(req, res) {
   if (!type) return reply(res, 415, 'type not served')
   if (st.size > 64 * 1024 * 1024) return reply(res, 413, 'too large')
   if (DOC_EXT.has(ext) && st.size <= MAX_BYTES) {
-    const source = await fsp.readFile(real, 'utf8')
+    // read and hashed exactly as /api/file does, so the revisions compare
+    const info = await readFile(real).catch((e) => e)
+    if (info instanceof Error) return reply(res, info.status === 413 ? 413 : 404, info.status === 413 ? 'too large' : 'not found')
+    const source = info.content
     const root = await previewRoot(real)
     const top = url.searchParams.has(TOP_MARK)
-    const inject = top ? runtimeTag(root) : ''
+    const inject = top ? runtimeTag(root, info.hash) : ''
     let html
     try {
       html = instrument(source, { inject, root })
