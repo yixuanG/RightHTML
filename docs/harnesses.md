@@ -24,6 +24,16 @@ the editor in the thread's preview browser. Clicking a file in T3's Files panel
 still opens T3's own preview: T3 Code has no setting to send a file type to
 another editor.
 
+T3 Code runs Claude headless, so there is no prompt box for the mod to fill. The
+editor opened in a T3 thread (by `/html` or by `html_open` in a Claude thread)
+knows that thread: **Send now** posts the selected element and your instruction to
+it as a message, through T3's own CLI (`t3 thread send`), so it shows in the chat.
+**Copy reference** copies a line such as `‹page.html:12-14›` to paste into T3's
+prompt box; the agent reads the element with `html_selection`. T3's Claude
+sessions never take quotes meant for a Claude Code window open elsewhere, and
+quotes from a page another app opened (Codex, Antigravity) are never taken by
+Claude Code.
+
 T3 Code's default managed Codex provider uses `~/.codex`. If your provider
 has a custom Codex home, set `CODEX_HOME` to that location when installing.
 For a T3 Claude thread or another Claude Code setup where you want the MCP

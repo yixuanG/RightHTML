@@ -68,6 +68,15 @@ export function setClient(name) {
   client = typeof name === 'string' ? name.toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 40) : ''
 }
 
+// The T3 Code thread this server works for, when T3 runs the harness (T3 names it in
+// the environment). The editor sends quotes straight to that thread. A Claude Code that
+// T3 did not start (a terminal inside T3) is not that thread.
+export function t3ThreadFrom(env = process.env) {
+  const id = env.T3CODE_THREAD_ID
+  if (env.CLAUDE_CODE_ENTRYPOINT && env.CLAUDE_CODE_ENTRYPOINT !== 't3-code') return ''
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(id) ? id : ''
+}
+
 const text = (value) => ({ type: 'text', text: value })
 const result = (value) => ({ content: [text(value)] })
 const scoped = (url, params = {}) => url + '?' + new URLSearchParams({ root: ROOT, ...params })
@@ -94,6 +103,8 @@ async function open(request, { path: file, line, create }) {
   if (opened || lines) url.searchParams.set('file', target)
   if (lines) url.searchParams.set('lines', lines)
   if (client) url.searchParams.set('harness', client)
+  const thread = t3ThreadFrom()
+  if (thread) url.searchParams.set('thread', thread)
   return result(`${url}\nOpen this URL in the harness’s built-in browser or preview pane if available. Otherwise, show the link to the user.`)
 }
 

@@ -6,7 +6,8 @@ import { $, h, toast, MOD } from './dom.js'
 import { api } from './api.js'
 import { iconClose, iconSend } from './icons.js'
 import { app } from './state.js'
-import { t } from './i18n.js'
+import { lang, t } from './i18n.js'
+import { t3Thread, usesComposer } from './prefs.js'
 
 async function copyText(text) {
   try {
@@ -95,7 +96,10 @@ export function createQuote(ctx) {
     const error = h('div', { class: 'qp-error', role: 'status', hidden: true })
     // Shown when no chat is listening for quotes (any harness without the composer
     // bridge): the reference is copied instead, for the person to paste.
-    const fallback = h('div', { class: 'qp-fallback', hidden: true }, t('quote.copyFallbackHint'))
+    // In a T3 Code thread's preview, Send posts the quote to that thread as a message and
+    // the other button copies the reference: T3 has no way to fill its prompt box.
+    const thread = t3Thread()
+    const fallback = h('div', { class: 'qp-fallback', hidden: true }, t(thread ? 'quote.threadHint' : 'quote.copyFallbackHint'))
     const addBtn = h('button', { class: 'primary', title: `${t('quote.add')} (↵)`, onclick: () => submit('insert') }, t('quote.add'))
     const sendBtn = h(
       'button',
@@ -172,12 +176,13 @@ export function createQuote(ctx) {
     function setComposer(on) {
       composer = on
       fallback.hidden = on
-      sendBtn.hidden = !on
+      sendBtn.hidden = !on && !thread
       addBtn.textContent = t(on ? 'quote.add' : 'quote.copy')
       addBtn.title = `${addBtn.textContent} (↵)`
       if (box.isConnected) place()
     }
-    const hasComposer = () => api.get('/api/state').then((s) => s.composer !== false, () => true)
+    const hasComposer = () =>
+      usesComposer() ? api.get('/api/state').then((s) => s.composer !== false, () => true) : Promise.resolve(false)
     void hasComposer().then((on) => { if (!signal.aborted) setComposer(on) })
 
     function showError(message) {
@@ -213,7 +218,10 @@ export function createQuote(ctx) {
           return
         }
         setComposer(composerAvailable)
-        if (!composer) {
+        if (thread && mode === 'send') {
+          await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, selector, thread, lang })
+          toast(t('quote.sentThread'), 'ok')
+        } else if (!composer) {
           const { ref } = await api.send('POST', '/api/quote', { source, text, prompt, lines, heading, mode: 'clipboard', selector })
           const line = prompt ? `${ref} ${prompt}` : `${ref} `
           if (!(await copyText(line))) {

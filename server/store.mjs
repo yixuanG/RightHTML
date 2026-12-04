@@ -96,13 +96,15 @@ function pruneQuoteHistory(now = Date.now()) {
   }
 }
 
-export function enqueueQuote(quote) {
+// `waiting: false`: the quote went out already (to a T3 thread), so no agent may take
+// it as a pending selection; it stays findable by its reference.
+export function enqueueQuote(quote, { waiting = true } = {}) {
   const now = Date.now()
   pruneQuoteHistory(now)
   const base = quote.lines ? `${quote.source}:${quote.lines}` : quote.source
   const ref = nextRef(base)
   const q = { id: ++state.quoteSeq, at: now, ...quote, root: getRoot(), ref }
-  quoteHistory.set(ref, { quote: q, pending: true })
+  quoteHistory.set(ref, { quote: q, pending: waiting })
   if (quoteHistory.size > QUOTE_LIMIT) quoteHistory.delete(quoteHistory.keys().next().value)
   if (q.mode !== 'clipboard') state.quotes = [...state.quotes, q]
   return q

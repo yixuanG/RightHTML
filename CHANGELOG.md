@@ -18,6 +18,10 @@ First release. RightHTML is forked from [RightMD](https://github.com/yixuanG/Rig
 - Claude Code mod (`/html`, `/html-locate`, `Ⓗ Selection` chips), MCP server for
   Codex, Antigravity and other harnesses, `npx righthtml install`.
 - `scripts/corpus.mjs` checks byte-exact round trips on a folder of real HTML.
+- In T3 Code, the editor in a thread's preview browser sends a selection to that
+  thread as a visible message (**Send now**, through `t3 thread send`) or copies a
+  reference to paste. T3's headless Claude sessions never take the quote queue, and
+  a page opened by a harness other than Claude Code always copies the reference.
 
 ### Hardening before release
 

@@ -70,3 +70,26 @@ test('reading preferences survive saving and reloading', async () => {
   vm.runInNewContext(code, reloaded.globals)
   assert.deepEqual(reloaded.dataset, { theme: 'light', scheme: 'neutral', size: 'small', width: 'full' })
 })
+
+test('only a page Claude Code opened, outside a T3 thread, sends quotes to the prompt box', async () => {
+  const code = (await fs.readFile(prefs, 'utf8')).replaceAll(/^export /gm, '')
+  const run = (search, stored = {}) => {
+    const { globals } = browser({})
+    const session = new Map(Object.entries(stored))
+    globals.sessionStorage = { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => session.set(k, v) }
+    globals.location = { search }
+    const ctx = vm.createContext(globals)
+    vm.runInContext(`${code}\nglobalThis.out = JSON.stringify({ composer: usesComposer(), thread: t3Thread() })`, ctx)
+    return JSON.parse(ctx.out)
+  }
+  assert.deepEqual(run(''), { composer: true, thread: '' })
+  assert.deepEqual(run('?harness=claude'), { composer: true, thread: '' })
+  assert.deepEqual(run('?harness=codex-mcp-client'), { composer: false, thread: '' })
+  assert.deepEqual(run('?harness=claude&thread=mcp%3Aabc-1'), { composer: false, thread: 'mcp:abc-1' })
+  assert.deepEqual(run('', { 'rh-thread': 'abc', 'mir-harness': 'claude' }), { composer: false, thread: 'abc' })
+  assert.deepEqual(run('?thread=-rf'), { composer: true, thread: '' })
+  // a new launch in a reused tab decides for itself; in-page navigation keeps the thread
+  assert.deepEqual(run('?t=x&harness=codex', { 'rh-thread': 'abc' }), { composer: false, thread: '' })
+  assert.deepEqual(run('?t=x', { 'rh-thread': 'abc' }), { composer: true, thread: '' })
+  assert.deepEqual(run('?file=a', { 'rh-thread': 'abc' }), { composer: false, thread: 'abc' })
+})

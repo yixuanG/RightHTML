@@ -122,6 +122,8 @@ const zh = {
   'quote.copy': '复制引用',
   'quote.copyManual': '没能写入剪贴板，请手动复制上面这一行。',
   'quote.copyFallbackHint': '没有连上对话，引用会复制到剪贴板，由你粘贴。',
+  'quote.threadHint': '「直接发送」会发到这个 T3 对话；「复制引用」复制一行引用，由你粘贴到输入框。',
+  'quote.sentThread': '已发到 T3 对话',
   'quote.chipLabel': '网页选区',
   'quote.locate': '定位',
 
@@ -262,6 +264,8 @@ const en = {
   'quote.copy': 'Copy reference',
   'quote.copyManual': 'Could not reach the clipboard. Copy the line above by hand.',
   'quote.copyFallbackHint': 'No chat connected. The reference will be copied for you to paste.',
+  'quote.threadHint': 'Send now posts to this T3 thread. Copy reference copies a line for you to paste into the prompt box.',
+  'quote.sentThread': 'Sent to the T3 thread',
   'quote.chipLabel': 'Selection',
   'quote.locate': 'Locate',
 

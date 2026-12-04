@@ -41,7 +41,16 @@ before(async () => {
   await fs.writeFile(path.join(dir, 'secret.txt'), 'plain text fixture\n')
   await fs.symlink('secret.txt', path.join(dir, 'a-link.html'))
   await fs.symlink('secret.txt', path.join(dir, 'a-link.png'))
-  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], { env: { ...process.env, RIGHTHTML_PORT: String(PORT), RIGHTHTML_ROOT: dir, RIGHTHTML_TOKEN: TOKEN, HOME: dir } })
+  // A stand-in for T3 Code's CLI: it records what it was asked to send.
+  await fs.mkdir(path.join(dir, 't3bin'))
+  await fs.writeFile(
+    path.join(dir, 't3bin', 't3'),
+    '#!/bin/sh\nd=$(dirname "$0")\nif [ "$3" = "gone" ]; then echo "thread not found" >&2; exit 1; fi\nprintf "%s\\n" "$@" > "$d/args"\ncat > "$d/stdin"\n',
+    { mode: 0o755 },
+  )
+  child = spawn(process.execPath, [path.join(HERE, 'index.mjs')], {
+    env: { ...process.env, RIGHTHTML_PORT: String(PORT), RIGHTHTML_ROOT: dir, RIGHTHTML_TOKEN: TOKEN, HOME: dir, T3CODE_CLI_PATH: path.join(dir, 't3bin', 't3') },
+  })
   await new Promise((res, rej) => {
     child.stdout.on('data', (d) => String(d).includes('RIGHTHTML_READY') && res())
     child.on('exit', rej)
@@ -171,6 +180,28 @@ test('quote queue: enqueue, list, ack', async () => {
   await post('/api/quotes/ack', { ids: [q.body.id] })
   const after = await j('/api/quotes')
   assert.equal(after.body.quotes.some((x) => x.id === q.body.id), false)
+})
+
+test('a quote for a T3 Code thread is sent to that thread and kept for lookup', async () => {
+  const r = await post('/api/quote', { source: 'a.html', text: '<p>a ``` b</p>', prompt: '改成表格', lines: '3-5', selector: 'main > p', thread: 'mcp:abc-1', lang: 'zh' })
+  assert.equal(r.status, 200)
+  assert.equal(r.body.thread, 'mcp:abc-1')
+  assert.equal(await fs.readFile(path.join(dir, 't3bin', 'args'), 'utf8'), 'thread\nsend\nmcp:abc-1\n-\n')
+  assert.equal(
+    await fs.readFile(path.join(dir, 't3bin', 'stdin'), 'utf8'),
+    `Ⓗ 网页选区 ${r.body.ref} · \`main > p\`\n\`\`\`\`html\n<p>a \`\`\` b</p>\n\`\`\`\`\n\n改成表格`,
+  )
+  assert.equal((await j('/api/quotes')).body.quotes.length, 0)
+  assert.equal((await j('/api/quote?' + new URLSearchParams({ ref: r.body.ref }))).body.quote.selector, 'main > p')
+  assert.equal((await post('/api/quote', { source: 'a.html', text: 'x', thread: '-rf' })).status, 400)
+  // sent already: no agent may take it as a pending selection, even when the send failed
+  const pending = () => j('/api/quotes/pending?' + new URLSearchParams({ root: dir }))
+  assert.equal((await pending()).body.quotes.some((q) => q.ref === r.body.ref), false)
+  const gone = await post('/api/quote', { source: 'a.html', text: 'x', thread: 'gone' })
+  assert.equal(gone.status, 502)
+  assert.match(gone.body.error, /thread not found/)
+  assert.equal((await pending()).body.quotes.length, 0)
+  await post('/api/quotes/take', { root: dir })
 })
 
 test('clipboard quotes have distinct stable references and skip the composer queue', async () => {
