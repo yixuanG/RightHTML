@@ -123,16 +123,70 @@ function locationPatch(source, entry, offset = 0) {
 
 // The preview copy: data-rh-loc on every source element, plus an injected head
 // snippet (the runtime), and with `root` root-relative URLs rebased (see below).
+// With `noRefresh` (pages shown with scripts blocked), a <meta http-equiv=refresh>
+// gets an inert http-equiv value, so the page cannot send the preview elsewhere.
 // The original source is never written from here.
-export function instrument(source, { inject = '', index = indexElements(source), root = '' } = {}) {
+export function instrument(source, { inject = '', index = indexElements(source), root = '', noRefresh = false } = {}) {
   const inserts = []
   for (const e of index.list) {
     if (RAW_TEXT.has(e.tag) && e.tag !== 'iframe' && e.tag !== 'textarea') continue
     inserts.push(locationPatch(source, e))
   }
   if (root) for (const at of rootUrlOffsets(source, index.doc)) inserts.push([at, root])
+  if (noRefresh) for (const at of refreshOffsets(source, index)) inserts.push([at, 'x-rh-'])
   if (inject) inserts.push([injectPoint(source, index), inject])
   return splice(source, inserts)
+}
+
+// Where the http-equiv value of each <meta http-equiv=refresh> starts. The parser
+// keeps the first of duplicate attributes, and so does this: changing that one's
+// value leaves no refresh behind. Template content is not in the page.
+function refreshOffsets(source, index) {
+  const out = []
+  for (const e of index.list) {
+    if (e.tag !== 'meta' || e.node.namespaceURI !== HTML_NS) continue
+    const value = e.node.attrs.find((a) => a.name === 'http-equiv')?.value
+    if (value?.trim().toLowerCase() !== 'refresh') continue
+    const range = attrValueRange(source, e.node.sourceCodeLocation.startTag.attrs['http-equiv'])
+    if (range) out.push(range[0])
+  }
+  return out
+}
+
+// ---------- page scripts ----------
+// Does this page run code of its own? The editor asks this of its own copy of
+// the text, never of the page. A page that runs none is shown with scripts
+// blocked (a CSP nonce for the runtime only), where nothing else can post the
+// runtime's messages. Counted: <script> (HTML or SVG), event handler attributes,
+// javascript: URLs, srcdoc frames (they share the page's origin), <object>,
+// <embed>, and SVG animations that can set a link to javascript:. Erring
+// either way is safe: a page counted wrongly as static only has its scripts
+// blocked by the CSP; one counted wrongly as scripted asks before editing.
+const JS_URL = /^javascript:/i
+// attributes a browser follows or loads as a URL (xlink:href is parsed as `href`)
+const URL_ATTR = /^(href|src|action|formaction|data|poster|background|codebase|archive|classid|longdesc|lowsrc|dynsrc|cite|manifest|icon|ping)$/i
+const SVG_NS = 'http://www.w3.org/2000/svg'
+const SVG_ANIMATIONS = new Set(['set', 'animate', 'animateMotion', 'animateTransform', 'animateColor'])
+const PLUGINS = new Set(['object', 'embed', 'applet'])
+// How a browser reads a URL: tabs and newlines dropped, leading C0 and spaces trimmed.
+const urlValue = (v) => v.replace(/[\t\n\r]/g, '').replace(/^[\x00-\x20]+/, '')
+
+export function hasScripts(source, doc = parseSource(source)) {
+  const stack = [doc]
+  while (stack.length) {
+    const node = stack.pop()
+    for (const n of childrenOf(node)) if (n.tagName) stack.push(n)
+    if (!node.tagName) continue
+    const html = node.namespaceURI === HTML_NS
+    if (node.tagName === 'script' || (html && PLUGINS.has(node.tagName))) return true
+    if (html && node.tagName === 'iframe' && node.attrs.some((a) => a.name === 'srcdoc')) return true
+    const animation = node.namespaceURI === SVG_NS && SVG_ANIMATIONS.has(node.tagName)
+    for (const { name, value } of node.attrs) {
+      if (/^on/i.test(name) || (URL_ATTR.test(name) && JS_URL.test(urlValue(value)))) return true
+      if (animation && (/(^|:)href$/i.test(name === 'attributeName' ? value.trim() : '') || /javascript:/i.test(value.replace(/[\t\n\r]/g, '')))) return true
+    }
+  }
+  return false
 }
 
 // The instrumented text of source[from, to): what the preview should hold for a

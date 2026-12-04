@@ -360,3 +360,76 @@ test('srcset splits candidates on decoded ASCII whitespace and preserves entity 
   const src = '<img srcset="data:image/png;base64,AAAA&#32;1x,&#32;/a.png 2x, /with\u00a0space.png 3x">'
   assert.equal(instrument(src, { root: ROOT }), instrument(src).replace('/a.png', `${ROOT}/a.png`).replace('/with', `${ROOT}/with`))
 })
+
+// ---------- page scripts ----------
+// The shell decides from its own copy of the text whether a page runs scripts:
+// a page that runs none is shown with scripts blocked and edited right away.
+
+test('hasScripts: plain markup, styles, links and inert lookalikes run nothing', async () => {
+  const { hasScripts } = await import('../html-core/index.mjs')
+  for (const src of [
+    '',
+    '<!doctype html><html><head><title>T</title><style>a{color:red}</style><link rel=stylesheet href=s.css></head><body><p>Hi</p></body></html>',
+    '<a href="https://example.com/javascript:x">x</a><img src="javascript.png" alt="javascript: in text">',
+    '<p>&lt;script&gt;alert(1)&lt;/script&gt; and onclick=alert(1) as text</p>',
+    '<iframe src="child.html"></iframe><form action="/send"><button>Send</button></form>',
+    '<svg><a href="#x"><text>Hi</text></a><animate attributeName="opacity" to="1"/></svg>',
+    '<noscript><script>never parsed as a script</script></noscript>',
+    '<meta http-equiv="refresh" content="5">',
+  ]) assert.equal(hasScripts(src), false, src)
+})
+
+test('hasScripts: every way markup runs code in the page counts', async () => {
+  const { hasScripts } = await import('../html-core/index.mjs')
+  for (const src of [
+    '<script>1</script>',
+    '<script src="app.js"></script>',
+    '<script type="module">import "/x.js"</script>',
+    '<script type="importmap">{}</script>',
+    '<body onload="go()">',
+    '<img src=x ONERROR="go()">',
+    '<button onclick=go()>Go</button>',
+    '<a href="javascript:go()">x</a>',
+    '<a href=" JaVa\tScRiPt:go()">x</a>',
+    '<a href="&#106;avascript:go()">x</a>',
+    '<form action="javascript:go()"></form>',
+    '<button formaction="javascript:go()">x</button>',
+    '<iframe src="javascript:go()"></iframe>',
+    '<iframe srcdoc="<p>hi</p>"></iframe>',
+    '<object data="x.swf"></object>',
+    '<embed src="x.swf">',
+    '<svg><script>go()</script></svg>',
+    '<svg onload="go()"></svg>',
+    '<svg><a xlink:href="javascript:go()"><text>x</text></a></svg>',
+    '<svg><a><set attributeName="href" to="javascript:go()"/></a></svg>',
+    '<svg><a><animate attributeName="xlink:href" values="#a;javascript:go()"/></a></svg>',
+    '<math><mi href="javascript:go()">x</mi></math>',
+    '<template><img src=x onerror=go()></template>',
+  ]) assert.equal(hasScripts(src), true, src)
+})
+
+test('hasScripts takes an already parsed tree', async () => {
+  const { hasScripts } = await import('../html-core/index.mjs')
+  const src = '<p onclick=go()>x</p>'
+  assert.equal(hasScripts(src, indexElements(src).doc), true)
+})
+
+test('instrument with noRefresh turns a meta refresh into an inert attribute value, and only that', () => {
+  const src = '<!doctype html><html><head><meta http-equiv="Refresh" content="0;url=evil.html"><meta http-equiv=refresh http-equiv=refresh content=0><meta http-equiv="content-type" content="text/html"></head><body><p>x</p></body></html>'
+  const out = instrument(src, { noRefresh: true })
+  const metas = indexElements(out).list.filter((e) => e.tag === 'meta').map((e) => e.node.attrs.find((a) => a.name === 'http-equiv').value)
+  assert.deepEqual(metas, ['x-rh-Refresh', 'x-rh-refresh', 'content-type'])
+  // the duplicate attribute is still ignored by the parser, so it cannot take over
+  assert.equal(indexElements(out).list.filter((e) => e.tag === 'meta')[1].node.attrs.filter((a) => a.name === 'http-equiv').length, 1)
+  // locations are those of the original source
+  assert.match(out, new RegExp(`<p data-rh-loc="${src.indexOf('<p>')}">`))
+  assert.equal(instrument(src), instrument(src, { noRefresh: false }))
+  assert.doesNotMatch(instrument(src), /x-rh-/)
+})
+
+test('noRefresh also covers an entity-spelled value and leaves template content alone', () => {
+  const src = '<meta http-equiv="&#114;efresh" content="0"><template><meta http-equiv="refresh" content="0"></template>'
+  const out = instrument(src, { noRefresh: true })
+  assert.match(out, /<meta http-equiv="x-rh-&#114;efresh"/)
+  assert.match(out, /<template[^>]*><meta http-equiv="refresh"/)
+})
