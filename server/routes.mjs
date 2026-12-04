@@ -246,7 +246,7 @@ export const routes = [
           heading: typeof b.heading === 'string' ? b.heading : undefined,
           selector: typeof b.selector === 'string' && b.selector.length <= 500 ? b.selector : undefined,
           mode: 'clipboard',
-        })
+        }, { waiting: false })
         const label = (b.lang ?? state.lang) === 'zh' ? 'Ⓗ 网页选区' : 'Ⓗ Selection'
         await sendToThread(b.thread, threadMessage({ label, ...q, fence: 'html' }))
         return send(res, 200, { id: q.id, ref: q.ref, thread: b.thread })

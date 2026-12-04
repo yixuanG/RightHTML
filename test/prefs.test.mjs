@@ -88,4 +88,8 @@ test('only a page Claude Code opened, outside a T3 thread, sends quotes to the p
   assert.deepEqual(run('?harness=claude&thread=mcp%3Aabc-1'), { composer: false, thread: 'mcp:abc-1' })
   assert.deepEqual(run('', { 'rh-thread': 'abc', 'mir-harness': 'claude' }), { composer: false, thread: 'abc' })
   assert.deepEqual(run('?thread=-rf'), { composer: true, thread: '' })
+  // a new launch in a reused tab decides for itself; in-page navigation keeps the thread
+  assert.deepEqual(run('?t=x&harness=codex', { 'rh-thread': 'abc' }), { composer: false, thread: '' })
+  assert.deepEqual(run('?t=x', { 'rh-thread': 'abc' }), { composer: true, thread: '' })
+  assert.deepEqual(run('?file=a', { 'rh-thread': 'abc' }), { composer: false, thread: 'abc' })
 })

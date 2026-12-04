@@ -206,6 +206,15 @@ test('a T3 Code session opens the editor for its thread and leaves the quote que
   expect(polls.some((u) => new URL(u).searchParams.has('mod'))).toBe(false)
 })
 
+test('a T3 Code session without a usable thread id still leaves the queue alone', async ($, on) => {
+  const { calls, fetched, start, clock } = desktopMocks(on, { t3: true, env: { CLAUDE_CODE_ENTRYPOINT: 't3-code', T3CODE_THREAD_ID: '-bad' } })
+  await start($)
+  await $.command.run({ command: 'html', args: 'docs/a.html', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  expect(new URL(String(calls.at(-1)?.args.url)).searchParams.has('thread')).toBe(false)
+  await clock.advance(2000)
+  expect(fetched.some((u) => new URL(u).pathname === '/api/quotes' && new URL(u).searchParams.has('mod'))).toBe(false)
+})
+
 test('a T3 thread id from another entrypoint is ignored', async ($, on) => {
   const { calls, fetched, start, clock } = desktopMocks(on, { t3: true, env: { T3CODE_THREAD_ID: 'abc' } })
   await start($)

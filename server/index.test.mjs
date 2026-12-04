@@ -194,9 +194,13 @@ test('a quote for a T3 Code thread is sent to that thread and kept for lookup', 
   assert.equal((await j('/api/quotes')).body.quotes.length, 0)
   assert.equal((await j('/api/quote?' + new URLSearchParams({ ref: r.body.ref }))).body.quote.selector, 'main > p')
   assert.equal((await post('/api/quote', { source: 'a.html', text: 'x', thread: '-rf' })).status, 400)
+  // sent already: no agent may take it as a pending selection, even when the send failed
+  const pending = () => j('/api/quotes/pending?' + new URLSearchParams({ root: dir }))
+  assert.equal((await pending()).body.quotes.some((q) => q.ref === r.body.ref), false)
   const gone = await post('/api/quote', { source: 'a.html', text: 'x', thread: 'gone' })
   assert.equal(gone.status, 502)
   assert.match(gone.body.error, /thread not found/)
+  assert.equal((await pending()).body.quotes.length, 0)
   await post('/api/quotes/take', { root: dir })
 })
 

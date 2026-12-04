@@ -59,12 +59,18 @@ function harness() {
 // The T3 Code thread whose preview browser holds this page, from ?thread=… (kept
 // for the tab like the harness). Quotes made here go to that thread.
 const THREAD_KEY = 'rh-thread'
+// An address that came from a launch (it carries the login ticket or the host) says
+// which thread it is for, or that it is for none; only an address without them (an
+// in-page change that dropped the query) keeps the thread the tab had.
 export function t3Thread() {
   let id = ''
   try {
-    id = new URLSearchParams(location.search).get('thread') || ''
-    if (id) sessionStorage.setItem(THREAD_KEY, id)
-    else id = sessionStorage.getItem(THREAD_KEY) || ''
+    const q = new URLSearchParams(location.search)
+    if (q.has('t') || q.has('harness') || q.has('thread')) {
+      id = q.get('thread') || ''
+      if (id) sessionStorage.setItem(THREAD_KEY, id)
+      else sessionStorage.removeItem(THREAD_KEY)
+    } else id = sessionStorage.getItem(THREAD_KEY) || ''
   } catch {}
   return /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(id) ? id : ''
 }
@@ -72,6 +78,8 @@ export function t3Thread() {
 // Whether quotes may go to Claude Code's prompt box through the mod: only for a page
 // Claude Code opened (or an old link that names no host). A page another app opened
 // copies the reference instead, so a Claude Code session elsewhere never takes it.
+t3Thread()
+
 export function usesComposer() {
   const h = harness()
   return !t3Thread() && (!h || h.startsWith('claude'))

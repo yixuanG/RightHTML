@@ -23,14 +23,32 @@ export function t3Cli(env = process.env) {
   return fs.existsSync(installed) ? installed : 't3'
 }
 
+// The longest run of backticks in `s`.
+function longestTicks(s) {
+  let best = 0
+  let run = 0
+  for (let i = 0; i < s.length; i++) {
+    run = s.charCodeAt(i) === 96 ? run + 1 : 0
+    if (run > best) best = run
+  }
+  return best
+}
+
+// `s` as an inline code span that shows it exactly, backticks included.
+function codeSpan(s) {
+  const ticks = '`'.repeat(longestTicks(s) + 1)
+  const pad = s.startsWith('`') || s.endsWith('`') ? ' ' : ''
+  return `${ticks}${pad}${s}${pad}${ticks}`
+}
+
 // The message a quote becomes. The quoted text is fenced (or block-quoted, for prose)
 // so the chat shows it apart from the instruction; the reference lets the agent find
 // it again with the editor's tools.
 export function threadMessage({ label, ref, text, prompt, heading, selector, fence = '' }) {
-  const head = `${label} ${ref}${heading ? ` · ${heading}` : ''}${selector ? ` · \`${selector.replace(/`/g, '')}\`` : ''}`
+  const head = `${label} ${ref}${heading ? ` · ${heading}` : ''}${selector ? ` · ${codeSpan(selector)}` : ''}`
   let body
   if (fence) {
-    const ticks = '`'.repeat(Math.max(3, ...[...text.matchAll(/`{3,}/g)].map((m) => m[0].length + 1)))
+    const ticks = '`'.repeat(Math.max(3, longestTicks(text) + 1))
     body = `${ticks}${fence}\n${text.replace(/\n$/, '')}\n${ticks}`
   } else {
     body = text.replace(/\n$/, '').split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n')
@@ -38,15 +56,31 @@ export function threadMessage({ label, ref, text, prompt, heading, selector, fen
   return prompt ? `${head}\n${body}\n\n${prompt}` : `${head}\n${body}\n`
 }
 
-export function sendToThread(thread, message, { cli = t3Cli(), run = execFile } = {}) {
+// Settles once: when the CLI exits, or at the deadline (the CLI is then killed, even
+// one that ignores SIGTERM). A CLI that did not read the whole message failed.
+export function sendToThread(thread, message, { cli = t3Cli(), run = execFile, timeoutMs = SEND_TIMEOUT_MS } = {}) {
   if (!validThread(thread)) return Promise.reject(httpError(400, 'invalid thread'))
   return new Promise((resolve, reject) => {
-    const child = run(cli, ['thread', 'send', thread, '-'], { timeout: SEND_TIMEOUT_MS }, (err, _out, stderr) => {
-      if (!err) return resolve()
-      const why = String(stderr || err.message || '').trim().split('\n').pop()
-      reject(httpError(502, `T3 Code did not take the message${why ? `: ${why}` : ''}`))
+    let done = false
+    let stdinError = null
+    const finish = (err) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      if (err) reject(err)
+      else resolve()
+    }
+    const child = run(cli, ['thread', 'send', thread, '-'], { killSignal: 'SIGKILL' }, (err, _out, stderr) => {
+      const failed = err || stdinError
+      if (!failed) return finish()
+      const why = String(stderr || failed.message || '').trim().split('\n').pop()
+      finish(httpError(502, `T3 Code did not take the message${why ? `: ${why}` : ''}`))
     })
-    child.stdin?.on('error', () => {})
+    const timer = setTimeout(() => {
+      child.kill?.('SIGKILL')
+      finish(httpError(504, 'T3 Code did not answer in time'))
+    }, timeoutMs)
+    child.stdin?.on('error', (err) => { stdinError = err })
     child.stdin?.end(message)
   })
 }

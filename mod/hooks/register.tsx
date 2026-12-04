@@ -480,10 +480,13 @@ async function bridge($: EngineInterface, p: string, init: Init = {}) {
 // The T3 Code thread this session runs, when T3 runs it. T3 drives Claude Code headless:
 // there is no prompt box to fill, so this session leaves the quote queue to sessions
 // that have one, and the editor it opens sends quotes to the thread through T3 itself.
+// Without a usable thread id the editor falls back to copying the reference.
 let t3Thread = ''
+let t3Session = false
 async function readT3Thread($: EngineInterface) {
   const entry = await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined)
-  const id = entry === 't3-code' ? await $.env.get('T3CODE_THREAD_ID').catch(() => undefined) : undefined
+  t3Session = entry === 't3-code'
+  const id = t3Session ? await $.env.get('T3CODE_THREAD_ID').catch(() => undefined) : undefined
   t3Thread = typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(id) ? id : ''
 }
 
@@ -652,7 +655,7 @@ async function poll($: EngineInterface, cwd: string) {
   polling = true
   try {
     // A T3 session polls without claiming the queue (see readT3Thread).
-    const qr = await bridge($, t3Thread ? '/api/quotes' : `/api/quotes?mod=${BUILD}`)
+    const qr = await bridge($, t3Session ? '/api/quotes' : `/api/quotes?mod=${BUILD}`)
     if (!qr.ok) throw new Error(`quotes ${qr.status}`)
     const st = JSON.parse((await bridge($, `/api/state`)).text) as {
       root: string
@@ -664,7 +667,7 @@ async function poll($: EngineInterface, cwd: string) {
     editorLang = readLang(st)
     await registerCommands($).catch(() => {})
     // Other sessions poll the same queue: take only the quotes made for this folder.
-    const quotes = t3Thread ? [] : (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => holds(cwd, q.root ?? st.root))
+    const quotes = t3Session ? [] : (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => holds(cwd, q.root ?? st.root))
     failures = 0
     const next: BridgeStatus = {
       up: true,
