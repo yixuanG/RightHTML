@@ -15,6 +15,13 @@ const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input'
 // Chrome and Safari stop nesting at this depth (html = 1): deeper elements are
 // attached to an ancestor instead, so the page's tree no longer matches parse5's.
 export const MAX_DEPTH = 512
+const HTML_NS = 'http://www.w3.org/1999/xhtml'
+
+// Inside <svg> or <math> (foreignObject included): contentEditable does nothing there.
+const inForeignContent = (node) => {
+  for (let n = node; n; n = n.parentNode) if (n.namespaceURI && n.namespaceURI !== HTML_NS) return true
+  return false
+}
 
 export function parseSource(source) {
   // The browser removes a UTF-8 BOM before parsing. Use a single ignored
@@ -125,9 +132,10 @@ export function instrumentRange(source, from, to, index = indexElements(source))
 
 // Can this element be edited in place as text? Its content must sit in the
 // source as parsed, and hold only text and inline elements that do too, all
-// above the browser's nesting limit.
+// above the browser's nesting limit and outside SVG and MathML.
 export function textEditable(entry, index) {
   if (!isContiguous(entry) || VOID.has(entry.tag) || RAW_TEXT.has(entry.tag) || entry.depth >= MAX_DEPTH) return false
+  if (inForeignContent(entry.node)) return false
   if (['html', 'head', 'body', 'svg', 'math', 'table', 'tbody', 'thead', 'tr', 'ul', 'ol', 'select', 'template'].includes(entry.tag)) return false
   if (!childrenOf(entry.node).some((n) => n.nodeName === '#text' && n.value.trim())) return false
   const stack = [entry.node]

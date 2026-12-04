@@ -217,3 +217,15 @@ test('the nesting guard follows the browser: elements above depth 512 stay edita
   const deep = indexElements(`<body>${nest('div', 508, '<p>a <b>b</b></p>')}</body>`)
   assert.equal(textEditable(deep.list.find((e) => e.tag === 'p'), deep), false)
 })
+
+test('SVG and MathML content is never text-editable (contentEditable does not work there)', async () => {
+  const { textEditable } = await import('../html-core/index.mjs')
+  const src = '<svg><text x=1>Label <tspan>part</tspan></text><foreignObject><p>inside</p></foreignObject></svg><math><mi>x</mi><mtext>t</mtext></math><p>plain <b>b</b></p>'
+  const ix = indexElements(src)
+  for (const tag of ['text', 'tspan', 'mi', 'mtext']) {
+    assert.equal(textEditable(ix.list.find((x) => x.tag === tag), ix), false, `<${tag}> inside svg/math`)
+  }
+  const [inForeign, plain] = ix.list.filter((x) => x.tag === 'p')
+  assert.equal(textEditable(inForeign, ix), false, 'HTML inside <foreignObject>')
+  assert.equal(textEditable(plain, ix), true)
+})
