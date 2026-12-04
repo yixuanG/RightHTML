@@ -216,15 +216,20 @@ export async function handlePreview(req, res) {
   if (!st?.isFile()) return reply(res, 404, 'not found')
   const ext = path.extname(real).toLowerCase()
   const type = MIME[ext]
+  const top = url.searchParams.has(TOP_MARK)
+  const htmlFile = DOC_EXT.has(ext)
+  // An editor navigation must use the instrumented response and its CSP, even
+  // if the file changed after /api/file read it.
+  if (top && !htmlFile) return reply(res, 415, 'not an HTML document')
+  if (top && st.size > MAX_BYTES) return reply(res, 413, 'too large')
   if (!type) return reply(res, 415, 'type not served')
   if (st.size > 64 * 1024 * 1024) return reply(res, 413, 'too large')
-  if (DOC_EXT.has(ext) && st.size <= MAX_BYTES) {
+  if (htmlFile && st.size <= MAX_BYTES) {
     // read and hashed exactly as /api/file does, so the revisions compare
     const info = await readFile(real).catch((e) => e)
     if (info instanceof Error) return reply(res, info.status === 413 ? 413 : 404, info.status === 413 ? 'too large' : 'not found')
     const source = info.content
     const root = await previewRoot(real)
-    const top = url.searchParams.has(TOP_MARK)
     const noScripts = url.searchParams.get(NOSCRIPT_MARK) === '1'
     const nonce = noScripts && top ? crypto.randomBytes(18).toString('base64url') : ''
     const load = url.searchParams.get(TOP_MARK)

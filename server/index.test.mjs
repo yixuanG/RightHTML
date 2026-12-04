@@ -1024,6 +1024,29 @@ test('no-script mode neutralizes a meta refresh; scripts-on pages keep theirs an
   assert.doesNotMatch(page.body, /data-rh-runtime/)
 })
 
+test('a marked preview fails closed when the opened HTML grows past the edit limit', async () => {
+  const file = path.join(dir, 'growing.html')
+  await fs.writeFile(file, '<p>Small preview</p>')
+  const r = await j('/api/file?path=growing.html')
+  await fs.truncate(file, 8 * 1024 * 1024 + 1)
+  const page = await previewGet(noScriptUrl(r.body.preview))
+  assert.equal(page.status, 413)
+  assert.match(page.headers['content-type'], /^text\/plain/)
+})
+
+test('a marked preview requires the opened path to still resolve to HTML', async () => {
+  const file = path.join(dir, 'changing.html')
+  const asset = path.join(dir, 'changing.svg')
+  await fs.writeFile(file, '<p>HTML preview</p>')
+  const r = await j('/api/file?path=changing.html')
+  await fs.writeFile(asset, '<svg xmlns="http://www.w3.org/2000/svg"/>')
+  await fs.unlink(file)
+  await fs.symlink(asset, file)
+  const page = await previewGet(noScriptUrl(r.body.preview))
+  assert.equal(page.status, 415)
+  assert.match(page.headers['content-type'], /^text\/plain/)
+})
+
 test('the runtime tag echoes the load id from the URL, and only a well-formed one', async () => {
   const r = await j('/api/file?path=site/page.html')
   const tag = async (load) => (await previewGet(topUrl(r.body.preview).replace(/__rh=1/, `__rh=${encodeURIComponent(load)}`))).body.match(/<script [^>]*data-rh-runtime[^>]*>/)[0]
