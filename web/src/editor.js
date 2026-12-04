@@ -77,15 +77,39 @@ export function createEditor(ctx) {
   const unlocked = () => noScripts || allowed.has(app.path)
 
   // A random id per load, in the URL (__rh) and so on the runtime tag: every
-  // runtime message names it. A document the frame is sent to afterwards (a
-  // link, a refresh) is served without it and cannot pass for the file's page.
+  // runtime message names it, and a message with another id is dropped. The id
+  // correlates messages with the load; it is no secret (the URL and the markup
+  // show it), so it does not say which document sent a message.
   let loadId = null
   const newLoadId = () =>
     btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
+  // The document itself does: the runtime makes a MessageChannel before any page
+  // script runs and hands one end over with 'ready'. Only messages on that
+  // channel ("bound") may lead to a write: edits, ⌘S and the other forwarded
+  // keys. With scripts blocked only the first 'ready' of a load is taken, so a
+  // document the frame is sent to later cannot have the channel, even knowing
+  // the id. With scripts running, page scripts could use the channel too, which
+  // is why writes there also need the person's Allow. The channel is dropped on
+  // every new load, when the page leaves (pagehide) and when the frame leaves
+  // the file.
+  let port = null
+  function dropPort() {
+    if (!port) return
+    port.onmessage = null
+    port.close()
+    port = null
+  }
+  function takePort(p) {
+    dropPort()
+    port = p
+    p.onmessage = (ev) => port === p && receive(ev.data, true)
+  }
+
   // The frame shows another document than the file's page (a followed link):
   // editing waits, and the next mode switch loads the file again.
   function leave() {
+    dropPort()
     if (app.pageAway) return
     app.pageAway = true
     frameReady = false
@@ -102,6 +126,7 @@ export function createEditor(ctx) {
   let loads = 0
   let readies = 0
   function load(url) {
+    dropPort()
     frameReady = false
     app.pageAway = false
     loads = readies = 0
@@ -325,6 +350,7 @@ export function createEditor(ctx) {
     restoreY = null
     if (!app.previewUrl) {
       $('#editor').replaceChildren(h('div', { class: 'page-error' }, t('preview.unavailable')))
+      dropPort()
       frame = null
       showNotice()
       return
@@ -409,9 +435,16 @@ export function createEditor(ctx) {
     ctx.files.scheduleDirtyCheck()
   }
 
+  // Messages from the frame's window: 'ready' (which hands over the document's
+  // channel), and from page scripts or another document in the frame anything
+  // else. The runtime sends the rest on its channel.
   function onMessage(ev) {
     if (!frame || ev.source !== frame.contentWindow) return
-    const m = ev.data
+    receive(ev.data, false, ev.ports)
+  }
+
+  // bound: the message came on this document's channel (see takePort)
+  function receive(m, bound, ports = []) {
     if (!m || m.rh !== 1) return
     // every runtime message names this load; another document in the frame cannot
     if (m.load !== loadId) {
@@ -420,7 +453,9 @@ export function createEditor(ctx) {
     }
     switch (m.type) {
       case 'leaving':
+        // the page goes (pagehide): its channel goes with it
         if (noScripts) leave()
+        else if (bound) dropPort()
         break
       case 'ready': {
         // with scripts blocked the file's page says 'ready' once
@@ -431,6 +466,8 @@ export function createEditor(ctx) {
         readies++
         app.pageAway = false
         frameReady = true
+        // the channel of the document that said it (a new one after the page reloads itself)
+        if (ports[0]) takePort(ports[0])
         const inStep = checkRevision(m.rev)
         send('mode', { mode: app.mode })
         // A queued offset belongs to the source it was computed against.
@@ -459,8 +496,9 @@ export function createEditor(ctx) {
       }
       case 'edit-request': {
         if (activeEdit !== null || !frameReady || app.mode !== 'edit' || ctx.source.shown()) break
-        // only an edit begun by a real double-click or Enter (the runtime says so)
-        if (m.trusted !== true) {
+        // only an edit the runtime asks for on this document's channel, begun by
+        // a real double-click or Enter (the runtime says so)
+        if (!bound || m.trusted !== true) {
           refuseForged()
           break
         }
@@ -479,22 +517,30 @@ export function createEditor(ctx) {
         toast(t(m.reason === 'ambiguous' ? 'edit.ambiguous' : 'edit.generated'))
         break
       case 'edit-dirty':
-        if (activeEdit !== null && m.loc === activeEdit) app.pageDraft = true
+        if (bound && activeEdit !== null && m.loc === activeEdit) app.pageDraft = true
         break
       case 'edit-cancel':
-        if (activeEdit !== null && m.loc === activeEdit) {
+        if (bound && activeEdit !== null && m.loc === activeEdit) {
           activeEdit = null
           app.pageDraft = false
         }
         break
-      case 'edit-commit':
-        // locked: the page's scripts run and the person has not allowed editing
-        // here, so nothing the page sends is written
-        if (!unlocked()) {
+      case 'edit-commit': {
+        const open = activeEdit !== null && m.loc === activeEdit
+        // Written only when it came on this document's channel and the page may
+        // write (scripts blocked, or allowed). Locked: the page's scripts run and
+        // the person has not allowed editing here. Not on the channel: a page
+        // script or another document posted it; an edit it names is put back.
+        if (!bound || !unlocked()) {
           refuseForged()
+          if (open) {
+            activeEdit = null
+            app.pageDraft = false
+            if (canReadPreview()) restoreElement(m.loc)
+          }
           break
         }
-        if (activeEdit === null || m.loc !== activeEdit) break
+        if (!open) break
         activeEdit = null
         app.pageDraft = false
         if (!canReadPreview()) break
@@ -506,11 +552,15 @@ export function createEditor(ctx) {
         }
         commit(m.loc, m.items)
         break
+      }
       case 'quote':
         if (m.id && waiting.has(m.id)) {
           waiting.get(m.id)(canReadPreview() ? m.quote : null)
           waiting.delete(m.id)
-        } else if (!m.silent && canReadPreview()) ctx.quote.openWith(m.quote)
+        } else if (bound && !m.silent && canReadPreview()) {
+          // ⌘L pressed in the page, forwarded like the other shortcuts
+          ctx.quote.openWith(m.quote)
+        }
         break
       case 'located':
         if (m.id && waiting.has(m.id)) {
@@ -519,6 +569,8 @@ export function createEditor(ctx) {
         }
         break
       case 'key':
+        // a shortcut the runtime forwards on this document's channel
+        if (!bound) break
         if (m.key === 's') ctx.files.save()
         else if (m.key === 'p') ctx.picker.open()
         else if (m.key === 'e') setMode(app.mode === 'edit' ? 'interact' : 'edit')
