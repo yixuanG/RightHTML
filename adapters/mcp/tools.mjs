@@ -105,7 +105,11 @@ async function open(request, { path: file, line, create }) {
   if (client) url.searchParams.set('harness', client)
   const thread = t3ThreadFrom()
   if (thread) url.searchParams.set('thread', thread)
-  return result(`${url}\nOpen this URL in the harness’s built-in browser or preview pane if available. Otherwise, show the link to the user.`)
+  // In a T3 Code thread, its own preview browser is where Send reaches the thread.
+  const where = thread
+    ? "Open this URL in T3 Code’s preview browser with the t3-code preview_open tool (show the link to the user if that tool is missing)."
+    : "Open this URL in the harness’s built-in browser or preview pane if available. Otherwise, show the link to the user."
+  return result(`${url}\n${where}`)
 }
 
 async function locate(request, { path: file, text, lines, selector }) {
