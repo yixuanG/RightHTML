@@ -35,3 +35,12 @@ First release. RightHTML is forked from [RightMD](https://github.com/yixuanG/Rig
 - Preview CSP: `form-action 'none'`, plain `http:` from other hosts blocked;
   the editor confines preview navigation to this machine.
 - SVG and MathML text is quote-only.
+- Visual edits need real input: the runtime marks an edit `trusted` only when it
+  began with a real double-click or `Enter` and real typing, paste or drop reached
+  the element, and the editor refuses edits a page script posts or makes itself.
+- Every visual edit shows "Edited `<tag>` · Undo" for 8 seconds; undo restores the
+  text from before the edit and saves it. The last 10 visual edits of a file can
+  be stepped back.
+- The preview names the file revision it served, and the editor re-reads the
+  file when that is not the text it holds (a write between the two reads, a
+  reload with unsaved text), so locations always match the page.

@@ -45,7 +45,9 @@ written in the source is identified by **`loc`**, the offset of its start tag.
   `root`, `/<capability>/f/<site root>`, which `instrument` (and `rebaseCss`
   for served stylesheets) puts in front of root-relative URLs in markup, so
   `/app.js` and `<base href="/slides/">` resolve under the capability path; the
-  corpus check compares the trees with that prefix taken out again.
+  corpus check compares the trees with that prefix taken out again. The runtime
+  tag also names the revision it was instrumented from (`data-rh-rev`, see
+  "Page and text in step" below).
 - **Edit** (`applyEdit`): a change names a `loc` and replaces a byte range in
   the original text: an element's content, or one attribute. Nothing outside the
   range is touched.
@@ -87,6 +89,25 @@ with `applyEdit`, then tells the runtime how far later `loc`s moved (`reloc`) an
 hands it the instrumented new content of the element. Autosave sends the whole
 text with `PUT /api/file` and `baseHash`, as in RightMD.
 
+Page scripts share the runtime's window and could post these messages
+themselves (SECURITY.md), so two checks sit on this flow:
+
+- **Real input.** `edit-request` and `edit-commit` carry `trusted`. The runtime
+  sets it on a request only for an `isTrusted` double-click or `Enter`, and on a
+  commit only when that request began the edit and an `isTrusted` `keydown`
+  (not `Enter`/`Escape` alone or a ⌘/Ctrl shortcut), `beforeinput`, `input`,
+  `paste` or `drop` reached the element while it was open. The shell refuses
+  anything else with a toast, and after a refused commit puts the element back
+  from `app.text` (a `reloc` with `delta: 0`, which also ends an edit still open
+  on it).
+- **Undo.** Each applied edit pushes `{ before, after, loc, tag }` onto a stack
+  of the open file's last 10 visual edits (cleared on a file switch) and shows
+  "Edited `<tag>` · Undo" for 8 seconds. Undo checks that `app.text` is still
+  that edit's `after`, puts `before` back, relocs the page in reverse (later
+  `loc`s move back, the element gets its old instrumented content) or reloads
+  it after saving when the page is not in step, and saves through the usual
+  conflict-checked `PUT`.
+
 **2. Quote to chat.** `⌘L` in the page (forwarded by the runtime), the toolbar
 button, or `⌘L` in source mode. An element quote carries the element's exact
 source and line range; a text quote narrows the lines to where the words sit; an
@@ -99,6 +120,27 @@ rendered page, then in the source) and asks the runtime to scroll and flash it.
 
 **4. External changes.** The watcher's SSE event reloads the iframe and restores
 the scroll position; with unsaved local edits the conflict bar appears instead.
+
+## Page and text in step
+
+The shell reads the file through `/api/file`; the preview reads it again from
+disk when the iframe loads. A write in between (or a reload while `app.text` is
+not saved yet) would give the page other bytes than `app.text`, and every `loc`
+would name the wrong element. So:
+
+- `/api/file` returns a preview URL carrying the hash it read (`?__rhrev=`); the
+  shell sets it to `app.baseHash` on every load, next to `__rh`.
+- The preview reads and hashes the file exactly like `/api/file`
+  (`server/files.mjs` `readFile`) and puts the hash of what it instrumented on
+  the runtime tag, `data-rh-rev`. The runtime reports it in `ready`.
+- On every `ready` (first open, external change, source-mode switch, back from
+  interact mode) the shell checks `rev === app.baseHash` and
+  `app.text === app.savedText`. Out of step, `app.pageStale` is set and edit
+  requests are refused; with nothing unsaved the shell re-reads the file
+  (`openFile` with `refresh` and `keepScroll`), otherwise it saves and reloads
+  the page once the text is on disk (`editor.saved()`). Queued locate/select
+  requests wait for a page in step. After three realigns in a row it stops and
+  says so in the status bar.
 
 ## Modes
 
@@ -122,11 +164,11 @@ the scroll position; with unsaved local edits the conflict bar appears instead.
 | File | Responsibility |
 |---|---|
 | `html-core/index.mjs` | parse, index, instrument (root-relative URL rebasing, `rebaseCss`), applyEdit, serializeItems, respell, line helpers |
-| `server/preview.mjs` | the preview origin: capability URLs, allowed folders, instrumentation, the runtime for the editor's document only, page CSP, media types |
+| `server/preview.mjs` | the preview origin: capability URLs, allowed folders, instrumentation, the runtime (with the served revision) for the editor's document only, page CSP, media types |
 | `server/http.mjs` | Host guard, write header, the opaque/cross-site origin refusal for `/api`, and the editor page's `frame-src` |
 | `server/routes.mjs` | the HTTP API (as in RightMD; `/api/file` also returns `preview`, `/api/locate` takes `selector`) |
-| `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit, quote, locate |
-| `web/src/editor.js` | iframe lifecycle, message handling, applying edits |
+| `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit (with the trusted-input flags), quote, locate, the served revision in `ready` |
+| `web/src/editor.js` | iframe lifecycle, message handling, applying edits, refusing untrusted ones, visual undo, the revision check |
 | `web/src/source.js` | CodeMirror source mode |
 | `web/src/quote.js`, `locate.js`, `outline.js` | quote popover, jump back, heading outline |
 | `web/src/files.js`, `events.js`, `banner.js`, `tabs.js`, `picker.js` | open/save/conflicts, SSE, tabs, quick open (from RightMD) |

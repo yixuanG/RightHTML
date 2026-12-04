@@ -96,12 +96,42 @@ running its scripts. They are treated as untrusted:
   the editor's iframe `src` and in the bridge's memory.
 - The editor runtime (`preview-runtime/runtime.js`) is injected into the page and
   shares its JavaScript realm. A hostile page can therefore send the editor the
-  same messages the runtime sends. The editor treats them as requests about **that
-  one file**: an "edit" message can only change the open file's content (and is
-  saved like a keystroke you typed, so it shows as unsaved/saved and can be
-  reverted with the conflict bar or source mode); a "quote" message only opens the
-  quote popover, which you must confirm before anything reaches the chat. The page
+  same messages the runtime sends; the editor knows the sender only as the
+  iframe's window. It treats them as requests about **that one file**: an edit
+  can only change the open file's content; a "quote" message only opens the quote
+  popover, which you must confirm before anything reaches the chat. The page
   cannot choose another file, call the bridge, or send to the chat by itself.
+- Two checks stand in front of edits:
+  - **Real input.** The runtime marks an edit request `trusted` only when it
+    comes from an `isTrusted` double-click or `Enter`, and an edit commit only
+    when that request began the edit and an `isTrusted` key (not `Enter` or
+    `Escape` alone, not a ⌘/Ctrl shortcut), `beforeinput`, `input`, `paste` or
+    `drop` reached the element while it was open. Its listeners are registered
+    on `window` in the capture phase before any page script runs, so the page
+    cannot hide your input from them. The editor refuses requests and commits
+    without the mark ("A page script tried to edit this file") and puts the
+    element back as the file has it. A page that posts edit messages without the
+    mark, fires synthetic events, or rewrites the element while you edit it is
+    stopped here.
+  - **Undo.** Every visual edit the editor applies shows "Edited `<tag>` · Undo"
+    for 8 seconds. Undo puts back the whole text from before that edit and saves
+    it through the same conflict-checked path as any save; the last 10 visual
+    edits of the open file can be stepped back (the list is cleared when you
+    switch files). An undo never overwrites a change made after the edit, by
+    source mode or on disk.
+  - **What they do not stop.** These flags are fields in messages the page can
+    write too. A script written against this runtime can post the messages with
+    `trusted: true` itself, or patch the built-ins the runtime calls (it shares
+    the realm) to steer what the runtime reports. The checks stop drive-by
+    self-edits and make every change visible and undoable; they are not an
+    isolation boundary. A forged edit is still limited to the open file, still
+    shows the undo toast, and is saved like your own (unsaved dot, conflict
+    checks, source mode to review).
+- The preview reads the file separately from the editor. The runtime tag names
+  the revision the page was served from (`data-rh-rev`). When it is not the text
+  the editor holds, edits are refused until the editor has re-read the file (or
+  saved its text and reloaded the page), so a location never names a different
+  element than the one you see (see ARCHITECTURE.md, "Page and text in step").
 - The `data-rh-loc` attributes and the runtime exist only in the served copy; the
   file on disk is never instrumented.
 
@@ -227,9 +257,11 @@ that fixes it.
   above. Opening an HTML file in RightHTML lets its scripts reach any `https:`
   host (the page CSP above blocks plain `http:` and forms, not that), but gives
   them no access to the editor, the bridge or your other files.
-- A page script can rewrite its own file through forged edit messages while it is
-  open in edit mode (see above). Don't open files you don't trust to modify
-  themselves; the change is visible as an ordinary edit.
+- A page script written against the runtime can still rewrite its own file in
+  edit mode by forging the trusted-input flags or patching the built-ins the
+  runtime calls (see above). Every such edit shows the undo toast and can be undone
+  while nothing else changed the file; don't open files you don't trust to modify
+  themselves.
 
 ## Reporting
 

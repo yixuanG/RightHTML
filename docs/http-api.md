@@ -19,7 +19,7 @@ Errors are JSON: `{ "error": "message" }`, with `409` responses also carrying
 | POST | `/api/lang` | `{ lang: 'en' \| 'zh' \| null }` | `{ lang }`. Sent by the editor page on load |
 | POST | `/api/root` | `{ root, clearCurrent? }` | `{ root }` and a `root` event |
 | GET | `/api/files` | — | `{ root, files[{ path, rel, name }] }` |
-| GET | `/api/file` | `?path=` | `{ path, rel, name, content, hash, mtimeMs }` |
+| GET | `/api/file` | `?path=` | `{ path, rel, name, content, hash, mtimeMs, preview, previewRoot }`; `preview` is the preview origin's URL for the file, with `?__rhrev=<hash>` |
 | PUT | `/api/file` | `{ path, content, baseHash?, force? }` | `{ hash }`, or `409` conflict |
 | POST | `/api/current` | `{ path, create? }` | `{ path, rel, editors }` and an `open` event |
 | POST | `/api/locate` | `{ path, text?, lines? }` | `{ ok: true, path, rel, editors }` and a `locate` event |
