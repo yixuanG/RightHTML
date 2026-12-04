@@ -477,6 +477,16 @@ async function bridge($: EngineInterface, p: string, init: Init = {}) {
   if (!refreshed || (p === '/api/quotes/ack' && refreshed !== sentToken)) return r
   return go(refreshed)
 }
+// The T3 Code thread this session runs, when T3 runs it. T3 drives Claude Code headless:
+// there is no prompt box to fill, so this session leaves the quote queue to sessions
+// that have one, and the editor it opens sends quotes to the thread through T3 itself.
+let t3Thread = ''
+async function readT3Thread($: EngineInterface) {
+  const entry = await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined)
+  const id = entry === 't3-code' ? await $.env.get('T3CODE_THREAD_ID').catch(() => undefined) : undefined
+  t3Thread = typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(id) ? id : ''
+}
+
 const editorUrl = (file: string, lines?: string) => {
   const q = new URLSearchParams()
   if (token) q.set('t', token)
@@ -484,6 +494,7 @@ const editorUrl = (file: string, lines?: string) => {
   if (file && lines) q.set('lines', lines)
   // the page's color scheme follows the app it sits in
   q.set('harness', 'claude')
+  if (t3Thread) q.set('thread', t3Thread)
   const s = q.toString()
   return `http://localhost:${PORT}/${s ? `?${s}` : ''}`
 }
@@ -640,7 +651,8 @@ async function poll($: EngineInterface, cwd: string) {
   if (polling) return
   polling = true
   try {
-    const qr = await bridge($, `/api/quotes?mod=${BUILD}`)
+    // A T3 session polls without claiming the queue (see readT3Thread).
+    const qr = await bridge($, t3Thread ? '/api/quotes' : `/api/quotes?mod=${BUILD}`)
     if (!qr.ok) throw new Error(`quotes ${qr.status}`)
     const st = JSON.parse((await bridge($, `/api/state`)).text) as {
       root: string
@@ -652,7 +664,7 @@ async function poll($: EngineInterface, cwd: string) {
     editorLang = readLang(st)
     await registerCommands($).catch(() => {})
     // Other sessions poll the same queue: take only the quotes made for this folder.
-    const quotes = (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => holds(cwd, q.root ?? st.root))
+    const quotes = t3Thread ? [] : (JSON.parse(qr.text) as { quotes: Quote[] }).quotes.filter((q) => holds(cwd, q.root ?? st.root))
     failures = 0
     const next: BridgeStatus = {
       up: true,
@@ -1058,6 +1070,7 @@ export const register: Register = (on) => {
     // bridge serves every session, so it is usually up), else the last language this
     // session saw, else the locale. A later switch registers them again (see poll).
     systemLang = await readSystemLang($)
+    await readT3Thread($)
     const before = (await read($, status).catch(() => null))?.lang
     if (before === 'en' || before === 'zh') editorLang ??= before
     await askLang($)

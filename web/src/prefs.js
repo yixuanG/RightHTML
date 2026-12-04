@@ -56,6 +56,27 @@ function harness() {
   return h.toLowerCase()
 }
 
+// The T3 Code thread whose preview browser holds this page, from ?thread=… (kept
+// for the tab like the harness). Quotes made here go to that thread.
+const THREAD_KEY = 'rh-thread'
+export function t3Thread() {
+  let id = ''
+  try {
+    id = new URLSearchParams(location.search).get('thread') || ''
+    if (id) sessionStorage.setItem(THREAD_KEY, id)
+    else id = sessionStorage.getItem(THREAD_KEY) || ''
+  } catch {}
+  return /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(id) ? id : ''
+}
+
+// Whether quotes may go to Claude Code's prompt box through the mod: only for a page
+// Claude Code opened (or an old link that names no host). A page another app opened
+// copies the reference instead, so a Claude Code session elsewhere never takes it.
+export function usesComposer() {
+  const h = harness()
+  return !t3Thread() && (!h || h.startsWith('claude'))
+}
+
 // 'auto' follows the host: Claude and Codex get their own palette, any other
 // host (or none) gets neutral.
 export function resolveScheme(scheme = prefs.scheme) {
