@@ -105,8 +105,15 @@ the scroll position; with unsaved local edits the conflict bar appears instead.
 - **Edit** (default): the runtime registers capture listeners on `window` before
   any page script runs, and stops pointer, click, touch, submit and key events
   from reaching the page's own handlers (text selection by dragging still works;
-  links don't navigate).
-- **Interact** (`⌘E`): events pass through; the page works normally.
+  links don't navigate). Child frames (`iframe`, `frame`, `object`, `embed`)
+  would take their events past the runtime, so an adopted style sheet makes them
+  ignore the pointer; a click over one selects the frame element itself. What is
+  inside a frame is quote-only, as part of that element.
+- **Interact** (`⌘E`): events pass through; the page works normally, frames
+  included. A followed link takes the preview to another page: the preview serves
+  the runtime only to the document the editor loads (marked `?__rh=`), so that
+  page cannot select or edit anything; the shell notices the load without a
+  `ready`, pauses editing, and the next mode switch reloads the open file.
 - **Source**: CodeMirror on `app.text`. Leaving it reloads the preview if the
   text changed and selects the element under the cursor.
 

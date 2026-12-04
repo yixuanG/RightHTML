@@ -57,8 +57,19 @@ running its scripts. They are treated as untrusted:
   allow-modals allow-popups allow-downloads">`, **without `allow-same-origin`**.
   The page gets an opaque origin: it cannot read the editor's DOM, its
   `SameSite=Strict` cookie is not sent with the page's requests, and the bridge
-  refuses its `Origin: null` calls anyway. HTML responses carry
+  refuses its `Origin: null` calls anyway. The editor's document carries
   `Content-Security-Policy: frame-ancestors http://127.0.0.1:* http://localhost:*`.
+- Only the document the editor loads (its iframe URL carries `?__rh=`) gets the
+  runtime and `frame-ancestors`. A page nested in it (an iframe or frame) or one
+  the preview is navigated to (a link followed in interact mode) is served
+  without the runtime, so it posts no editor messages and nothing in it is
+  edited by location. It also goes without `frame-ancestors`, which a nested
+  page could never pass: its parent is the sandboxed preview, whose opaque origin
+  no source matches. Its URL still needs the capability.
+- Nested documents are quote-only. In edit mode child frames ignore the pointer
+  (an adopted style sheet sets `pointer-events: none` on `iframe`, `frame`,
+  `object` and `embed`), so a click selects the frame element instead of
+  reaching the page inside; in interact mode they work as usual.
 - Preview responses send `Access-Control-Allow-Origin: *` so the sandboxed page
   can load its own fonts and module scripts. Anyone who knows the capability can
   therefore read the served files from any local page; the capability lives only in

@@ -793,7 +793,7 @@ test('the file response names a preview URL on another port that serves the page
   const url = new URL(r.body.preview)
   assert.equal(url.hostname, '127.0.0.1')
   assert.notEqual(url.port, String(PORT))
-  const page = await previewGet(r.body.preview)
+  const page = await previewGet(`${r.body.preview}?__rh=1`)
   assert.equal(page.status, 200)
   assert.match(page.headers['content-type'], /text\/html/)
   assert.match(page.headers['content-security-policy'], /frame-ancestors/)
@@ -849,7 +849,7 @@ test('root-relative URLs in a preview page and its stylesheets resolve under the
   assert.equal(r.status, 200)
   const root = r.body.previewRoot
   assert.equal(root, `/${new URL(r.body.preview).pathname.split('/')[1]}/f${await fs.realpath(dir)}`)
-  const page = await previewGet(r.body.preview)
+  const page = await previewGet(`${r.body.preview}?__rh=1`)
   const at = (u) => new URL(u, r.body.preview).href
   const base = page.body.match(/<base href="([^"]+)"/)[1]
   assert.equal(base, `${root}/rr/slides/`)
@@ -873,4 +873,19 @@ test('a page opened outside the workspace resolves root-relative URLs in its own
   const src = page.body.match(/<script src="([^"]+\/x\.js)"/)[1]
   assert.equal((await previewGet(new URL(src, r.body.preview).href)).body, 'ok()')
   await fs.rm(outside, { recursive: true, force: true })
+})
+
+test('only the document the editor loads gets the runtime; nested and navigated-to pages do not', async () => {
+  await fs.writeFile(path.join(dir, 'site', 'child.html'), '<!doctype html><p>child <a href="/x">x</a></p>')
+  const r = await j('/api/file?path=site/page.html')
+  const child = new URL('child.html', r.body.preview).href
+  const top = await previewGet(`${child}?__rh=1`)
+  assert.match(top.body, /data-rh-runtime/)
+  assert.match(top.headers['content-security-policy'], /frame-ancestors http:\/\/127\.0\.0\.1:\*/)
+  const nested = await previewGet(child)
+  assert.equal(nested.status, 200)
+  assert.doesNotMatch(nested.body, /data-rh-runtime/)
+  assert.match(nested.body, /<a href="\/[\w-]+\/f\/[^"]+\/x"/, 'still rebased')
+  // framed by the (opaque-origin) preview page, which no frame-ancestors source matches
+  assert.doesNotMatch(nested.headers['content-security-policy'] || '', /frame-ancestors/)
 })

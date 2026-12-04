@@ -12,6 +12,11 @@
 // capability, so HTML and CSS are served with them rebased: "/x" becomes
 // /<capability>/f/<site root>/x, where the site root is the workspace root, or
 // for a file outside it, the folder of the HTML file it was opened from.
+//
+// Only the document the editor itself loads (its iframe URL carries ?__rh=…)
+// gets the runtime. A page nested in it (an iframe) or one the preview was
+// navigated to (a link followed in interact mode) is served without: it cannot
+// talk to the editor, so nothing in it is selected or edited by location.
 import crypto from 'node:crypto'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
@@ -64,8 +69,12 @@ const MIME = {
   '.wasm': 'application/wasm',
 }
 
-// Same-machine pages only may frame the preview (the editor, or a Preview relay).
+// Same-machine pages only may frame the editor's document (the editor, or a
+// Preview relay). A page nested in it has the sandboxed, opaque-origin preview as
+// an ancestor, which no source matches, so nested pages go without (they carry
+// no runtime, and their URL still needs the capability).
 const FRAME_ANCESTORS = "frame-ancestors http://127.0.0.1:* http://localhost:*"
+export const TOP_MARK = '__rh'
 
 const within = (dir, file) => {
   const r = path.relative(dir, file)
@@ -170,16 +179,15 @@ export async function handlePreview(req, res) {
   if (DOC_EXT.has(ext) && st.size <= MAX_BYTES) {
     const source = await fsp.readFile(real, 'utf8')
     const root = await previewRoot(real)
+    const top = url.searchParams.has(TOP_MARK)
+    const inject = top ? runtimeTag(root) : ''
     let html
     try {
-      html = instrument(source, { inject: runtimeTag(root), root })
+      html = instrument(source, { inject, root })
     } catch {
-      html = runtimeTag(root) + source
+      html = inject + source
     }
-    return reply(res, 200, html, {
-      'content-type': type,
-      'content-security-policy': FRAME_ANCESTORS,
-    })
+    return reply(res, 200, html, { 'content-type': type, ...(top ? { 'content-security-policy': FRAME_ANCESTORS } : {}) })
   }
   let buf = await fsp.readFile(real)
   if (ext === '.css' && st.size <= MAX_BYTES) {

@@ -53,11 +53,30 @@ export function createEditor(ctx) {
     })
   }
 
+  // Each document the iframe shows fires 'load'; the open file's page says
+  // 'ready' first. A load without one is a page the preview was navigated to (a
+  // link followed in interact mode): the preview serves it without the runtime,
+  // and editing waits until the file's page is back.
+  let loads = 0
+  let readies = 0
   function load(url) {
     frameReady = false
+    app.pageAway = false
+    loads = readies = 0
     queue = queue.filter((m) => m.type === 'locate' || m.type === 'select-loc')
     const f = h('iframe', { id: 'page', sandbox: SANDBOX, title: app.name || 'page', referrerpolicy: 'no-referrer' })
-    f.src = `${url}${url.includes('?') ? '&' : '?'}v=${Date.now()}`
+    // __rh marks the document the editor loads: only it gets the runtime
+    f.src = `${url}${url.includes('?') ? '&' : '?'}__rh=${Date.now()}`
+    f.addEventListener('load', () => {
+      const n = ++loads
+      // 'ready' is posted at DOMContentLoaded; give it time to arrive
+      setTimeout(() => {
+        if (frame !== f || readies >= n || app.pageAway) return
+        app.pageAway = true
+        frameReady = false
+        setStatus(t('preview.away'), 'warn')
+      }, 600)
+    })
     $('#editor').replaceChildren(f)
     frame = f
   }
@@ -100,6 +119,13 @@ export function createEditor(ctx) {
   const hasLocalEdits = () => !app.loading && app.path != null && (app.text !== app.savedText || app.pageDraft)
 
   function setMode(mode) {
+    // the preview left the file (a followed link): any mode change brings it back,
+    // after saving, since the preview reads the file from disk
+    if (app.pageAway) {
+      app.pageAway = false
+      const pending = app.text !== app.savedText ? ctx.files.save({ quiet: true }) : null
+      void Promise.resolve(pending).catch(() => {}).finally(() => refreshPreview())
+    }
     app.mode = mode === 'interact' ? 'interact' : 'edit'
     send('mode', { mode: app.mode })
     const b = $('#btn-mode')
@@ -152,6 +178,8 @@ export function createEditor(ctx) {
     if (!m || m.rh !== 1) return
     switch (m.type) {
       case 'ready':
+        readies++
+        app.pageAway = false
         frameReady = true
         send('mode', { mode: app.mode })
         for (const q of queue.splice(0)) frame.contentWindow.postMessage(q, '*')

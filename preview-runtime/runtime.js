@@ -173,6 +173,48 @@
     }
   }
 
+  // ---------- child frames ----------
+  // Events inside a child frame (iframe, frame, object, embed) go to that frame's
+  // own document, which this runtime never sees. In edit mode frames ignore the
+  // pointer (an adopted style sheet: no element is added to the page), and a
+  // pointer over one stands for the frame element itself. What is inside a frame
+  // is quote-only; interact mode gives it the pointer back.
+  const FRAME_TAGS = ['iframe', 'frame', 'object', 'embed']
+  const frameLists = FRAME_TAGS.map((t) => document.getElementsByTagName(t))
+  let frameSheet = null
+  try {
+    frameSheet = new CSSStyleSheet()
+    frameSheet.replaceSync(`${FRAME_TAGS.join(',')}{pointer-events:none!important}`)
+  } catch {
+    frameSheet = null // no constructable style sheets: frames stay live
+  }
+  function syncFrames() {
+    if (!frameSheet) return
+    const sheets = document.adoptedStyleSheets
+    const on = sheets.includes(frameSheet)
+    // a page that replaces adoptedStyleSheets drops ours: put it back
+    if (mode === 'edit' && !on) document.adoptedStyleSheets = [...sheets, frameSheet]
+    else if (mode !== 'edit' && on) document.adoptedStyleSheets = sheets.filter((x) => x !== frameSheet)
+  }
+  syncFrames()
+  // The element under the pointer, counting a frame the pointer is over: the
+  // hit element (what lies under the frame) contains it and paints below it.
+  function pointed(e) {
+    const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement
+    if (!el || isOurs(el) || mode !== 'edit') return el
+    let best = null
+    for (const list of frameLists) {
+      for (const f of list) {
+        if (f === el || !el.contains(f)) continue
+        const r = f.getBoundingClientRect()
+        if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) continue
+        // the later one in document order paints on top
+        if (!best || best.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING) best = f
+      }
+    }
+    return best || el
+  }
+
   // ---------- pointer: hover, select, edit ----------
   const held = ['click', 'auxclick', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'contextmenu', 'submit']
   function holdBack(e) {
@@ -190,7 +232,9 @@
     'mousemove',
     (e) => {
       if (mode !== 'edit' || editing) return
-      const el = e.target?.nodeType === 1 && !isOurs(e.target) ? e.target : null
+      syncFrames()
+      const at = pointed(e)
+      const el = at && !isOurs(at) ? at : null
       if (el !== hovered) {
         hovered = el === document.documentElement || el === document.body ? null : el
         repaint()
@@ -210,7 +254,7 @@
       if (editing) commitEdit()
       const s = getSelection()
       if (s && !s.isCollapsed && s.toString().trim()) return // a drag that selected text
-      const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement
+      const el = pointed(e)
       if (!el || el === document.documentElement || el === document.body) {
         selected = null
         post('select', { element: null })
@@ -227,8 +271,7 @@
     'dblclick',
     (e) => {
       if (mode !== 'edit' || editing || isOurs(e.target)) return
-      const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement
-      requestEdit(el)
+      requestEdit(pointed(e))
     },
     true,
   )
@@ -499,6 +542,7 @@
     switch (m.type) {
       case 'mode':
         mode = m.mode === 'interact' ? 'interact' : 'edit'
+        syncFrames()
         if (mode === 'interact') {
           if (editing) commitEdit()
           hovered = null

@@ -86,11 +86,32 @@ const EDGE = `<!doctype html>
 <img id="rimg" src="/edge.svg" alt="">
 <script src="/edge-root.js"></script>
 <script>
+  window.__kids = {}
+  addEventListener('message', (e) => {
+    if (e.data && e.data.kid) window.__kids[e.data.kid] = e.data
+  })
+</script>
+<iframe id="kid" style="display:block;width:320px;height:120px;border:1px solid #999" srcdoc="<body style='margin:0'><button id='kb' style='display:block;width:100%;height:110px'>inline child</button><script>let n = 0; const tell = () => parent.postMessage({ kid: 'inline', clicks: n, runtime: !!window.__rhRuntime }, '*'); document.getElementById('kb').onclick = () => { n++; tell() }; tell()</script></body>"></iframe>
+<iframe id="kid2" src="/edge-child.html" style="display:block;width:320px;height:120px;border:1px solid #999"></iframe>
+<p><a id="away" href="/edge-child.html">Leave the file</a></p>
+<script>
   document.getElementById('host').append(document.getElementById('tpl').content.cloneNode(true))
   document.body.append(document.querySelector('p.orig').cloneNode(true))
 </script>
 </body>
 </html>
+`
+
+const EDGE_CHILD = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Child</title></head>
+<body style="margin:0"><button id="kb" style="display:block;width:100%;height:110px">child button</button>
+<script>
+  let n = 0
+  const tell = () => parent.postMessage({ kid: 'served', clicks: n, runtime: !!window.__rhRuntime }, '*')
+  document.getElementById('kb').addEventListener('click', () => { n++; tell() })
+  tell()
+</script>
+</body></html>
 `
 
 function connect(wsUrl) {
@@ -179,22 +200,32 @@ async function main() {
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
       return r.result.value
     }
-    // Evaluate inside the preview page, wherever Chrome put it.
+    // Evaluate inside the preview page, wherever Chrome put it: the document that
+    // runs the editor runtime (child frames and pages navigated to do not).
     const evalPage = async (expr) => {
+      const wrapped = `(async () => window.__rhRuntime ? { v: await (${expr}) } : { skip: true })()`
+      const tryCtx = async (ctx, sid) => {
+        const r = await send('Runtime.evaluate', { expression: wrapped, awaitPromise: true, returnByValue: true, contextId: ctx.id }, sid).catch(() => null)
+        if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
+        return r && !r.result.value?.skip ? r.result.value : null
+      }
+      // newest first; a session can hold several frames (a page and its srcdoc child)
       for (const sid of [...frameSessions].reverse()) {
-        const ctx = (contexts.get(sid) || []).filter((c) => c.isDefault).pop()
-        if (!ctx) continue
-        const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, contextId: ctx.id }, sid).catch(() => null)
-        if (r && !r.exceptionDetails) return r.result.value
+        for (const ctx of (contexts.get(sid) || []).filter((c) => c.isDefault).reverse()) {
+          const got = await tryCtx(ctx, sid).catch(() => null)
+          if (got) return got.v
+        }
       }
       const tree = await send('Page.getFrameTree')
-      const child = tree.frameTree.childFrames?.[0]?.frame
-      if (!child) throw new Error('no preview frame')
-      const ctx = (contexts.get('') || []).filter((c) => c.frameId === child.id && c.isDefault).pop()
-      if (!ctx) throw new Error('no preview context')
-      const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, contextId: ctx.id })
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
-      return r.result.value
+      const frames = []
+      const walk = (t) => (t.childFrames || []).forEach((c) => (frames.push(c.frame), walk(c)))
+      walk(tree.frameTree)
+      for (const fr of frames) {
+        const ctx = (contexts.get('') || []).filter((c) => c.frameId === fr.id && c.isDefault).pop()
+        const got = ctx && (await tryCtx(ctx))
+        if (got) return got.v
+      }
+      throw new Error('no preview context')
     }
     const waitFor = async (fn, what, ms = 8000) => {
       const end = Date.now() + ms
@@ -396,6 +427,7 @@ async function main() {
     const edgeFile = path.join(ROOT, 'edge.html')
     await fs.writeFile(edgeFile, EDGE)
     await fs.writeFile(path.join(ROOT, 'edge-root.js'), 'window.__rootScript = true')
+    await fs.writeFile(path.join(ROOT, 'edge-child.html'), EDGE_CHILD)
     await fs.writeFile(path.join(ROOT, 'edge.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>')
     const openFile = async (abs, name) => {
       await fetch(`http://127.0.0.1:${PORT}/api/current`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-righthtml': '1', 'x-righthtml-token': TOKEN }, body: JSON.stringify({ path: abs }) })
@@ -441,6 +473,40 @@ async function main() {
     )
     const href = await evalPage(`document.querySelector('a.rl').getAttribute('href')`)
     check(href.startsWith(`${capPath}/`) && href.endsWith('/edge.html'), `the link in the edited text stays rebased (${href})`)
+
+    // 8f. child frames: in edit mode a click selects the frame element and never
+    // reaches the child page; in interact mode the child works; a page the
+    // preview navigates to is not edited
+    const kids = () => evalPage('window.__kids')
+    await waitFor(async () => (await kids()).inline, 'inline child frame loaded')
+    await waitFor(async () => (await kids()).served, 'served child frame loaded', 4000).then(
+      () => check(true, 'a preview page nested in the page loads'),
+      () => check(false, 'a preview page nested in the page loads'),
+    )
+    check((await kids()).served?.runtime === false, 'a nested preview page runs no editor runtime')
+    await click(await pointOf('#kid'))
+    await sleep(300)
+    check((await kids()).inline.clicks === 0, 'edit mode keeps clicks out of child frames')
+    const kidSel = await evalTop(`document.querySelector('#selinfo').textContent`)
+    check(/^iframe#kid\b/.test(kidSel) && /\d/.test(kidSel), `a click on a child frame selects the frame element (${kidSel})`)
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    await waitFor(() => evalTop(`document.querySelector('#btn-mode').getAttribute('aria-pressed') === 'true'`), 'interact mode')
+    await sleep(200)
+    await click(await pointOf('#kid'))
+    await click(await pointOf('#kid2'))
+    await waitFor(async () => (await kids()).inline.clicks === 1 && (await kids()).served?.clicks === 1, 'child clicks in interact mode', 3000).then(
+      () => check(true, 'interact mode lets clicks into child frames'),
+      () => check(false, 'interact mode lets clicks into child frames'),
+    )
+    await click(await pointOf('#away'))
+    await sleep(1500) // let the navigation finish: a context torn down mid-way also fails to evaluate
+    const runtimeAway = await evalPage('document.title').catch(() => null)
+    check(runtimeAway === null, `a page the preview navigates to runs no editor runtime (${runtimeAway})`)
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    await waitFor(() => evalPage(`document.title === 'Edge cases' && document.readyState === 'complete'`), 'back on the file', 6000).then(
+      () => check(true, 'back to edit mode reloads the open file in the preview'),
+      () => check(false, 'back to edit mode reloads the open file in the preview'),
+    )
     await openFile(file, 'page.html')
 
     // 8c. a visual edit being typed survives an external change (conflict, not reload)
