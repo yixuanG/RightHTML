@@ -2,7 +2,8 @@
 // edited, inside a sandboxed iframe (opaque origin). It talks to the editor
 // shell through postMessage only; the shell owns the source and decides every
 // write. Page scripts share this realm and could forge messages, so the shell
-// treats them as requests about this one file, never as authority over others.
+// treats them as requests about this one file, never as authority over others,
+// and takes an edit only when it reports real input (see "trusted input" below).
 ;(() => {
   if (window.__rhRuntime) return
   window.__rhRuntime = true
@@ -19,7 +20,8 @@
   let mode = 'edit' // 'edit': clicks select, page handlers are held back; 'interact': the page works as is
   let hovered = null
   let selected = null
-  let editing = null // { el, loc, snapshot, childLocs }
+  let editing = null // { el, loc, snapshot, childLocs, began, typed }
+  let asked = null // { loc, trusted }: the last edit this runtime asked the shell for
   const flashes = new Set()
 
   // ---------- overlay (in a shadow root so page CSS cannot reach it) ----------
@@ -276,7 +278,7 @@
     'dblclick',
     (e) => {
       if (mode !== 'edit' || editing || isOurs(e.target)) return
-      requestEdit(pointed(e))
+      requestEdit(pointed(e), e.isTrusted)
     },
     true,
   )
@@ -285,7 +287,7 @@
   // here must only keep the page's own listeners from running.
   for (const t of held) addEventListener(t, holdBack, true)
 
-  function requestEdit(el) {
+  function requestEdit(el, trusted) {
     if (!el) return
     const loc = locOf(el)
     if (loc == null) {
@@ -296,7 +298,29 @@
       post('edit-denied', { reason: 'ambiguous', element: describe(el) })
       return
     }
-    post('edit-request', { loc, element: describe(el) })
+    asked = { loc, trusted: trusted === true }
+    post('edit-request', { loc, element: describe(el), trusted: trusted === true })
+  }
+
+  // ---------- trusted input ----------
+  // A page script can post edit messages itself and change an element while it is
+  // being edited. The shell takes an edit only when it began with a real
+  // double-click or Enter (isTrusted) and real input reached the element while it
+  // was open: a key, beforeinput/input (typing, IME, spelling fixes, undo), a paste
+  // or a drop. Enter and Escape alone (which end the edit) and ⌘/Ctrl shortcuts do
+  // not count. Registered before any page script, so the page cannot stop them.
+  // A script in this realm can still forge all of it (it can rewrite this runtime);
+  // this stops drive-by self-edits, and the shell shows every edit with an undo.
+  for (const type of ['keydown', 'beforeinput', 'input', 'paste', 'drop']) {
+    addEventListener(
+      type,
+      (e) => {
+        if (!editing || !e.isTrusted || !editing.el.contains(e.target)) return
+        if (type === 'keydown' && (e.metaKey || e.ctrlKey || e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey))) return
+        editing.typed = true
+      },
+      true,
+    )
   }
 
   // ---------- direct text edit ----------
@@ -313,7 +337,9 @@
     const snapshot = new Map()
     for (const d of el.querySelectorAll(`[${LOC}]`)) snapshot.set(locOf(d), d.innerHTML)
     for (const c of el.children) if (locOf(c) != null) childLocs.add(locOf(c))
-    editing = { el, loc, before: el.innerHTML, snapshot, childLocs }
+    const began = asked?.loc === loc && asked.trusted
+    asked = null
+    editing = { el, loc, before: el.innerHTML, snapshot, childLocs, began, typed: false }
     selected = el
     try {
       el.contentEditable = 'plaintext-only'
@@ -396,23 +422,27 @@
   }
   function commitEdit() {
     if (!editing) return
-    const { el, loc, before, snapshot } = editing
+    const { el, loc, before, snapshot, began, typed } = editing
     // a trailing <br> is the browser's placeholder for an empty last line
     const last = el.lastChild
     if (last?.nodeType === 1 && last.tagName === 'BR' && locOf(last) == null) last.remove()
     const changed = el.innerHTML !== before
     const items = changed ? itemsOf(el, snapshot, true) : null
     stopEditing()
-    if (changed) post('edit-commit', { loc, items })
+    if (changed) post('edit-commit', { loc, items, trusted: began && typed })
     else post('edit-cancel', { loc })
   }
 
-  // After the shell wrote an edit: shift every later location, and put the
-  // instrumented new content in place so nested elements get their locations.
+  // After the shell wrote an edit (or undid one, or refused one): shift every
+  // later location, and put the instrumented content in place so nested elements
+  // get their locations.
   function reloc({ from, delta, inner }) {
     claimAdded(copies.takeRecords())
     const all = inner ? withLoc(inner.loc) : []
     const parent = all.length === 1 ? all[0] : null
+    // the shell is replacing the element still open for editing (it refused a
+    // commit a page script sent for it): that edit is over
+    if (parent && editing?.el === parent) stopEditing()
     const shifted = []
     for (const [loc, owner] of owners) {
       if (inner && loc > inner.loc && loc < from) releaseChild(loc, parent)
@@ -475,7 +505,7 @@
       if (mode === 'edit' && !editing) {
         if (e.key === 'Enter' && selected) {
           e.preventDefault()
-          requestEdit(selected)
+          requestEdit(selected, e.isTrusted)
           return
         }
         if (e.key === 'Escape' && selected) {

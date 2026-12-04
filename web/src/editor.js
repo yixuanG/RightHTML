@@ -115,8 +115,87 @@ export function createEditor(ctx) {
     if (app.pageStale && !app.pageAway && !hasLocalEdits() && app.previewUrl) refreshPreview()
   }
 
+  // ---------- visual undo ----------
+  // Page scripts share the runtime's realm and can send its edit messages, so no
+  // visual edit goes by unnoticed: each one shows "Edited <h3> · Undo" for a few
+  // seconds. Undo puts back the whole text from before that edit and saves it the
+  // usual, conflict-checked way. The last few edits of the open file are kept.
+  const UNDO_KEEP = 10
+  const UNDO_MS = 8000
+  let undos = [] // { before, after, loc, tag }, latest last
+  let undoToast = null
+  let undoTimer = 0
+
+  function hideUndo() {
+    clearTimeout(undoTimer)
+    undoToast?.remove()
+    undoToast = null
+  }
+  function showUndo() {
+    hideUndo()
+    const top = undos.at(-1)
+    if (!top) return
+    undoToast = h(
+      'div',
+      { class: 'toast undo' },
+      h('span', {}, t('undo.edited', { tag: top.tag })),
+      h('span', { class: 'toast-sep', 'aria-hidden': 'true' }, '·'),
+      // keeps the page focused: a blur would commit an edit being typed
+      h('button', { type: 'button', onmousedown: (e) => e.preventDefault(), onclick: () => undo() }, t('undo.action')),
+    )
+    $('#toasts').append(undoToast)
+    undoTimer = setTimeout(hideUndo, UNDO_MS)
+  }
+  function clearUndo() {
+    undos = []
+    hideUndo()
+  }
+
+  function undo() {
+    const top = undos.at(-1)
+    if (!top) return hideUndo()
+    if (activeEdit !== null || app.pageDraft) return toast(t('undo.finishEdit'))
+    if (app.text !== top.after) {
+      // changed since (source mode, the disk, an agent): this edit's bytes are not there to take back
+      clearUndo()
+      return toast(t('undo.changed'), 'err')
+    }
+    undos.pop()
+    const after = app.text
+    app.text = top.before
+    const { index } = indexFor(top.before)
+    const e = index.byLoc.get(top.loc)
+    if (e && frame && frameReady && !app.pageAway && !app.pageStale) {
+      // the edit in reverse: later locations move back, the old content returns with its own
+      const delta = top.before.length - after.length
+      const html = instrumentRange(top.before, e.innerStart, e.innerEnd, index, { root: app.previewRoot })
+      send('reloc', { from: e.innerEnd - delta, delta, inner: { loc: top.loc, html } })
+    } else app.pageStale = true // reloaded once the text is saved (saved())
+    if (ctx.source.shown()) ctx.source.render()
+    ctx.files.scheduleDirtyCheck()
+    void ctx.files.save({ quiet: true })
+    showUndo() // the edit before it, if any
+  }
+
+  // ---------- edits that did not come from the person ----------
+  let refusedAt = 0
+  function refuseForged() {
+    if (Date.now() - refusedAt < 3000) return
+    refusedAt = Date.now()
+    toast(t('edit.untrusted'), 'err')
+  }
+  // Put the element back as the text has it (a refused edit left other content in the page).
+  function restoreElement(loc) {
+    const { index } = indexFor()
+    const e = index.byLoc.get(loc)
+    if (!e || !frameReady) return refreshPreview()
+    const html = instrumentRange(app.text, e.innerStart, e.innerEnd, index, { root: app.previewRoot })
+    send('reloc', { from: e.innerEnd, delta: 0, inner: { loc, html } })
+  }
+
   async function mount(text, path, file = {}) {
     activeEdit = null
+    clearUndo()
     realigns = 0
     app.pageStale = false
     app.pageDraft = false
@@ -196,6 +275,9 @@ export function createEditor(ctx) {
       return refreshPreview()
     }
     if (after === before) return
+    undos.push({ before, after, loc, tag: e.tag })
+    if (undos.length > UNDO_KEEP) undos.shift()
+    showUndo()
     const delta = after.length - before.length
     app.text = after
     const next = indexFor(after)
@@ -238,6 +320,11 @@ export function createEditor(ctx) {
       }
       case 'edit-request': {
         if (activeEdit !== null || !frameReady || app.mode !== 'edit' || ctx.source.shown()) break
+        // only an edit begun by a real double-click or Enter (the runtime says so)
+        if (m.trusted !== true) {
+          refuseForged()
+          break
+        }
         if (app.pageStale) {
           toast(t('preview.stale'), 'err')
           break
@@ -268,6 +355,12 @@ export function createEditor(ctx) {
         if (activeEdit === null || m.loc !== activeEdit) break
         activeEdit = null
         app.pageDraft = false
+        // changed without real input reaching it (a page script did it): not written
+        if (m.trusted !== true) {
+          refuseForged()
+          restoreElement(m.loc)
+          break
+        }
         commit(m.loc, m.items)
         break
       case 'quote':

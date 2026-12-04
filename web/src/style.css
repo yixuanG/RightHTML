@@ -484,6 +484,10 @@ button.empty-open { height: 34px; padding-inline: 12px 10px; }
 .toast.ok { background: var(--ok); color: var(--on-status); }
 .toast.err { background: var(--err); color: var(--on-status); }
 .toast.out { opacity: 0; transform: translateY(6px); }
+.toast.undo { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+.toast.undo .toast-sep { opacity: 0.6; }
+.toast.undo button { all: unset; cursor: pointer; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.toast.undo button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 2px; }
 
 /* ---------- tabs ---------- */
 #tabs {
