@@ -136,7 +136,7 @@ echo "http://127.0.0.1:4527/?t=$(cat ~/.righthtml/token-4527)"
 
 Elements with nested blocks (a `<div>` of paragraphs, a table, an SVG) can't be edited as text — select a child, quote them with `⌘L`, or use source mode. Content drawn by the page's scripts has no source of its own: it can be quoted, not edited.
 
-Page scripts and visual edits: a page that runs no scripts of its own is shown with them blocked and edited right away. A page with scripts runs them, and its first double-click (or `Enter`) asks: **Allow for this file** (until the editor reloads), **Block scripts & edit** (reload without its scripts; **Run scripts** switches back), or **Cancel**. Selecting, quoting, interact mode and source mode work either way.
+Page scripts and visual edits: a page that runs no scripts of its own is shown with them blocked and edited right away. A page with scripts runs them, and its first double-click (or `Enter`) asks: **Allow for this file** (until the editor reloads), **Block scripts & edit** (reload without its scripts; **Run scripts** switches back), or **Cancel**. Selecting, quoting, interact mode and source mode work either way. Until you allow it, `⌘S` inside such a page does not save (its scripts could press it too): click outside the page and press `⌘S`.
 
 ## Configuration
 
@@ -162,7 +162,7 @@ More: [ARCHITECTURE.md](ARCHITECTURE.md), [SECURITY.md](SECURITY.md), [docs/http
 
 ## Security
 
-A single-user local service bound to `127.0.0.1`. The preview iframe runs scripts with an opaque origin, served from a separate port that sets no cookies and offers no API. The bridge rejects opaque and cross-site API requests and checks the session token and write header. Page scripts share a JavaScript realm with the preview runtime. The editor blocks page scripts on static pages and locks visual editing on scripted pages until you allow it for the file or block its scripts. See [SECURITY.md](SECURITY.md).
+A single-user local service bound to `127.0.0.1`. The preview iframe runs scripts with an opaque origin, served from a separate port that sets no cookies and offers no API. The bridge rejects opaque and cross-site API requests and checks the session token and write header. Page scripts share a JavaScript realm with the preview runtime. The editor blocks page scripts on static pages and locks visual editing on scripted pages until you allow it for the file or block its scripts. Nothing the page sends writes the file unless it comes on the loaded document's own channel and the page may write. See [SECURITY.md](SECURITY.md).
 
 ## Contributing
 

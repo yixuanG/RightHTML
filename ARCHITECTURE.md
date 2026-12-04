@@ -90,8 +90,9 @@ hands it the instrumented new content of the element. Autosave sends the whole
 text with `PUT /api/file` and `baseHash`, as in RightMD.
 
 Page scripts share the runtime's window and could post these messages
-themselves (SECURITY.md). The first gate is whether the page runs scripts at
-all ("Page scripts" below); once edits are taken, two checks sit on this flow:
+themselves (SECURITY.md). The first gates are whether the page runs scripts at
+all and whether a message came on the loaded document's channel ("Page
+scripts" below); once edits are taken, two checks sit on this flow:
 
 - **Real input.** `edit-request` and `edit-commit` carry `trusted`. The runtime
   sets it on a request only for an `isTrusted` double-click or `Enter`, and on a
@@ -109,10 +110,11 @@ all ("Page scripts" below); once edits are taken, two checks sit on this flow:
   it after saving when the page is not in step, and saves through the usual
   conflict-checked `PUT`.
 
-**2. Quote to chat.** `⌘L` in the page (forwarded by the runtime), the toolbar
-button, or `⌘L` in source mode. An element quote carries the element's exact
-source and line range; a text quote narrows the lines to where the words sit; an
-element that a script drew (no `loc`) carries its rendered HTML and a selector.
+**2. Quote to chat.** `⌘L` in the page (forwarded by the runtime, taken while
+the page holds the focus), the toolbar button, or `⌘L` in source mode. An
+element quote carries the element's exact source and line range; a text quote
+narrows the lines to where the words sit; an element that a script drew (no
+`loc`) carries its rendered HTML and a selector.
 From there the queue, the mod and the MCP adapter work as in RightMD.
 
 **3. Jump back.** `POST /api/locate` with `lines`, `selector` or `text` → SSE →
@@ -149,9 +151,31 @@ URLs, `srcdoc`, plugins, SVG animations of links). It does this on every
 - **Load id**: each `load` makes a random id and sends it as `__rh=<id>`; the
   preview echoes it as `data-rh-load`, and the runtime adds `load` to every
   message. The shell drops messages with another id (and pauses on such a
-  `ready`). With scripts blocked it pauses (`app.pageAway`) on a second
-  `load` or `ready`, or the runtime's `leaving` (`pagehide`), and the
-  runtime cancels ordinary in-frame link clicks to another document.
+  `ready`). The id correlates; it is in the URL and markup, so it proves
+  nothing about the sender. With scripts blocked the shell pauses
+  (`app.pageAway`) on a second `load` or `ready`, or the runtime's `leaving`
+  (`pagehide`), and the runtime cancels ordinary in-frame link clicks to
+  another document.
+- **Channel**: the runtime makes a `MessageChannel` at the top of `<head>`,
+  before any page script, posts `ready` on the window with `port2`
+  transferred, and sends everything else on `port1` (messages from before
+  `ready` wait in the port). The shell's `receive(m, bound)` marks messages
+  that came on the port it took as `bound`. With scripts blocked it takes the
+  port of the first `ready` of a load only; with scripts running, the port of
+  each `ready` that carries one (a page that reloads itself is a new document).
+  `dropPort()` runs on every `load`, on `leave()` and on a bound `leaving`.
+- **Write gate**: no message leads to a disk write unless it is `bound` and
+  `unlocked()` (scripts blocked, or the path allowed). `edit-request`,
+  `edit-dirty`, `edit-cancel`, `edit-commit`, `key` and an unprompted `quote`
+  count only when bound (an unbound request or commit is refused as forged).
+  A forwarded `⌘S` on a locked page shows a hint to press it outside the page
+  (`saveFromPage`). A realign does not save first on a locked page
+  (`checkRevision`); it waits for the person's save. The quote popover from
+  `⌘L` in a locked page opens with `mayWrite: false` and asks to save instead
+  of saving. Forwarded keys and unprompted quotes need the frame to hold the
+  focus with the visual view shown (`pressedInPage`). **Block scripts & edit**
+  and **Run scripts** save before reloading, as a mode switch back from a
+  followed link does.
 
 ## Page and text in step
 
@@ -171,8 +195,10 @@ would name the wrong element. So:
   shell pauses editing, quoting and locating in the preview. With nothing
   unsaved it re-reads the file (`openFile` with `refresh` and `keepScroll`).
   Otherwise it saves and reloads the page once the text is on disk
-  (`editor.saved()`). Queued locate/select requests wait for a page in step
-  and are discarded if their source changes.
+  (`editor.saved()`); on a page whose scripts run without Allow it does not
+  save (a page script can post `ready` too) and waits for the person's save,
+  saying so in the status bar. Queued locate/select requests wait for a page
+  in step and are discarded if their source changes.
   After three realigns in a row it stops and says so in the status bar.
 - The quote popover checks its source again after looking up the chat connection.
   If the source changed while it was waiting, the popover keeps the instruction
@@ -206,8 +232,8 @@ would name the wrong element. So:
 | `server/preview.mjs` | the preview origin: capability URLs, allowed folders, instrumentation, the runtime (with the served revision and load id) for the editor's document only, page CSP, the scripts-blocked mode (`__rhns`), media types |
 | `server/http.mjs` | Host guard, write header, the opaque/cross-site origin refusal for `/api`, and the editor page's `frame-src` |
 | `server/routes.mjs` | the HTTP API (as in RightMD; `/api/file` also returns `preview`, `/api/locate` takes `selector`) |
-| `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit (with the trusted-input flags), quote, locate, the served revision in `ready`, the load id in every message, the navigation guard with scripts blocked |
-| `web/src/editor.js` | iframe lifecycle, message handling, the scripts lock and question, the load id, applying edits, refusing untrusted ones, visual undo, the revision check |
+| `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit (with the trusted-input flags), quote, locate, the served revision in `ready`, the load id in every message, the document's channel (handed over in `ready`), the navigation guard with scripts blocked |
+| `web/src/editor.js` | iframe lifecycle, message handling, the scripts lock and question, the load id, the document's channel and the write gate, applying edits, refusing untrusted ones, visual undo, the revision check |
 | `web/src/source.js` | CodeMirror source mode |
 | `web/src/quote.js`, `locate.js`, `outline.js` | quote popover, jump back, heading outline |
 | `web/src/files.js`, `events.js`, `banner.js`, `tabs.js`, `picker.js` | open/save/conflicts, SSE, tabs, quick open (from RightMD) |
