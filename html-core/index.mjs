@@ -12,6 +12,9 @@ export const LOC_ATTR = 'data-rh-loc'
 // Elements that hold text the browser never shows as editable content.
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext'])
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr', 'param', 'keygen'])
+// Chrome and Safari stop nesting at this depth (html = 1): deeper elements are
+// attached to an ancestor instead, so the page's tree no longer matches parse5's.
+export const MAX_DEPTH = 512
 
 export function parseSource(source) {
   // The browser removes a UTF-8 BOM before parsing. Use a single ignored
@@ -23,35 +26,36 @@ export function parseSource(source) {
 const childrenOf = (node) => (node.tagName === 'template' && node.content ? node.content.childNodes : node.childNodes) || []
 
 // Every element written in the source (implied <html>/<head>/<body>/<tbody> have
-// no start tag and are skipped), in document order.
+// no start tag and are skipped), in document order. The walks in this file use
+// an explicit stack: real pages can nest deeper than the call stack allows.
 export function indexElements(source, doc = parseSource(source)) {
   const byLoc = new Map()
   const list = []
-  const walk = (node, parent) => {
-    for (const child of childrenOf(node)) {
-      if (!child.tagName) continue
-      const loc = child.sourceCodeLocation
-      let entry = parent
-      if (loc?.startTag) {
-        entry = {
-          loc: loc.startTag.startOffset,
-          tag: child.tagName,
-          node: child,
-          start: loc.startOffset,
-          end: loc.endOffset,
-          tagEnd: loc.startTag.endOffset,
-          // content range; void and unclosed elements have no end tag
-          innerStart: loc.startTag.endOffset,
-          innerEnd: loc.endTag ? loc.endTag.startOffset : null,
-          parent: parent?.loc ?? null,
-        }
-        byLoc.set(entry.loc, entry)
-        list.push(entry)
+  const stack = [[doc, null, 0]] // node, entry of the nearest written ancestor, depth (html = 1)
+  while (stack.length) {
+    const [node, parent, depth] = stack.pop()
+    const loc = node.sourceCodeLocation
+    let entry = parent
+    if (node.tagName && loc?.startTag) {
+      entry = {
+        loc: loc.startTag.startOffset,
+        tag: node.tagName,
+        node,
+        start: loc.startOffset,
+        end: loc.endOffset,
+        tagEnd: loc.startTag.endOffset,
+        // content range; void and unclosed elements have no end tag
+        innerStart: loc.startTag.endOffset,
+        innerEnd: loc.endTag ? loc.endTag.startOffset : null,
+        parent: parent?.loc ?? null,
+        depth,
       }
-      walk(child, entry)
+      byLoc.set(entry.loc, entry)
+      list.push(entry)
     }
+    const kids = childrenOf(node)
+    for (let i = kids.length - 1; i >= 0; i--) if (kids[i].tagName) stack.push([kids[i], entry, depth + 1])
   }
-  walk(doc, null)
   return { doc, byLoc, list }
 }
 
@@ -120,20 +124,26 @@ export function instrumentRange(source, from, to, index = indexElements(source))
 }
 
 // Can this element be edited in place as text? Its content must sit in the
-// source as parsed, and hold only text and inline elements that do too.
+// source as parsed, and hold only text and inline elements that do too, all
+// above the browser's nesting limit.
 export function textEditable(entry, index) {
-  if (!isContiguous(entry) || VOID.has(entry.tag) || RAW_TEXT.has(entry.tag)) return false
+  if (!isContiguous(entry) || VOID.has(entry.tag) || RAW_TEXT.has(entry.tag) || entry.depth >= MAX_DEPTH) return false
   if (['html', 'head', 'body', 'svg', 'math', 'table', 'tbody', 'thead', 'tr', 'ul', 'ol', 'select', 'template'].includes(entry.tag)) return false
-  const ok = (node) =>
-    childrenOf(node).every((n) => {
-      if (n.nodeName === '#text') return true
+  if (!childrenOf(entry.node).some((n) => n.nodeName === '#text' && n.value.trim())) return false
+  const stack = [entry.node]
+  while (stack.length) {
+    for (const n of childrenOf(stack.pop())) {
+      if (n.nodeName === '#text') continue
       if (!n.tagName) return false // comments and the like
       const l = n.sourceCodeLocation?.startTag?.startOffset
       const e = l != null && index.byLoc.get(l)
       if (!e || !INLINE_OK.has(n.tagName)) return false
-      return n.tagName === 'br' || (isContiguous(e) && ok(n))
-    })
-  return ok(entry.node) && childrenOf(entry.node).some((n) => n.nodeName === '#text' && n.value.trim())
+      if (n.tagName === 'br') continue
+      if (!isContiguous(e) || e.depth >= MAX_DEPTH) return false
+      stack.push(n)
+    }
+  }
+  return true
 }
 
 // Right after <head ...>, else after <html ...>, else after a doctype, else at 0.
@@ -371,6 +381,16 @@ export function headingBefore(index, entry) {
 }
 
 export function textOf(node) {
-  if (node.nodeName === '#text') return node.value
-  return childrenOf(node).map(textOf).join('')
+  let out = ''
+  const stack = [node]
+  while (stack.length) {
+    const n = stack.pop()
+    if (n.nodeName === '#text') {
+      out += n.value
+      continue
+    }
+    const kids = childrenOf(n)
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i])
+  }
+  return out
 }

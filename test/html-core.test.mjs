@@ -185,3 +185,35 @@ test('respell keeps entity spellings outside the changed span', async () => {
   assert.equal(respell('aaa', 'aaa', 'aa'), 'aa')
   assert.equal(respell('&#65;&#66;', 'AB', 'A-B'), '&#65;-&#66;')
 })
+
+// ---------- deep trees ----------
+
+const nest = (tag, n, inner) => `<${tag}>`.repeat(n) + inner + `</${tag}>`.repeat(n)
+
+test('a page nested thousands of levels deep is indexed and instrumented without overflowing the stack', async () => {
+  const { textEditable, textOf } = await import('../html-core/index.mjs')
+  const n = 7500
+  const src = `<!doctype html><body><h1>${nest('span', n, 'Deep title')}</h1>${nest('div', n, '<p>x</p>')}</body>`
+  const ix = indexElements(src)
+  assert.equal(ix.list.filter((e) => e.tag === 'div').length, n)
+  assert.equal(ix.list.filter((e) => e.tag === 'span').length, n)
+  const p = ix.list.find((e) => e.tag === 'p')
+  assert.match(instrument(src), new RegExp(`<p data-rh-loc="${p.loc}">x</p>`))
+  const h1 = ix.list.find((e) => e.tag === 'h1')
+  assert.equal(textOf(h1.node), 'Deep title')
+  assert.equal(headingBefore(ix, p), 'Deep title')
+  // past the browser's nesting limit (512) Chrome re-parents elements: quote only
+  assert.equal(textEditable(h1, ix), false)
+  assert.equal(textEditable(p, ix), false)
+})
+
+test('the nesting guard follows the browser: elements above depth 512 stay editable', async () => {
+  const { textEditable } = await import('../html-core/index.mjs')
+  // html=1, body=2, so the p sits at depth 3 + n
+  const ok = indexElements(`<body>${nest('div', 500, '<p>a <b>b</b></p>')}</body>`)
+  assert.equal(textEditable(ok.list.find((e) => e.tag === 'p'), ok), true)
+  // the <b> child would be at depth 512: from there on Chrome attaches deeper
+  // descendants to it instead of where they were written
+  const deep = indexElements(`<body>${nest('div', 508, '<p>a <b>b</b></p>')}</body>`)
+  assert.equal(textEditable(deep.list.find((e) => e.tag === 'p'), deep), false)
+})

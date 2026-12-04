@@ -1,0 +1,32 @@
+// scripts/corpus.mjs over generated pages that stress the parser: very deep
+// nesting, parser-made copies, template content, root-relative URLs.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const CORPUS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'corpus.mjs')
+
+async function runCorpus(files) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'righthtml-corpus-'))
+  try {
+    for (const [name, text] of Object.entries(files)) await fs.writeFile(path.join(dir, name), text)
+    try {
+      return { code: 0, out: execFileSync(process.execPath, [CORPUS, dir], { encoding: 'utf8' }) }
+    } catch (e) {
+      return { code: e.status, out: `${e.stdout}${e.stderr}` }
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+}
+
+test('the corpus check handles a page nested 7,500 levels deep', async () => {
+  const n = 7500
+  const r = await runCorpus({ 'deep.html': `<!doctype html><body>${'<div>'.repeat(n)}<p>x</p>${'</div>'.repeat(n)}</body>` })
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /files 1, failed 0/)
+})

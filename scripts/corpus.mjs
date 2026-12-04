@@ -37,25 +37,29 @@ const rand = (n) => {
 
 const kids = (n) => (n.tagName === 'template' && n.content ? n.content.childNodes : n.childNodes) || []
 
-// Compare two parse trees, ignoring LOC_ATTR on the instrumented one.
-function sameTree(a, b, where = 'doc') {
-  if (a.nodeName !== b.nodeName) return `${where}: ${a.nodeName} vs ${b.nodeName}`
-  if (a.nodeName === '#text' || a.nodeName === '#comment') {
-    const va = a.value ?? a.data
-    const vb = b.value ?? b.data
-    return va === vb ? null : `${where}: text differs`
-  }
-  if (a.attrs) {
-    const fa = a.attrs.map((x) => `${x.name}=${x.value}`).join('\u0001')
-    const fb = b.attrs.filter((x) => x.name !== LOC_ATTR).map((x) => `${x.name}=${x.value}`).join('\u0001')
-    if (fa !== fb) return `${where}<${a.tagName}>: attrs differ`
-  }
-  const ka = kids(a)
-  const kb = kids(b)
-  if (ka.length !== kb.length) return `${where}<${a.tagName}>: ${ka.length} vs ${kb.length} children`
-  for (let i = 0; i < ka.length; i++) {
-    const r = sameTree(ka[i], kb[i], `${where}/${a.tagName || a.nodeName}[${i}]`)
-    if (r) return r
+// Compare two parse trees, ignoring LOC_ATTR on the instrumented one. An
+// explicit stack: real pages nest deeper than the call stack allows.
+function sameTree(rootA, rootB) {
+  const stack = [[rootA, rootB, 'doc']]
+  while (stack.length) {
+    const [a, b, where] = stack.pop()
+    if (a.nodeName !== b.nodeName) return `${where}: ${a.nodeName} vs ${b.nodeName}`
+    if (a.nodeName === '#text' || a.nodeName === '#comment') {
+      const va = a.value ?? a.data
+      const vb = b.value ?? b.data
+      if (va !== vb) return `${where}: text differs`
+      continue
+    }
+    if (a.attrs) {
+      const fa = a.attrs.map((x) => `${x.name}=${x.value}`).join('\u0001')
+      const fb = b.attrs.filter((x) => x.name !== LOC_ATTR).map((x) => `${x.name}=${x.value}`).join('\u0001')
+      if (fa !== fb) return `${where}<${a.tagName}>: attrs differ`
+    }
+    const ka = kids(a)
+    const kb = kids(b)
+    if (ka.length !== kb.length) return `${where}<${a.tagName}>: ${ka.length} vs ${kb.length} children`
+    // reversed, so the first difference in document order is the one reported
+    for (let i = ka.length - 1; i >= 0; i--) stack.push([ka[i], kb[i], `${where}/${a.tagName || a.nodeName}[${i}]`])
   }
   return null
 }
