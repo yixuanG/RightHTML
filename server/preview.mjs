@@ -18,6 +18,11 @@
 // navigated to (a link followed in interact mode) is served without: it cannot
 // talk to the editor, so nothing in it is selected or edited by location.
 //
+// With ?__rhns=1 the page is served with its scripts blocked: a per-response
+// nonce in the CSP that only the runtime tag carries, and no meta refresh. The
+// editor asks for this for pages that run no code of their own (it reads that
+// from its own copy of the text) and when the person blocks a page's scripts.
+//
 // The editor reads the file through /api/file and the preview reads it again
 // from disk: a write in between would give the page other locations than the
 // editor's text. The runtime tag names the revision actually served
@@ -94,7 +99,19 @@ const PAGE_CSP = [
   `connect-src 'self' ${LOCAL} ws://127.0.0.1:* ws://localhost:* https: wss: data: blob:`,
   "form-action 'none'",
 ].join('; ')
+// Scripts blocked (the editor asks for this with ?__rhns=1, for a page that runs
+// no code of its own, or when the person blocks a page's scripts): only the
+// runtime tag carries this response's nonce, so nothing else in the page runs,
+// no event handler, javascript: URL or plugin either. The runtime then is the
+// only code in the page's realm, and no page script can post its messages.
+const noScriptCsp = (nonce) =>
+  [nonce ? `script-src 'nonce-${nonce}'` : "script-src 'none'", "script-src-attr 'none'", "object-src 'none'"].join('; ')
+// The value of __rh: the editor's random id for this load, echoed on the runtime
+// tag (data-rh-load) and in every runtime message, so a document the preview
+// was sent to without it cannot pass for the one the editor loaded.
 export const TOP_MARK = '__rh'
+export const NOSCRIPT_MARK = '__rhns'
+const LOAD_ID = /^[A-Za-z0-9_-]{1,64}$/
 // the revision the URL was made for (the hash /api/file returned); informational,
 // and it makes each revision's URL distinct
 export const REV_MARK = '__rhrev'
@@ -143,8 +160,9 @@ export async function previewRoot(real) {
 }
 
 const escapeAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-export const runtimeTag = (root = '', rev = '') =>
-  `<script src="/${preview.cap}/__rh/runtime.js" data-rh-runtime${root ? ` data-rh-root="${escapeAttr(root)}"` : ''}${rev ? ` data-rh-rev="${escapeAttr(rev)}"` : ''}></script>`
+const attr = (name, v) => (v ? ` ${name}="${escapeAttr(v)}"` : '')
+export const runtimeTag = (root = '', rev = '', { load = '', nonce = '' } = {}) =>
+  `<script src="/${preview.cap}/__rh/runtime.js"${attr('nonce', nonce)} data-rh-runtime${attr('data-rh-root', root)}${attr('data-rh-rev', rev)}${attr('data-rh-load', load)}${nonce ? ' data-rh-noscript' : ''}></script>`
 
 function reply(res, status, body, headers = {}) {
   res.writeHead(status, {
@@ -207,14 +225,19 @@ export async function handlePreview(req, res) {
     const source = info.content
     const root = await previewRoot(real)
     const top = url.searchParams.has(TOP_MARK)
-    const inject = top ? runtimeTag(root, info.hash) : ''
+    const noScripts = url.searchParams.get(NOSCRIPT_MARK) === '1'
+    const nonce = noScripts && top ? crypto.randomBytes(18).toString('base64url') : ''
+    const load = url.searchParams.get(TOP_MARK)
+    const inject = top ? runtimeTag(root, info.hash, { load: LOAD_ID.test(load) ? load : '', nonce }) : ''
     let html
     try {
-      html = instrument(source, { inject, root })
+      html = instrument(source, { inject, root, noRefresh: noScripts })
     } catch {
+      // nothing carries a location then, so nothing in the page can be edited
       html = inject + source
     }
-    return reply(res, 200, html, { 'content-type': type, 'content-security-policy': top ? `${PAGE_CSP}; ${FRAME_ANCESTORS}` : PAGE_CSP })
+    const csp = [PAGE_CSP, noScripts && noScriptCsp(nonce), top && FRAME_ANCESTORS].filter(Boolean).join('; ')
+    return reply(res, 200, html, { 'content-type': type, 'content-security-policy': csp })
   }
   let buf = await fsp.readFile(real)
   if (ext === '.css' && st.size <= MAX_BYTES) {

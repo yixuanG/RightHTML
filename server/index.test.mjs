@@ -826,7 +826,7 @@ test('the file response names a preview URL on another port that serves the page
   assert.match(page.headers['content-security-policy'], /frame-ancestors/)
   assert.equal(page.headers['set-cookie'], undefined)
   assert.match(page.body, /<h1 data-rh-loc="\d+">Hi<\/h1>/)
-  assert.match(page.body, new RegExp(String.raw`<head data-rh-loc="\d+"><script src="\/[\w-]+\/__rh\/runtime\.js" data-rh-runtime data-rh-root="[^"]+" data-rh-rev="${r.body.hash}"><\/script>`))
+  assert.match(page.body, new RegExp(String.raw`<head data-rh-loc="\d+"><script src="\/[\w-]+\/__rh\/runtime\.js" data-rh-runtime data-rh-root="[^"]+" data-rh-rev="${r.body.hash}" data-rh-load="1"><\/script>`))
   const css = await previewGet(new URL('s.css', r.body.preview).href)
   assert.equal(css.status, 200)
   assert.equal(css.body, 'h1{color:red}')
@@ -969,4 +969,66 @@ test('the editor page frames only pages from this machine', async () => {
   const r = await fetch(`${B}/`)
   assert.equal(r.status, 200)
   assert.equal(r.headers.get('content-security-policy'), 'frame-src http://127.0.0.1:* http://localhost:*')
+})
+
+// ---------- no-script mode ----------
+const noScriptUrl = (url, load = 'L0ad-1_') => {
+  const u = new URL(url)
+  u.searchParams.set('__rh', load)
+  u.searchParams.set('__rhns', '1')
+  return u.href
+}
+const cspOf = (res) => Object.fromEntries((res.headers['content-security-policy'] || '').split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]))
+
+test('no-script mode: only the runtime tag carries the per-request nonce the CSP allows', async () => {
+  await fs.mkdir(path.join(dir, 'site'), { recursive: true })
+  await fs.writeFile(path.join(dir, 'site', 'ns.html'), '<!doctype html><html><head><script>window.x = 1</script></head><body><p onclick="go()">Hi</p></body></html>')
+  const r = await j('/api/file?path=site/ns.html')
+  const a = await previewGet(noScriptUrl(r.body.preview))
+  const b = await previewGet(noScriptUrl(r.body.preview))
+  assert.equal(a.status, 200)
+  const csp = cspOf(a)
+  const nonce = csp['script-src']?.[0]?.match(/^'nonce-([A-Za-z0-9_-]{16,})'$/)?.[1]
+  assert.ok(nonce, `script-src is a nonce: ${a.headers['content-security-policy']}`)
+  assert.deepEqual(csp['script-src'], [`'nonce-${nonce}'`])
+  assert.deepEqual(csp['script-src-attr'], ["'none'"])
+  assert.deepEqual(csp['object-src'], ["'none'"])
+  // the usual directives stay
+  assert.deepEqual(csp['form-action'], ["'none'"])
+  assert.ok(csp['default-src'].includes('https:'))
+  assert.ok('frame-ancestors' in csp)
+  // a fresh nonce per response
+  assert.notEqual(cspOf(b)['script-src'][0], csp['script-src'][0])
+  // only the runtime carries it; the page's own script does not
+  const tags = [...a.body.matchAll(/<script\b[^>]*>/g)].map((m) => m[0])
+  assert.equal(tags.filter((t) => t.includes(`nonce="${nonce}"`)).length, 1)
+  assert.match(tags.find((t) => t.includes('nonce=')), /data-rh-runtime/)
+  assert.match(tags.find((t) => t.includes('nonce=')), /data-rh-noscript/)
+  assert.doesNotMatch(a.body.replace(/<script [^>]*data-rh-runtime[^>]*>/, ''), /nonce/)
+})
+
+test('no-script mode neutralizes a meta refresh; scripts-on pages keep theirs and get no script-src', async () => {
+  await fs.writeFile(path.join(dir, 'site', 'refresh.html'), '<!doctype html><html><head><meta http-equiv="refresh" content="0;url=other.html?__rh=1"></head><body><p>x</p></body></html>')
+  const r = await j('/api/file?path=site/refresh.html')
+  const off = await previewGet(noScriptUrl(r.body.preview))
+  assert.match(off.body, /<meta http-equiv="x-rh-refresh"/)
+  const on = await previewGet(topUrl(r.body.preview))
+  assert.match(on.body, /<meta http-equiv="refresh"/)
+  assert.equal('script-src' in cspOf(on), false)
+  assert.doesNotMatch(on.body, /nonce=|data-rh-noscript/)
+  // a nested page asked for without scripts gets none, and no runtime
+  const nested = new URL(r.body.preview)
+  nested.searchParams.set('__rhns', '1')
+  const page = await previewGet(nested.href)
+  assert.deepEqual(cspOf(page)['script-src'], ["'none'"])
+  assert.doesNotMatch(page.body, /data-rh-runtime/)
+})
+
+test('the runtime tag echoes the load id from the URL, and only a well-formed one', async () => {
+  const r = await j('/api/file?path=site/page.html')
+  const tag = async (load) => (await previewGet(topUrl(r.body.preview).replace(/__rh=1/, `__rh=${encodeURIComponent(load)}`))).body.match(/<script [^>]*data-rh-runtime[^>]*>/)[0]
+  assert.match(await tag('Ab-9_xyz'), / data-rh-load="Ab-9_xyz"/)
+  assert.doesNotMatch(await tag('"><b>x'), /data-rh-load/)
+  assert.doesNotMatch(await tag('x'.repeat(200)), /data-rh-load/)
+  assert.match((await previewGet(noScriptUrl(r.body.preview, 'nsLoad'))).body, / data-rh-load="nsLoad"/)
 })
