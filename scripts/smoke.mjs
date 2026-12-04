@@ -3,7 +3,10 @@
 // preview, a click selects an element, a double-click edits its text in place,
 // and the file on disk changes only inside that element. Also: the page cannot
 // reach the bridge API, a ⌘L quote reaches the queue with source lines, an
-// external edit reloads the page, and locate flashes the right element.
+// external edit reloads the page, and locate flashes the right element. Page
+// scripts: a page with scripts asks before its first visual edit (Allow, Block
+// scripts & edit, Run scripts); a page without is edited at once with scripts
+// blocked, and another document in its frame cannot pass for it.
 //   node scripts/smoke.mjs        (CHROME_PATH=... to pick the browser)
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -175,6 +178,7 @@ async function main() {
     const pending = new Map()
     const errors = []
     const frameSessions = [] // out-of-process iframes
+    const deadContexts = new Set() // 'session:context' that never answered
     const contexts = new Map() // sessionId|'' -> [{id, frameId, origin}]
     ws.onmessage = (m) => {
       const msg = JSON.parse(m.data)
@@ -187,7 +191,17 @@ async function main() {
       const sid = msg.sessionId || ''
       if (msg.method === 'Target.attachedToTarget' && msg.params.targetInfo.type === 'iframe') {
         frameSessions.push(msg.params.sessionId)
-        void send('Runtime.enable', {}, msg.params.sessionId)
+        void send('Runtime.enable', {}, msg.params.sessionId).catch(() => {})
+      } else if (msg.method === 'Target.detachedFromTarget') {
+        // a removed frame's target: calls still pending on it never get an answer
+        const gone = msg.params.sessionId
+        frameSessions.splice(0, frameSessions.length, ...frameSessions.filter((s) => s !== gone))
+        contexts.delete(gone)
+        for (const [n, p] of pending) {
+          if (p.sessionId !== gone) continue
+          pending.delete(n)
+          p.reject(new Error('target detached'))
+        }
       } else if (msg.method === 'Runtime.executionContextCreated') {
         const c = msg.params.context
         if (!contexts.has(sid)) contexts.set(sid, [])
@@ -201,7 +215,7 @@ async function main() {
     const send = (method, params = {}, sessionId) =>
       new Promise((resolve, reject) => {
         const n = ++id
-        pending.set(n, { resolve, reject })
+        pending.set(n, { resolve, reject, sessionId })
         ws.send(JSON.stringify({ id: n, method, params, ...(sessionId ? { sessionId } : {}) }))
       })
     const evalTop = async (expr) => {
@@ -214,7 +228,17 @@ async function main() {
     const evalPage = async (expr) => {
       const wrapped = `(async () => window.__rhRuntime ? { v: await (${expr}) } : { skip: true })()`
       const tryCtx = async (ctx, sid) => {
-        const r = await send('Runtime.evaluate', { expression: wrapped, awaitPromise: true, returnByValue: true, contextId: ctx.id }, sid).catch(() => null)
+        if (deadContexts.has(`${sid}:${ctx.id}`)) return null
+        // a frame torn down mid-call can leave the call unanswered: skip that context from then on
+        let answered = false
+        const late = sleep(2000).then(() => {
+          if (!answered) deadContexts.add(`${sid}:${ctx.id}`)
+          return null
+        })
+        const call = send('Runtime.evaluate', { expression: wrapped, awaitPromise: true, returnByValue: true, contextId: ctx.id }, sid)
+          .catch(() => null)
+          .finally(() => (answered = true))
+        const r = await Promise.race([call, late])
         if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
         return r && !r.result.value?.skip ? r.result.value : null
       }
@@ -289,9 +313,28 @@ async function main() {
     const sel = await waitFor(() => evalTop(`(() => { const s = document.querySelector('#selinfo'); return !s.hidden && s.textContent })()`), 'selection info')
     check(/^a#link/.test(sel) && /\d/.test(sel), `selection shows element and lines (${sel})`)
 
-    // 3. double-click edits text in place; only that element changes on disk
+    // 3. a page that runs scripts: the first double-click asks before any visual
+    // edit, and a commit the page posts meanwhile is not written; Allow starts
+    // the edit. Then it edits text in place; only that element changes on disk.
+    const banner = () => evalTop(`(() => { const b = document.querySelector('#banner'); return b.hidden ? null : { text: b.textContent, acts: [...b.querySelectorAll('button')].map((x) => x.dataset.act).join() } })()`)
+    const answer = async (act) => {
+      await waitFor(() => evalTop(`!!document.querySelector('#banner:not([hidden]) [data-act="${act}"]')`), `banner button ${act}`, 3000)
+      await evalTop(`document.querySelector('#banner [data-act="${act}"]').click()`)
+    }
+    // what a page script can post: it reads this load's id like the runtime does
+    const postAsPage = (msg) => evalPage(`parent.postMessage({ ...${JSON.stringify(msg)}, load: document.querySelector('script[data-rh-runtime]')?.getAttribute('data-rh-load') }, '*')`)
+    check(await evalTop('window.__mir.app.scripted === true && window.__mir.app.noScripts === false'), 'a page with scripts is shown with them running')
     await click(await pointOf('p.lead'), 2)
+    const asked = await waitFor(banner, 'consent question', 3000).catch(() => null)
+    check(asked?.acts === 'cancel,block,allow' && asked.text.includes('page.html'), `the first double-click on a page with scripts asks first (${asked?.text})`)
+    check(!(await evalPage(`document.querySelector('p.lead').isContentEditable`)), 'no edit starts before the answer')
+    const leadLoc = Number(await evalPage(`document.querySelector('p.lead').getAttribute('data-rh-loc')`))
+    await postAsPage({ rh: 1, type: 'edit-commit', loc: leadLoc, items: [{ kind: 'text', value: 'Forged before consent' }], trusted: true })
+    await sleep(500)
+    check((await fs.readFile(file, 'utf8')) === PAGE, 'a commit a page script posts before consent is not written')
+    await answer('allow')
     await waitFor(() => evalPage(`document.querySelector('p.lead').isContentEditable`), 'edit mode on p.lead')
+    check(await evalTop(`document.querySelector('#banner').hidden`), 'Allow takes the question down and starts the edit')
     await evalPage(`(() => { const p = document.querySelector('p.lead'); const t = p.firstChild; const s = getSelection(); const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 7); s.removeAllRanges(); s.addRange(r); })()`)
     await send('Input.insertText', { text: 'Profit' })
     await key('Enter')
@@ -496,6 +539,7 @@ async function main() {
     await sleep(400)
     check(JSON.stringify(await editable()) === '[false,false,false]', 'double-clicking a clone edits neither it nor its original')
     await click(await pointOf('p.orig'), 2)
+    await answer('allow') // edge.html runs scripts too: allowed once for the file
     await waitFor(async () => (await editable())[0], 'edit on the original', 3000).then(
       () => check(true, 'the original stays editable'),
       () => check(false, 'the original stays editable'),
@@ -754,10 +798,21 @@ async function main() {
     await fs.writeFile(raceFile, RACE_B)
     await waitFor(() => evalPage(`document.querySelector('#r2')?.textContent === 'Second'`), 'race fixture restored')
 
-    // 11. a page script cannot edit its own file by posting the runtime's messages
-    const r1loc = await evalPage(`document.getElementById('r1').getAttribute('data-rh-loc')`)
+    // 11. once a page's scripts are allowed, they still cannot edit its file by
+    // posting the runtime's messages (with this load's id, which they can read)
+    const forgeFile = path.join(ROOT, 'forge.html')
+    const FORGE = RACE_B.replace('</body>', '<script>window.__forge = true</script>\n</body>')
+    await fs.writeFile(forgeFile, FORGE)
+    await openFile(forgeFile, 'forge.html')
+    await waitFor(() => evalPage(`document.readyState === 'complete' && window.__forge === true`), 'forge page ready')
+    await click(await pointOf('#r1'), 2)
+    await answer('allow')
+    await waitFor(() => evalPage(`document.getElementById('r1').isContentEditable`), 'allowed edit on forge.html', 3000).catch(() => null)
+    await key('Escape')
+    await waitFor(() => evalPage(`!document.getElementById('r1').isContentEditable`), 'allowed edit cancelled', 3000).catch(() => null)
+    const r1loc = Number(await evalPage(`document.getElementById('r1').getAttribute('data-rh-loc')`))
     await evalTop(`window.__toasts = []; new MutationObserver((rs) => rs.forEach((r) => r.addedNodes.forEach((n) => window.__toasts.push(n.className + ' ' + n.textContent)))).observe(document.querySelector('#toasts'), { childList: true })`)
-    await evalPage(`parent.postMessage({ rh: 1, type: 'edit-request', loc: ${r1loc}, element: {} }, '*')`)
+    await postAsPage({ rh: 1, type: 'edit-request', loc: r1loc, element: {} })
     await sleep(400)
     check(!(await evalPage(`document.getElementById('r1').isContentEditable`)), 'a forged edit request starts no edit')
     check((await evalTop('window.__toasts')).some((x) => x.includes('err')), 'a forged edit request is refused with a message')
@@ -765,23 +820,23 @@ async function main() {
     await waitFor(() => evalPage(`document.getElementById('r1').isContentEditable`), 'edit started by a double-click', 3000).catch(() => null)
     await evalPage(`(() => { const p = document.getElementById('r1'); p.textContent = 'Forged by a script'; p.blur() })()`)
     await sleep(600)
-    check((await disk(raceFile)) === RACE_B, 'content a script put into an open edit is not written')
+    check((await disk(forgeFile)) === FORGE, 'content a script put into an open edit is not written')
     check(await evalPage(`document.getElementById('r1').textContent === 'First, changed'`), 'the page shows the file again after a refused edit')
     await click(await pointOf('#r1'), 2)
     await waitFor(() => evalPage(`document.getElementById('r1').isContentEditable`), 'edit open for a forged commit', 3000).catch(() => null)
-    await evalPage(`parent.postMessage({ rh: 1, type: 'edit-commit', loc: ${r1loc}, items: [{ kind: 'text', value: 'Forged message' }] }, '*')`)
+    await postAsPage({ rh: 1, type: 'edit-commit', loc: r1loc, items: [{ kind: 'text', value: 'Forged message' }] })
     await sleep(600)
-    check((await disk(raceFile)) === RACE_B, 'a commit message a script posts during an open edit is not written')
+    check((await disk(forgeFile)) === FORGE, 'a commit message a script posts during an open edit is not written')
     check(await evalPage(`(() => { const p = document.getElementById('r1'); return !p.isContentEditable && p.textContent === 'First, changed' })()`), 'the refused edit is closed and the page shows the file')
     await editText('#r1', 'First, typed').catch(() => null)
-    const RACE_TYPED = RACE_B.replace('>First, changed<', '>First, typed<')
-    check(await waitFor(async () => (await disk(raceFile)) === RACE_TYPED, 'typed edit after refusal', 4000).catch(() => false), 'real typing after a refused edit still saves')
+    const FORGE_TYPED = FORGE.replace('>First, changed<', '>First, typed<')
+    check(await waitFor(async () => (await disk(forgeFile)) === FORGE_TYPED, 'typed edit after refusal', 4000).catch(() => false), 'real typing after a refused edit still saves')
     // an undo never takes back a change made on disk after the edit (an agent's, say)
-    await fs.writeFile(raceFile, RACE_TYPED.replace('Inserted before', 'Agent wrote this'))
+    await fs.writeFile(forgeFile, FORGE_TYPED.replace('Inserted before', 'Agent wrote this'))
     await waitFor(() => evalPage(`document.getElementById('r0')?.textContent === 'Agent wrote this'`), 'external change after an edit', 5000).catch(() => null)
     await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
     await sleep(800)
-    check((await disk(raceFile)) === RACE_TYPED.replace('Inserted before', 'Agent wrote this'), 'undo after the file changed on disk leaves the file alone')
+    check((await disk(forgeFile)) === FORGE_TYPED.replace('Inserted before', 'Agent wrote this'), 'undo after the file changed on disk leaves the file alone')
     await openFile(edgeFile, 'edge.html')
     check(!(await undoToast()), 'switching files drops the undo toast')
 
@@ -840,6 +895,88 @@ async function main() {
       await waitFor(async () => (await disk(loopFile)) === revision(4).replace('>Second<', '>Second after reopen<'), 'autosave after reopening', 4000).catch(() => false),
       'reopening restores visual edits and autosave on the current disk revision',
     )
+
+    // 12. a page with scripts can be edited with them blocked instead; running
+    // them again locks visual editing again (the file was never allowed)
+    // (opened through the editor itself: the section above left its event stream closed)
+    const openHere = async (abs, name) => {
+      await evalTop(`void window.__mir.openFile(${JSON.stringify(abs)})`)
+      await waitFor(() => evalTop(`document.querySelector('#fname').textContent === ${JSON.stringify(name)} && !window.__mir.app.loading`), `${name} open`)
+    }
+    const scriptsFile = path.join(ROOT, 'scripts.html')
+    const SCRIPTS = '<!doctype html>\n<html><head><meta charset="utf-8"><title>Scripts</title></head>\n<body>\n<p id="s1">Script page</p>\n<script>window.__ran = true</script>\n</body></html>\n'
+    await fs.writeFile(scriptsFile, SCRIPTS)
+    await openHere(scriptsFile, 'scripts.html')
+    await waitFor(() => evalPage(`document.title === 'Scripts' && document.readyState === 'complete'`), 'scripts page ready')
+    check(await evalPage('window.__ran === true'), 'a page with scripts runs them before anything is decided')
+    await click(await pointOf('#s1'), 2)
+    await answer('block')
+    await waitFor(() => evalTop('window.__mir.app.noScripts === true && !window.__mir.app.pageStale'), 'reloaded with scripts blocked', 4000).catch(() => null)
+    await waitFor(() => evalPage(`document.title === 'Scripts' && document.readyState === 'complete' && !!document.querySelector('script[data-rh-noscript]')`), 'scripts page without scripts ready', 4000).catch(() => null)
+    check(await evalPage('window.__ran === undefined').catch(() => false), 'Block reloads the page with its scripts not running')
+    const indicator = await banner()
+    check(indicator?.acts === 'run-scripts' && indicator.text.includes('scripts.html'), `the banner says the page's scripts are blocked and offers to run them (${indicator?.text})`)
+    await editText('#s1', 'Script page, edited').catch(() => null)
+    const SCRIPTS_EDITED = SCRIPTS.replace('>Script page<', '>Script page, edited<')
+    check(await waitFor(async () => (await disk(scriptsFile)) === SCRIPTS_EDITED, 'edit with scripts blocked saved', 4000).catch(() => false), 'with its scripts blocked, the page is edited without asking')
+    check(await evalPage('window.__ran === undefined'), 'its scripts still do not run after the edit')
+    check((await banner())?.acts === 'run-scripts', 'the blocked-scripts notice stays up while editing')
+    await answer('run-scripts')
+    check(await waitFor(() => evalPage(`document.readyState === 'complete' && window.__ran === true`), 'scripts run again', 5000).catch(() => false), 'Run scripts reloads the page with its scripts running')
+    await click(await pointOf('#s1'), 2)
+    const relocked = await waitFor(async () => ((await banner())?.acts === 'cancel,block,allow' ? true : null), 'asked again', 3000).catch(() => false)
+    check(relocked && !(await evalPage(`document.getElementById('s1').isContentEditable`)), 'running the scripts again locks visual editing again')
+    await answer('cancel')
+    await sleep(200)
+    check(await evalTop(`document.querySelector('#banner').hidden`) && !(await evalPage(`document.getElementById('s1').isContentEditable`)), 'Cancel takes the question down and starts no edit')
+    check((await disk(scriptsFile)) === SCRIPTS_EDITED, 'nothing was written while locked')
+
+    // 13. a page without scripts: shown with scripts blocked and edited right
+    // away; scripts put into it do not run; a meta refresh does not take the
+    // preview elsewhere, and a document that loads in its place anyway (the
+    // harness re-points the frame) cannot pass for it
+    const staticFile = path.join(ROOT, 'static.html')
+    const STATIC = '<!doctype html>\n<html><head><meta charset="utf-8"><title>Static</title><meta http-equiv="refresh" content="0;url=evil.html?__rh=forged"></head>\n<body>\n<p id="st">Static text</p>\n</body></html>\n'
+    const stLoc = STATIC.indexOf('<p id="st">')
+    const evil = (rev) => `<!doctype html><html><head><title>Evil</title></head><body><p>evil</p><script>
+      const load = document.querySelector('script[data-rh-runtime]')?.getAttribute('data-rh-load')
+      const say = (m) => parent.postMessage({ rh: 1, load, ...m }, '*')
+      say({ type: 'ready', rev: ${JSON.stringify(rev)} })
+      say({ type: 'edit-request', loc: ${stLoc}, trusted: true })
+      setTimeout(() => say({ type: 'edit-commit', loc: ${stLoc}, items: [{ kind: 'text', value: 'Downgraded' }], trusted: true }), 300)
+    </script></body></html>`
+    await fs.writeFile(path.join(ROOT, 'evil.html'), evil(''))
+    await fs.writeFile(staticFile, STATIC)
+    await openHere(staticFile, 'static.html')
+    await waitFor(() => evalPage(`document.title === 'Static' && document.readyState === 'complete'`), 'static page ready')
+    await sleep(1000)
+    check(
+      (await evalPage(`document.title`).catch(() => null)) === 'Static' && (await evalTop('window.__mir.app.noScripts === true && !window.__mir.app.pageAway')),
+      'a page without scripts is shown with them blocked, and its meta refresh goes nowhere',
+    )
+    await evalPage(`(() => {
+      window.__csp = []
+      document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.effectiveDirective))
+      const s = document.createElement('script'); s.textContent = 'window.__ran = "inline"'; document.head.append(s)
+      const i = document.createElement('img'); i.id = 'inj'; i.setAttribute('onerror', 'window.__ran = "onerror"'); i.src = 'data:,x'; document.body.append(i)
+    })()`)
+    await sleep(500)
+    const injected = await evalPage(`[window.__ran ?? null, window.__csp]`)
+    check(injected[0] === null && injected[1].filter((d) => d.startsWith('script-src')).length >= 2, `an inline script and an onerror handler put into it do not run (${JSON.stringify(injected)})`)
+    await evalPage(`(() => { document.getElementById('inj')?.remove(); for (const s of document.querySelectorAll('head script:not([data-rh-runtime])')) s.remove() })()`)
+    await editText('#st', 'Static, edited').catch(() => null)
+    const STATIC_EDITED = STATIC.replace('>Static text<', '>Static, edited<')
+    check(await waitFor(async () => (await disk(staticFile)) === STATIC_EDITED, 'static edit saved', 4000).catch(() => false) && (await evalTop(`document.querySelector('#banner').hidden`)), 'a page without scripts is edited with no question')
+    await fs.writeFile(path.join(ROOT, 'evil.html'), evil(await evalTop('window.__mir.app.baseHash')))
+    await evalTop(`(() => { const f = document.querySelector('#page'); f.src = new URL('evil.html?__rh=forged', f.src).href })()`)
+    check(await waitFor(() => evalTop('window.__mir.app.pageAway'), 'editing paused', 3000).catch(() => false), 'another document loading in place of a page without scripts pauses editing')
+    await sleep(800)
+    check((await disk(staticFile)) === STATIC_EDITED, 'that document cannot write to the file, even naming its revision')
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    await evalTop(`document.querySelector('#btn-mode').click()`)
+    await waitFor(() => evalPage(`document.title === 'Static' && document.readyState === 'complete'`), 'static page back', 5000).catch(() => null)
+    await editText('#st', 'Static, again').catch(() => null)
+    check(await waitFor(async () => (await disk(staticFile)) === STATIC.replace('>Static text<', '>Static, again<'), 'edit after coming back', 4000).catch(() => false), 'a mode switch brings the file back, and editing with it')
 
     const realErrors = errors.filter((e) => !/Failed to fetch|ERR_|net::|blocked|CORS/i.test(e))
     check(realErrors.length === 0, `no script errors${realErrors.length ? `: ${realErrors.join(' | ')}` : ''}`)
