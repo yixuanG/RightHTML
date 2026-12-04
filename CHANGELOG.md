@@ -53,11 +53,9 @@ First release. RightHTML is forked from [RightMD](https://github.com/yixuanG/Rig
   page does not save first. Forwarded shortcuts and unprompted quotes count
   only while the page holds the focus. **Block scripts & edit** and **Run
   scripts** save before reloading.
-- Writes are bound to the loaded document, not to the load id (which is in the
-  preview URL and markup). The runtime hands the editor a `MessageChannel` of
-  its own with `ready`, made before any page script runs. Edits and forwarded
-  keys are taken only on that channel. A document that takes the frame's place
-  cannot write, even knowing the id.
+- The runtime opens a `MessageChannel` at startup. Revision reports, edits
+  and forwarded keys must arrive on that channel. In scripts-blocked mode
+  another document in the frame cannot reconnect using the public load id.
 - Every visual edit shows "Edited `<tag>` · Undo" for 8 seconds; undo restores the
   text from before the edit and saves it. The last 10 visual edits of a file can
   be stepped back.

@@ -92,9 +92,9 @@ export function createEditor(ctx) {
     btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
   // The document itself does: the runtime makes a MessageChannel before any page
-  // script runs and hands one end over with 'ready'. Only messages on that
+  // script runs and hands one end over with 'connect'. Only messages on that
   // channel ("bound") may lead to a write: edits, ⌘S and the other forwarded
-  // keys. With scripts blocked only the first 'ready' of a load is taken, so a
+  // keys. With scripts blocked only the first connection of a load is taken, so a
   // document the frame is sent to later cannot have the channel, even knowing
   // the id. With scripts running, page scripts could use the channel too, which
   // is why writes there also need the person's Allow. The channel is dropped on
@@ -108,7 +108,6 @@ export function createEditor(ctx) {
     port = null
   }
   function takePort(p) {
-    dropPort()
     port = p
     p.onmessage = (ev) => port === p && receive(ev.data, true)
   }
@@ -132,11 +131,13 @@ export function createEditor(ctx) {
   // and editing waits until the file's page is back.
   let loads = 0
   let readies = 0
+  let connected = false
   function load(url) {
     dropPort()
     frameReady = false
     app.pageAway = false
     loads = readies = 0
+    connected = false
     queue = queue.filter(({ msg }) => usesLocation(msg))
     const text = app.text ?? ''
     app.scripted = hasScripts(text, indexFor(text).index.doc)
@@ -153,8 +154,8 @@ export function createEditor(ctx) {
     if (noScripts) u.searchParams.set('__rhns', '1')
     f.src = u.href
     f.addEventListener('load', () => {
-      const n = ++loads
       if (frame !== f) return
+      const n = ++loads
       // with scripts blocked the page cannot reload or leave by itself: a second
       // document is not the file's page, whatever it says
       if (noScripts && n > 1) return leave()
@@ -464,29 +465,35 @@ export function createEditor(ctx) {
     toast(t('save.outsidePage'))
   }
 
-  // Messages from the frame's window: 'ready' (which hands over the document's
-  // channel), and from page scripts or another document in the frame anything
-  // else. The runtime sends the rest on its channel.
+  // The window carries the connection only. In particular, a revision message
+  // can realign and save, so it must arrive on the current document's port.
   function onMessage(ev) {
     if (!frame || ev.source !== frame.contentWindow) return
-    receive(ev.data, false, ev.ports)
+    const m = ev.data
+    if (!m || m.rh !== 1 || m.load !== loadId) return
+    if (m.type === 'connect' && ev.ports.length === 1) {
+      const p = ev.ports[0]
+      if (noScripts && (connected || app.pageAway || loads > 1)) {
+        p.close()
+        leave()
+        return
+      }
+      if (port) leave()
+      connected = true
+      takePort(p)
+    } else if (m.type === 'edit-request' || m.type === 'edit-commit') {
+      receive(m, false)
+    }
   }
 
-  // bound: the message came on this document's channel (see takePort)
-  function receive(m, bound, ports = []) {
-    if (!m || m.rh !== 1) return
-    // every runtime message names this load; another document in the frame cannot
-    if (m.load !== loadId) {
-      if (noScripts || m.type === 'ready') leave()
-      return
-    }
+  function receive(m, bound) {
+    if (!m || m.rh !== 1 || m.load !== loadId) return
     switch (m.type) {
       case 'leaving':
-        // the page goes (pagehide): its channel goes with it
-        if (noScripts) leave()
-        else if (bound) dropPort()
+        if (bound) leave()
         break
       case 'ready': {
+        if (!bound) break
         // with scripts blocked the file's page says 'ready' once
         if (noScripts && readies > 0) {
           leave()
@@ -495,8 +502,6 @@ export function createEditor(ctx) {
         readies++
         app.pageAway = false
         frameReady = true
-        // the channel of the document that said it (a new one after the page reloads itself)
-        if (ports[0]) takePort(ports[0])
         const inStep = checkRevision(m.rev)
         send('mode', { mode: app.mode })
         // A queued offset belongs to the source it was computed against.
@@ -602,7 +607,7 @@ export function createEditor(ctx) {
       case 'key':
         // a shortcut the runtime forwards on this document's channel, while the
         // page has the focus: a script cannot send one while the person is elsewhere
-        if (!bound || !pressedInPage()) break
+        if (!bound || !frameReady || !pressedInPage()) break
         if (m.key === 's') saveFromPage()
         else if (m.key === 'p') ctx.picker.open()
         else if (m.key === 'e' && !app.pageAway) setMode(app.mode === 'edit' ? 'interact' : 'edit')

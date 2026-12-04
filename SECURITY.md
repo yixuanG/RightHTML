@@ -155,20 +155,18 @@ running its scripts. They are treated as untrusted:
     to send the frame to another document whose scripts run and post as the
     runtime. Each load gets a random id from the editor (`__rh=<id>`); the
     preview echoes it on the runtime tag (`data-rh-load`), the runtime puts it in
-    every message, and the editor drops messages with another id (a `ready`
-    with another id pauses editing). The id only correlates messages with the
-    load and is no secret: it is in the preview markup and URL, so a document
-    the frame is sent to may know it. The preview sends a default
+    every message, and the editor drops messages with another id. The id is
+    public and correlates messages with the load. It is in the preview markup
+    and URL, so a later document may know it. The preview sends a default
     `Referrer-Policy: no-referrer`, which page markup can override for its own
     requests.
   - **Writes are bound to the loaded document.** The runtime makes a
-    `MessageChannel` before any page script runs and hands one end to the
-    editor with its `ready`; every other message goes on that channel. Edits
-    (`edit-request`, `edit-commit` and the rest) and forwarded shortcuts are
-    taken only on it; the same messages posted on the window are refused. With
-    scripts blocked the editor takes the channel from the first `ready` of the
-    load only, and pauses editing on a second `load` or `ready` or the
-    runtime's `pagehide`, dropping the channel. A document that takes the
+    `MessageChannel` at the start of the preview and transfers one end to the
+    editor with `connect`. The revision in `ready`, edits and forwarded
+    shortcuts go on that channel. With scripts blocked the editor accepts the
+    first connection for the load and pauses editing on another connection,
+    a second `load` or `ready`, or the runtime's `pagehide`, dropping the
+    channel. A document that takes the
     frame's place later cannot have the channel, whatever id it knows: its
     edits, `⌘S` and mode switches go nowhere, on the window or on a channel of
     its own. The preview gives `<meta http-equiv=refresh>` an inert value and
@@ -177,10 +175,13 @@ running its scripts. They are treated as untrusted:
     rests on the first document in a frame the editor just made being the one
     it loaded: no page holds a reference to that frame before then.
   - With scripts running, a page that reloads itself is a new document with a
-    channel of its own, which the editor takes with its `ready`; the previous
-    one is dropped on `pagehide`. Page scripts share the realm and can use the
-    channel too, so it is no barrier there: a locked page still writes
-    nothing, and after Allow its scripts may edit (see below).
+    channel of its own, which the editor takes with `connect`; the previous
+    one is dropped on `pagehide`. The shell accepts the replacement using
+    the iframe window and the public load id. It cannot establish that the
+    new document comes from the same file. Before Allow the write gate still
+    applies. After Allow a replacement in that frame can inherit the open
+    file's write authority, and scripts in the allowed page can use its own
+    channel (see below).
 - Once a page with scripts is allowed, two more checks stand in front of edits
   (they apply to every page):
   - **Real input.** The runtime marks an edit request `trusted` only when it

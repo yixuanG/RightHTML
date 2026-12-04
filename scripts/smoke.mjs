@@ -965,7 +965,7 @@ async function main() {
 
     // 12b. while a page with scripts is locked, nothing it sends makes the editor
     // write the text it holds: not a ⌘S, not a 'ready' for another revision (a
-    // realign saves first), not a mode switch after sending the preview "away",
+    // realign saves first), not a window-only mode switch,
     // not messages on a channel of its own, not a quote box it pops up. The draft
     // is typed in source mode with autosave off; the page keeps running meanwhile.
     await evalTop('window.__mir.app.autosave = false')
@@ -981,6 +981,9 @@ async function main() {
     await postAsPage({ rh: 1, type: 'key', key: 's' })
     await sleep(500)
     check(await notOnDisk('draft-1'), 'a ⌘S a page script posts does not save the editor’s unsaved text')
+    await postAsPage({ rh: 1, type: 'ready', rev: 'another-revision' })
+    await sleep(300)
+    check(await evalTop('!window.__mir.app.pageStale'), 'a window message cannot mark the preview revision stale')
     await postAsPage({ rh: 1, type: 'quote', quote: { kind: 'element', loc: SCRIPTS.indexOf('<p id="s1">'), exact: true, html: '<p id="s1">x</p>', text: 'x', rect: { left: 0, top: 0, width: 10, height: 10 } } })
     await sleep(300)
     check(await evalTop(`!document.querySelector('.qp')`), 'a page script cannot pop the quote box up while the person works outside the page')
@@ -1002,7 +1005,7 @@ async function main() {
     await evalPage(`parent.postMessage({ rh: 1, type: 'ready', load: 'elsewhere' }, '*')`)
     await postAsPage({ rh: 1, type: 'key', key: 'e' })
     await sleep(500)
-    check(await notOnDisk('draft-4'), 'a mode switch a page script asks for after sending the preview away does not save the editor’s text')
+    check(await notOnDisk('draft-4'), 'a mode switch requested on the window does not save the editor’s text')
     // leaving source mode is the person's own save; the page reloads, locked again
     await evalTop(`document.querySelector('#btn-source').click()`)
     check(await waitFor(async () => (await disk(scriptsFile)).includes('draft-4'), 'leaving source mode saves', 4000).catch(() => false), 'leaving source mode still saves the person’s text')

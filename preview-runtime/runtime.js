@@ -1,7 +1,7 @@
 // RightHTML preview runtime. Injected at the top of <head> of the page being
 // edited, inside a sandboxed iframe (opaque origin). It talks to the editor
-// shell through postMessage only, on a channel of this document's own (handed
-// over with 'ready'); the shell owns the source and decides every write. Page
+// shell through postMessage, on a channel of this document's own. The shell
+// owns the source and decides every write. Page
 // scripts share this realm and could forge messages, so the shell
 // treats them as requests about this one file, never as authority over others,
 // and takes an edit only when it reports real input (see "trusted input" below).
@@ -24,12 +24,11 @@
   const parentWin = window.parent
   if (!parentWin || parentWin === window) return
   // This document's channel to the shell, made before any page script runs. Its
-  // other end goes to the shell with 'ready'; everything else is sent on it. The
-  // shell takes edits, ⌘S and anything else that can lead to a write only on
-  // this channel: the load id is in the URL and the markup, so another document
-  // in this frame may know it, but it cannot have this document's channel.
+  // other end goes to the shell immediately. The shell takes the revision,
+  // edits and forwarded shortcuts on this channel.
   // (Page scripts share this realm; where they run, writes need Allow anyway.)
   const channel = new MessageChannel()
+  parentWin.postMessage({ rh: 1, type: 'connect', load: LOAD }, '*', [channel.port2])
   const post = (type, data = {}) => channel.port1.postMessage({ rh: 1, type, ...data, load: LOAD })
   addEventListener('pagehide', () => post('leaving'))
 
@@ -684,9 +683,7 @@
     { passive: true },
   )
 
-  // 'ready' is the one message on the window: it hands the shell this document's channel
-  const ready = () =>
-    parentWin.postMessage({ rh: 1, type: 'ready', title: document.title, y: scrollY, rev: REV, load: LOAD }, '*', [channel.port2])
+  const ready = () => post('ready', { rev: REV })
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready)
   else ready()
 })()

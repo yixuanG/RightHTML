@@ -150,20 +150,19 @@ URLs, `srcdoc`, plugins, SVG animations of links). It does this on every
   sets live until the editor page reloads.
 - **Load id**: each `load` makes a random id and sends it as `__rh=<id>`; the
   preview echoes it as `data-rh-load`, and the runtime adds `load` to every
-  message. The shell drops messages with another id (and pauses on such a
-  `ready`). The id correlates; it is in the URL and markup, so it proves
-  nothing about the sender. With scripts blocked the shell pauses
+  message. The shell drops messages with another id. The id is public and
+  correlates messages with the load. With scripts blocked the shell pauses
   (`app.pageAway`) on a second `load` or `ready`, or the runtime's `leaving`
   (`pagehide`), and the runtime cancels ordinary in-frame link clicks to
   another document.
-- **Channel**: the runtime makes a `MessageChannel` at the top of `<head>`,
-  before any page script, posts `ready` on the window with `port2`
-  transferred, and sends everything else on `port1` (messages from before
-  `ready` wait in the port). The shell's `receive(m, bound)` marks messages
-  that came on the port it took as `bound`. With scripts blocked it takes the
-  port of the first `ready` of a load only; with scripts running, the port of
-  each `ready` that carries one (a page that reloads itself is a new document).
-  `dropPort()` runs on every `load`, on `leave()` and on a bound `leaving`.
+- **Channel**: the runtime makes a `MessageChannel` at the top of `<head>`
+  and immediately transfers `port2` with `connect`. It sends `ready` and all
+  other messages on `port1`. With scripts blocked the shell accepts only
+  the first connection per load. To support self-reloads with scripts running,
+  it accepts a new connection using the iframe window and the load id. That
+  check cannot establish which file the new document came from. Replacing the iframe, replacing the
+  connection or processing `pagehide` closes the previous port and clears
+  any active edit from that document.
 - **Write gate**: no message leads to a disk write unless it is `bound` and
   `unlocked()` (scripts blocked, or the path allowed). `edit-request`,
   `edit-dirty`, `edit-cancel`, `edit-commit`, `key` and an unprompted `quote`
@@ -232,7 +231,7 @@ would name the wrong element. So:
 | `server/preview.mjs` | the preview origin: capability URLs, allowed folders, instrumentation, the runtime (with the served revision and load id) for the editor's document only, page CSP, the scripts-blocked mode (`__rhns`), media types |
 | `server/http.mjs` | Host guard, write header, the opaque/cross-site origin refusal for `/api`, and the editor page's `frame-src` |
 | `server/routes.mjs` | the HTTP API (as in RightMD; `/api/file` also returns `preview`, `/api/locate` takes `selector`) |
-| `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit (with the trusted-input flags), quote, locate, the served revision in `ready`, the load id in every message, the document's channel (handed over in `ready`), the navigation guard with scripts blocked |
+| `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit (with the trusted-input flags), quote, locate, the served revision in `ready`, the load id in every message, the document's channel (handed over in `connect`), the navigation guard with scripts blocked |
 | `web/src/editor.js` | iframe lifecycle, message handling, the scripts lock and question, the load id, the document's channel and the write gate, applying edits, refusing untrusted ones, visual undo, the revision check |
 | `web/src/source.js` | CodeMirror source mode |
 | `web/src/quote.js`, `locate.js`, `outline.js` | quote popover, jump back, heading outline |
