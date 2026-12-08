@@ -11,7 +11,9 @@ English | [简体中文](README.zh-CN.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen.svg)](package.json)
 
-A local-first visual editor for HTML files that sits beside the chat in your AI agent app. The page renders live; click any text element to edit it in place, click non-text elements to select them, or press `⌘L` to hand an element to the agent with one instruction. When the agent edits the file, the page updates and flashes what changed.
+![RightHTML running natively inside T3 Code](docs/demo.gif)
+
+A local-first visual editor for HTML files — built first-class as a **native T3 Code Extension** (no always-on port-4527/4529 gateway, no copy-paste) and also available for Claude Code, Codex, and Antigravity. The page renders live beside the chat; single-click any text element to edit it byte-exact in place, click non-text elements to select them, or press `⌘L` to stage native `Ⓗ` chips straight into chat. When the agent edits the file, the page reloads live and flashes what changed.
 
 Built for the HTML that agents write: single-file reports, slide decks, landing pages, dashboards.
 
@@ -39,15 +41,25 @@ Files: `.html`, `.htm`.
 
 | Harness | Integration | How a quote reaches the agent |
 | --- | --- | --- |
+| **T3 Code (Extensions)** | Native plugin ([t3code/README.md](t3code/README.md)) — 1-click URL `https://yixuang.github.io/RightHTML/extension/plugin.json` or [ZIP](https://yixuang.github.io/RightHTML/extension/righthtml-t3code.zip) | Click `⌘L` / quote directly into T3's composer as a native `Ⓗ` review chip (no always-on port-4527/4529 gateway or clipboard needed) |
 | Claude Code (CLI and Desktop) | Mod: `/html`, `/html-locate`, `html_locate`, `html_status` | A chip `Ⓗ Selection` in the prompt box; the element is attached when you send |
 | Codex (CLI and desktop) | MCP server: `html_open`, `html_locate`, `html_status`, `html_selection` | `⌘L` copies a reference; you paste it; the agent calls `html_selection` |
 | Antigravity | MCP server, same four tools | Same as Codex |
-| T3 Code (Extensions) | Native plugin (`t3code/dist` — see [t3code/README.md](t3code/README.md)) | Click `⌘L` / quote directly into T3's composer as a native `Ⓗ` review chip (no port-4527 gateway or clipboard needed); or fall back to provider MCP |
 | Other MCP clients | Manual stdio registration | Same as Codex |
 
 ## Quick start
 
-### Prerequisites
+### Install in T3 Code Extensions (recommended)
+
+1. Open **T3 Code Extensions.app** → **Settings → Extensions → Install from URL** and paste:
+   ```text
+   https://yixuang.github.io/RightHTML/extension/plugin.json
+   ```
+   Or download [`righthtml-t3code.zip`](https://yixuang.github.io/RightHTML/extension/righthtml-t3code.zip) and use **Upload ZIP**.
+2. Approve the permissions (`UI`, `Background server`, `T3 data`).
+3. Click any `.html` / `.htm` file, press `⌘⌥⇧H`, or type `/html` in chat.
+
+### Prerequisites (Claude Code, Codex, Antigravity)
 
 - Node.js 22.12 or later, with npm
 - At least one harness from the table above (for the Claude Code mod, the `claude` command on your `PATH`)

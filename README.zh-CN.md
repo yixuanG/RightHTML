@@ -11,7 +11,9 @@ Agent 侧边栏里的 `.html` 实时编辑器<br>
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen.svg)](package.json)
 
-一个本地运行的 HTML 可视化编辑器，放在 AI Agent 对话旁边。网页实时渲染：单击文字直接进入原地编辑，点非文字元素选中它，或者按 `⌘L` 把这个元素连同一句要求交给 Agent。Agent 改完文件，页面自动刷新，并闪一下改动的位置。
+![RightHTML 原生运行在 T3 Code 中](docs/demo.gif)
+
+一个本地运行的 HTML 可视化编辑器——首选 **T3 Code 原生扩展插件**（无需常驻 4527/4529 后台网关、免复制粘贴），同时支持 Claude Code、Codex 与 Antigravity。网页实时渲染在对话旁边：单击文字逐字节原地改字，点非文字元素选中它，或者按 `⌘L` 以原生 `Ⓗ` 芯片直达对话框。Agent 改完文件，页面自动刷新并闪烁高亮改动位置。
 
 专门为 Agent 写出来的 HTML 设计：单文件报告、网页幻灯片、落地页、看板。
 
@@ -39,15 +41,25 @@ Agent 给你写了一份 900 行的 HTML 报告。某个标题太长，某个数
 
 | Agent | 接入方式 | 引用怎么到 Agent 手里 |
 | --- | --- | --- |
+| **T3 Code（Extensions）** | 原生扩展插件（[t3code/README.md](t3code/README.md)）——一键 URL `https://yixuang.github.io/RightHTML/extension/plugin.json` 或 [ZIP](https://yixuang.github.io/RightHTML/extension/righthtml-t3code.zip) | 直接在右侧面板单击改字，按 `⌘L` 写入 T3 原生 `Ⓗ` 引用芯片，无需常驻 4527/4529 网关或剪贴板 |
 | Claude Code（CLI 与 Desktop） | mod：`/html`、`/html-locate`、`html_locate`、`html_status` | 输入框里出现一个「Ⓗ 网页选区」标签（英文界面是「Ⓗ Selection」），发送时元素源码作为上下文附上 |
 | Codex（CLI 与桌面端） | MCP 服务：`html_open`、`html_locate`、`html_status`、`html_selection` | `⌘L` 复制一个引用，你粘贴进对话，Agent 调 `html_selection` 取原文 |
 | Antigravity | MCP 服务，同样四个工具 | 同 Codex |
-| T3 Code（Extensions） | 原生扩展插件（`t3code/dist`，见 [t3code/README.md](t3code/README.md)） | 直接在右侧面板编辑并用 `⌘L` 写入 T3 原生 `Ⓗ` 引用卡片，无需常驻 4527 桥服务或剪贴板；也兼容按 provider 接入 MCP |
 | 其他 MCP 客户端 | 手动注册 stdio 服务 | 同 Codex |
 
 ## 快速开始
 
-### 需要
+### 在 T3 Code 插件版里安装（推荐）
+
+1. 打开 **T3 Code Extensions.app** → **设置 → 插件 → 从 URL 安装**，粘贴：
+   ```text
+   https://yixuang.github.io/RightHTML/extension/plugin.json
+   ```
+   或直接下载 [`righthtml-t3code.zip`](https://yixuang.github.io/RightHTML/extension/righthtml-t3code.zip) 后选择 **上传 ZIP**。
+2. 同意插件权限（`界面`、`后台服务`、`T3 数据`）。
+3. 点击任意 `.html` / `.htm` 文件、按 `⌘⌥⇧H`，或在对话中输入 `/html` 即可开始使用。
+
+### 需要（Claude Code / Codex / Antigravity）
 
 - Node.js 22.12 或更新版本，带 npm
 - 上表里至少一个 Agent（Claude Code 的 mod 需要 `claude` 命令在 `PATH` 里）

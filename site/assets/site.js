@@ -1,4 +1,4 @@
-/* RightHTML landing page (style shared with RightMD). Optional: the page reads fine without it. */
+/* RightHTML landing page. Optional: the page reads fine without it. */
 (function () {
   'use strict';
   var doc = document;
@@ -112,7 +112,7 @@
     video.controls = true;
   }
 
-  /* ---- hero background: one static frame of Predictive Arc (MIT, Canvas 2D), terracotta ink ---- */
+  /* ---- hero background: one static frame of Predictive Arc (MIT, Canvas 2D), monochrome tech ---- */
   var canvas = doc.querySelector('.hero-arc');
   if (canvas && canvas.getContext) {
     var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
@@ -126,7 +126,7 @@
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, w, h);
       var isDark = dark && dark.matches;
-      var rgb = isDark ? [224, 130, 96] : [166, 67, 36];
+      var rgb = isDark ? [232, 232, 238] : [24, 24, 27];
       var spacing = 7, dot = 3.2, time = 1.7;
       var centerX = w * 0.62;
       var peakY = h * 0.2;
