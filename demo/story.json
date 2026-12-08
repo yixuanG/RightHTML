@@ -1,0 +1,22 @@
+{
+  "fps": 60,
+  "stage": {
+    "width": 1280,
+    "height": 800,
+    "chatWidth": 486
+  },
+  "deviceScaleFactor": 4,
+  "output": {
+    "width": 1920,
+    "height": 1200
+  },
+  "camera": {
+    "pushFrames": 34,
+    "pullFrames": 30,
+    "panFrames": 68,
+    "replyPullFrames": 44,
+    "editorZoom": 1.612
+  },
+  "endCardFrames": 180,
+  "crossfadeFrames": 20
+}

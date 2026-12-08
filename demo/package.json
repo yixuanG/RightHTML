@@ -1,0 +1,17 @@
+{
+  "name": "rightmd-demo",
+  "private": true,
+  "type": "module",
+  "description": "Records the RightMD product demo and edits it with Remotion. Not part of the npm package.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.542",
+    "@remotion/cli": "4.0.542",
+    "@remotion/renderer": "4.0.542",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.542"
+  }
+}
