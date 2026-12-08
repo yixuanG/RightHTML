@@ -142,14 +142,15 @@ running its scripts. They are treated as untrusted:
   - **A page with scripts** runs them, so charts and slides work; selecting,
     quoting, interact mode and source mode work as usual. Visual editing is
     locked: the editor sends no `edit-begin` and writes no `edit-commit` ("A page
-    script tried to edit this file"). The first real double-click or `Enter` in
-    the page (only while the page holds the focus, so a script firing while you
-    are elsewhere cannot raise it) shows a question in the bar under the tabs,
-    which takes no focus: **Allow for this file** (kept in memory only, until the
-    editor page reloads), **Block scripts & edit** (the page reloads with
-    `?__rhns=1` and can be edited; a notice stays up with **Run scripts**, which
-    reloads with scripts and locks again unless the file was allowed), or
-    **Cancel**.
+    script tried to edit this file"). The first real click on a text element
+    (or double-click / `Enter`) in the page (only while the page holds the focus,
+    so a script firing while you are elsewhere cannot raise it) shows a question
+    in the bar under the tabs, which takes no focus: **Allow for this file**
+    (kept in memory only, until the editor page reloads), **Block scripts & edit**
+    (the page reloads with `?__rhns=1` and can be edited; a notice stays up with
+    **Run scripts**, which reloads with scripts and locks again unless the file
+    was allowed), or **Cancel** (after Cancel, single clicks stay selection-only
+    until an explicit double-click or `Enter`).
   - **The page stays the file's page.** A page shown without scripts could try
     to send the frame to another document whose scripts run and post as the
     runtime. Each load gets a random id from the editor (`__rh=<id>`); the
@@ -172,7 +173,7 @@ running its scripts. They are treated as untrusted:
 - Once a page with scripts is allowed, two more checks stand in front of edits
   (they apply to every page):
   - **Real input.** The runtime marks an edit request `trusted` only when it
-    comes from an `isTrusted` double-click or `Enter`, and an edit commit only
+    comes from an `isTrusted` click, double-click or `Enter`, and an edit commit only
     when that request began the edit and an `isTrusted` key (not `Enter` or
     `Escape` alone, not a ⌘/Ctrl shortcut), `beforeinput`, `input`, `paste` or
     `drop` reached the element while it was open. Its listeners are registered

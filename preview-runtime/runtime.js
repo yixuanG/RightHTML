@@ -55,11 +55,16 @@
     }, true)
   }
 
-  let mode = 'edit' // 'edit': clicks select, page handlers are held back; 'interact': the page works as is
+  let mode = 'edit' // 'edit': clicks select & edit text, page handlers are held back; 'interact': the page works as is
   let hovered = null
   let selected = null
-  let editing = null // { el, loc, snapshot, childLocs, began, typed }
-  let asked = null // { loc, trusted }: the last edit this runtime asked the shell for
+  let editing = null // { el, loc, before, snapshot, childLocs, began, typed, dirty }
+  let asked = null // { loc, locs, trusted, x, y, caret }: the last edit this runtime asked the shell for
+  let savedQuote = null // text selection captured on blur before committing
+  let pointerInPage = false
+  let commitSeq = 0
+  let awaitingSettle = 0
+  let pendingClick = null // { el, x, y, caret, trusted, timer }
   const flashes = new Set()
 
   // ---------- overlay (in a shadow root so page CSS cannot reach it) ----------
@@ -107,7 +112,7 @@
     overlay()
     place(boxes.edit, editing?.el)
     const sr = place(boxes.sel, editing ? null : selected)
-    const hr = place(boxes.hover, mode === 'edit' && !editing && hovered !== selected ? hovered : null)
+    const hr = place(boxes.hover, mode === 'edit' && hovered && hovered !== selected && hovered !== editing?.el ? hovered : null)
     const tagFor = hr ? hovered : sr ? selected : null
     const r = hr || sr
     if (tagFor && r) {
@@ -273,13 +278,117 @@
     if (e.type === 'click' || e.type === 'auxclick' || e.type === 'submit' || e.type === 'contextmenu') e.preventDefault()
   }
 
+  const SKIP_AUTO_EDIT = new Set(['button', 'summary', 'label', 'html', 'body', 'head'])
+
+  function caretAt(x, y) {
+    if (x == null || y == null) return null
+    if (typeof document.caretPositionFromPoint === 'function') {
+      const pos = document.caretPositionFromPoint(x, y)
+      if (pos?.offsetNode) return { node: pos.offsetNode, offset: pos.offset }
+    }
+    if (typeof document.caretRangeFromPoint === 'function') {
+      const r = document.caretRangeFromPoint(x, y)
+      if (r?.startContainer) return { node: r.startContainer, offset: r.startOffset }
+    }
+    return null
+  }
+
+  function maxOffsetOf(node) {
+    return node.nodeType === 3 ? node.data.length : node.childNodes.length
+  }
+
+  function placeCaret(el, point) {
+    let target = null
+    if (point?.caret?.node?.isConnected && el.contains(point.caret.node)) {
+      target = point.caret
+    } else if (point?.x != null && point?.y != null) {
+      const live = caretAt(point.x, point.y)
+      if (live?.node?.isConnected && el.contains(live.node)) target = live
+    }
+    const s = getSelection()
+    if (!s) return
+    if (target) {
+      try {
+        const r = document.createRange()
+        r.setStart(target.node, Math.min(Math.max(0, target.offset), maxOffsetOf(target.node)))
+        r.collapse(true)
+        s.removeAllRanges()
+        s.addRange(r)
+        return
+      } catch {}
+    }
+    // Keep an existing caret/selection inside el if present; otherwise place at end.
+    if (s.rangeCount > 0 && el.contains(s.anchorNode)) return
+    const r = document.createRange()
+    r.selectNodeContents(el)
+    r.collapse(false)
+    s.removeAllRanges()
+    s.addRange(r)
+  }
+
+  function editCandidates(el, via) {
+    if (!el) return []
+    if (via === 'click' && el.closest?.('button, summary, label')) return []
+    const out = []
+    let cur = el
+    while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement) {
+      const tag = cur.tagName.toLowerCase()
+      if (SKIP_AUTO_EDIT.has(tag)) {
+        if (via !== 'click' && unique(cur)) out.push({ loc: locOf(cur), tag })
+        break
+      }
+      if (unique(cur)) out.push({ loc: locOf(cur), tag })
+      let display = ''
+      try {
+        display = getComputedStyle(cur).display || ''
+      } catch {}
+      if (!/^inline/i.test(display)) break
+      cur = cur.parentElement
+    }
+    return out
+  }
+
+  function dropPendingClick() {
+    if (!pendingClick) return
+    clearTimeout(pendingClick.timer)
+    pendingClick = null
+  }
+
+  function handleElementClick(el, { x, y, caret, trusted, detail = 1 } = {}) {
+    if (!el || el === document.documentElement || el === document.body) {
+      selected = null
+      post('select', { element: null })
+      repaint()
+      return
+    }
+    selected = el
+    post('select', { element: describe(el) })
+    repaint()
+    if (trusted === true && detail === 1 && !el.closest?.('button, summary, label')) {
+      requestEdit(el, true, { via: 'click', x, y, caret })
+    }
+  }
+
+  addEventListener(
+    'pointerdown',
+    (e) => {
+      if (mode !== 'edit' || isOurs(e.target)) return
+      savedQuote = null
+      pointerInPage = true
+      setTimeout(() => {
+        pointerInPage = false
+      }, 0)
+    },
+    true,
+  )
+
   addEventListener(
     'mousemove',
     (e) => {
-      if (mode !== 'edit' || editing) return
+      if (mode !== 'edit') return
       syncFrames()
       const at = pointed(e)
-      const el = at && !isOurs(at) ? at : null
+      const el = at && !isOurs(at) && !(editing && editing.el.contains(at)) ? at : null
       if (el !== hovered) {
         hovered = el === document.documentElement || el === document.body ? null : el
         repaint()
@@ -300,14 +409,26 @@
       const s = getSelection()
       if (s && !s.isCollapsed && s.toString().trim()) return // a drag that selected text
       const el = pointed(e)
-      if (!el || el === document.documentElement || el === document.body) {
-        selected = null
-        post('select', { element: null })
-      } else {
-        selected = el
-        post('select', { element: describe(el) })
+      const clickInfo = {
+        el,
+        x: e.clientX,
+        y: e.clientY,
+        caret: caretAt(e.clientX, e.clientY),
+        trusted: e.isTrusted === true,
+        detail: e.detail || 1,
       }
-      repaint()
+      if (awaitingSettle > 0) {
+        dropPendingClick()
+        pendingClick = {
+          ...clickInfo,
+          timer: setTimeout(() => {
+            pendingClick = null
+            awaitingSettle = 0
+          }, 1500),
+        }
+        return
+      }
+      handleElementClick(el, clickInfo)
     },
     true,
   )
@@ -316,7 +437,27 @@
     'dblclick',
     (e) => {
       if (mode !== 'edit' || editing || isOurs(e.target)) return
-      requestEdit(pointed(e), e.isTrusted)
+      const el = pointed(e)
+      const info = {
+        el,
+        via: 'explicit',
+        x: e.clientX,
+        y: e.clientY,
+        caret: caretAt(e.clientX, e.clientY),
+        trusted: e.isTrusted === true,
+      }
+      if (awaitingSettle > 0) {
+        dropPendingClick()
+        pendingClick = {
+          ...info,
+          timer: setTimeout(() => {
+            pendingClick = null
+            awaitingSettle = 0
+          }, 1500),
+        }
+        return
+      }
+      requestEdit(el, e.isTrusted, info)
     },
     true,
   )
@@ -325,19 +466,35 @@
   // here must only keep the page's own listeners from running.
   for (const t of held) addEventListener(t, holdBack, true)
 
-  function requestEdit(el, trusted) {
+  function requestEdit(el, trusted, { via = 'explicit', x = null, y = null, caret = null } = {}) {
     if (!el) return
     const loc = locOf(el)
     if (loc == null) {
-      post('edit-denied', { reason: 'generated', element: describe(el) })
+      if (via !== 'click') post('edit-denied', { reason: 'generated', element: describe(el) })
       return
     }
     if (!unique(el)) {
-      post('edit-denied', { reason: 'ambiguous', element: describe(el) })
+      if (via !== 'click') post('edit-denied', { reason: 'ambiguous', element: describe(el) })
       return
     }
-    asked = { loc, trusted: trusted === true }
-    post('edit-request', { loc, element: describe(el), trusted: trusted === true })
+    const candidates = editCandidates(el, via)
+    if (!candidates.length) return
+    asked = {
+      loc,
+      locs: candidates.map((c) => c.loc),
+      trusted: trusted === true,
+      x,
+      y,
+      caret,
+    }
+    post('edit-request', {
+      loc,
+      tag: el.tagName.toLowerCase(),
+      candidates,
+      element: describe(el),
+      trusted: trusted === true,
+      via,
+    })
   }
 
   // ---------- trusted input ----------
@@ -370,27 +527,23 @@
       post('edit-cancel', { loc })
       return
     }
-    getSelection()?.removeAllRanges()
     const childLocs = new Set()
     const snapshot = new Map()
     for (const d of el.querySelectorAll(`[${LOC}]`)) snapshot.set(locOf(d), d.innerHTML)
     for (const c of el.children) if (locOf(c) != null) childLocs.add(locOf(c))
-    const began = asked?.loc === loc && asked.trusted
+    const matchesAsk = !!asked && (asked.loc === loc || asked.locs?.includes(loc))
+    const began = matchesAsk && asked.trusted
+    const point = matchesAsk ? { x: asked.x, y: asked.y, caret: asked.caret } : null
     asked = null
-    editing = { el, loc, before: el.innerHTML, snapshot, childLocs, began, typed: false }
+    editing = { el, loc, before: el.innerHTML, snapshot, childLocs, began, typed: false, dirty: false }
     selected = el
+    hovered = hovered === el ? null : hovered
     try {
       el.contentEditable = 'plaintext-only'
     } catch {}
     if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true'
     el.focus({ preventScroll: true })
-    // caret at the click point when possible, else at the end
-    const r = document.createRange()
-    r.selectNodeContents(el)
-    r.collapse(false)
-    const s = getSelection()
-    s.removeAllRanges()
-    s.addRange(r)
+    placeCaret(el, point)
     el.addEventListener('blur', onBlur)
     el.addEventListener('keydown', onEditKey)
     el.addEventListener('input', onEditInput)
@@ -404,8 +557,14 @@
     }
   }
   function onBlur() {
-    // a blur caused by the shell taking focus (e.g. the quote popover) commits too
-    if (editing) commitEdit()
+    // a blur caused by the shell taking focus (e.g. the quote popover) commits too;
+    // preserve any non-collapsed text selection when focus left the page.
+    if (!editing) return
+    if (!pointerInPage) {
+      const selQ = textSelectionQuote()
+      if (selQ) savedQuote = selQ
+    }
+    commitEdit({ keepSelection: !pointerInPage })
   }
   function onEditKey(e) {
     if (e.key === 'Escape') {
@@ -416,19 +575,22 @@
       commitEdit()
     }
   }
-  function stopEditing() {
+  function stopEditing({ keepSelection = false } = {}) {
     const { el } = editing
     el.removeEventListener('blur', onBlur)
     el.removeEventListener('keydown', onEditKey)
     el.removeEventListener('input', onEditInput)
     el.removeAttribute('contenteditable')
-    const s = getSelection()
-    if (s && el.contains(s.anchorNode)) s.removeAllRanges()
+    if (!keepSelection) {
+      const s = getSelection()
+      if (s && el.contains(s.anchorNode)) s.removeAllRanges()
+    }
     editing = null
     repaint()
   }
   function cancelEdit() {
     if (!editing) return
+    savedQuote = null
     const { el, before, loc, snapshot } = editing
     claimAdded(copies.takeRecords())
     for (const childLoc of snapshot.keys()) releaseChild(childLoc, el)
@@ -458,7 +620,7 @@
     }
     return out
   }
-  function commitEdit() {
+  function commitEdit({ keepSelection = false } = {}) {
     if (!editing) return
     const { el, loc, before, snapshot, began, typed } = editing
     // a trailing <br> is the browser's placeholder for an empty last line
@@ -466,9 +628,14 @@
     if (last?.nodeType === 1 && last.tagName === 'BR' && locOf(last) == null) last.remove()
     const changed = el.innerHTML !== before
     const items = changed ? itemsOf(el, snapshot, true) : null
-    stopEditing()
-    if (changed) post('edit-commit', { loc, items, trusted: began && typed })
-    else post('edit-cancel', { loc })
+    stopEditing({ keepSelection })
+    if (changed) {
+      const seq = ++commitSeq
+      awaitingSettle = seq
+      post('edit-commit', { loc, items, trusted: began && typed, commitSeq: seq })
+    } else {
+      post('edit-cancel', { loc })
+    }
   }
 
   // After the shell wrote an edit (or undid one, or refused one): shift every
@@ -496,6 +663,7 @@
         if (v >= from) el.setAttribute(LOC, String(v + delta))
       }
     }
+    if (awaitingSettle === 0) savedQuote = null
     if (parent) {
       if (parent.innerHTML !== inner.html) parent.innerHTML = inner.html
       claimTree(parent)
@@ -504,16 +672,28 @@
   }
 
   // ---------- quote ----------
-  function currentQuote() {
+  function textSelectionQuote() {
     const s = getSelection()
-    if (s && !s.isCollapsed && s.toString().trim() && !(editing && editing.el.contains(s.anchorNode))) {
-      const range = s.getRangeAt(0)
-      let common = range.commonAncestorContainer
-      if (common.nodeType !== 1) common = common.parentElement
-      const d = describe(common)
-      const r = range.getBoundingClientRect()
-      return { kind: 'text', ...d, text: s.toString().trim().slice(0, 4000), rect: { left: r.left, top: r.top, width: r.width, height: r.height } }
+    if (!s || s.isCollapsed || !s.toString().trim()) return null
+    const range = s.getRangeAt(0)
+    let common = range.commonAncestorContainer
+    if (common.nodeType !== 1) common = common.parentElement
+    // Inside an open edit, anchor on editing.el so child offsets shifting on commit cannot go stale.
+    const anchorTarget = editing && editing.el.contains(common) ? editing.el : common
+    const d = describe(anchorTarget)
+    const r = range.getBoundingClientRect()
+    return {
+      kind: 'text',
+      ...d,
+      text: s.toString().trim().slice(0, 4000),
+      rect: { left: r.left, top: r.top, width: r.width, height: r.height },
     }
+  }
+
+  function currentQuote() {
+    const selQ = textSelectionQuote()
+    if (selQ) return selQ
+    if (savedQuote) return savedQuote
     const el = editing?.el || selected
     if (el?.isConnected) {
       const d = describe(el)
@@ -536,20 +716,25 @@
         e.stopImmediatePropagation()
         // only a key the person pressed goes to the shell (it may save on it)
         if (!e.isTrusted) return
-        if ((k === 's' || k === 'l') && editing && !e.isComposing) commitEdit()
         if (k === 'l') {
-          post('quote', { quote: currentQuote() })
-        } else post('key', { key: k, shift: e.shiftKey })
+          const q = currentQuote()
+          if (editing && !e.isComposing) commitEdit({ keepSelection: true })
+          post('quote', { quote: q })
+        } else {
+          if (k === 's' && editing && !e.isComposing) commitEdit()
+          post('key', { key: k, shift: e.shiftKey })
+        }
         return
       }
       if (mode === 'edit' && !editing) {
         if (e.key === 'Enter' && selected) {
           e.preventDefault()
-          requestEdit(selected, e.isTrusted)
+          requestEdit(selected, e.isTrusted, { via: 'explicit' })
           return
         }
         if (e.key === 'Escape' && selected) {
           selected = null
+          savedQuote = null
           post('select', { element: null })
           repaint()
           return
@@ -633,6 +818,8 @@
         syncFrames()
         if (mode === 'interact') {
           if (editing) commitEdit()
+          dropPendingClick()
+          savedQuote = null
           hovered = null
         }
         repaint()
@@ -640,10 +827,38 @@
       case 'edit-begin':
         beginEdit(m.loc)
         break
+      case 'cancel-untyped':
+        if (editing && (m.loc == null || editing.loc === m.loc) && !editing.dirty && editing.el.innerHTML === editing.before) {
+          const loc = editing.loc
+          stopEditing()
+          post('edit-cancel', { loc })
+        }
+        break
       case 'reloc':
         reloc(m)
         break
+      case 'edit-settled':
+        if (!m.commitSeq || m.commitSeq === awaitingSettle) {
+          awaitingSettle = 0
+          if (pendingClick) {
+            const next = pendingClick
+            dropPendingClick()
+            if (next.el?.isConnected && mode === 'edit' && !editing) {
+              if (next.via === 'explicit') {
+                selected = next.el
+                post('select', { element: describe(next.el) })
+                repaint()
+                requestEdit(next.el, next.trusted, next)
+              } else {
+                handleElementClick(next.el, next)
+              }
+            }
+          }
+        }
+        break
       case 'locate': {
+        savedQuote = null
+        getSelection()?.removeAllRanges()
         const el = target(m)
         if (el && el !== document.body) {
           selected = el
@@ -653,6 +868,8 @@
         break
       }
       case 'select-loc': {
+        savedQuote = null
+        getSelection()?.removeAllRanges()
         const el = target(m)
         selected = el || null
         if (el && m.scroll) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
@@ -661,12 +878,16 @@
       }
       case 'clear':
         selected = null
+        savedQuote = null
+        getSelection()?.removeAllRanges()
         repaint()
         break
-      case 'get-quote':
-        if (editing) commitEdit()
-        post('quote', { id: m.id, quote: currentQuote(), silent: !!m.silent })
+      case 'get-quote': {
+        const q = currentQuote()
+        if (editing) commitEdit({ keepSelection: true })
+        post('quote', { id: m.id, quote: q, silent: !!m.silent })
         break
+      }
       case 'scroll-to':
         scrollTo(0, m.y || 0)
         break

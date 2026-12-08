@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import pkg from '../package.json' with { type: 'json' }
 import { MARKER, appRoot, appState, collectApps, durableNode, isEphemeral, listApps, nodeOk, npmCaches, stageApp } from '../scripts/app-home.mjs'
@@ -76,6 +76,42 @@ test('rule 1: a complete version folder is reused as it is, one without its mark
   assert.equal(await fs.readFile(path.join(first.target, 'server', 'index.mjs'), 'utf8'), "export const v = '9.9.9'")
   // nothing else is left behind, and the existing folder's mode was not changed
   assert.deepEqual(await fs.readdir(appRoot(home)), ['9.9.9'])
+})
+
+test('the copy carries the runtime dependencies npx hoisted next to the package, versions kept', async (t) => {
+  const dir = await tempDir(t)
+  const home = path.join(dir, 'home')
+  // npx's layout: the package and its dependencies side by side in one node_modules
+  const modules = path.join(dir, '_npx', 'abc', 'node_modules')
+  const write = async (rel, text) => {
+    await fs.mkdir(path.dirname(path.join(modules, rel)), { recursive: true })
+    await fs.writeFile(path.join(modules, rel), text)
+  }
+  const manifest = (name, version, dependencies = {}) => JSON.stringify({ name, version, type: 'module', main: 'index.js', dependencies })
+  await write('righthtml/package.json', manifest(pkg.name, '9.9.9', { entities: '^7', parse5: '^8' }))
+  await write('righthtml/server/index.mjs', "import { v } from 'entities'\nimport { e } from 'parse5'\nconsole.log(v, e)")
+  await write('entities/package.json', manifest('entities', '7.0.0'))
+  await write('entities/index.js', "export const v = 'entities 7'")
+  await write('parse5/package.json', manifest('parse5', '8.0.0', { entities: '^9' }))
+  await write('parse5/index.js', "export { v as e } from 'entities'")
+  // parse5 wants another entities: npm nests it under parse5
+  await write('parse5/node_modules/entities/package.json', manifest('entities', '9.0.0'))
+  await write('parse5/node_modules/entities/index.js', "export const v = 'entities 9'")
+  // a build-time dependency next to it is not copied
+  await write('vite/package.json', manifest('vite', '1.0.0'))
+  const { target } = await stageApp({ source: path.join(modules, 'righthtml'), home, version: '9.9.9' })
+  assert.deepEqual((await fs.readdir(path.join(target, 'node_modules'))).sort(), ['entities', 'parse5'])
+  const out = execFileSync(process.execPath, [path.join(target, 'server', 'index.mjs')], { encoding: 'utf8' })
+  assert.equal(out.trim(), 'entities 7 entities 9')
+})
+
+test('a runtime dependency that is not installed stops the install', async (t) => {
+  const dir = await tempDir(t)
+  const home = path.join(dir, 'home')
+  const source = await fakePackage(dir)
+  await fs.writeFile(path.join(source, 'package.json'), JSON.stringify({ name: pkg.name, version: '9.9.9', dependencies: { nowhere: '1' } }))
+  await assert.rejects(stageApp({ source, home, version: '9.9.9' }), /needs nowhere/)
+  assert.deepEqual(await fs.readdir(appRoot(home)), [])
 })
 
 test('rule 2: two installs racing, of the same or of different versions, both end with a complete folder', async (t) => {
@@ -212,8 +248,12 @@ test('the registered node is one npm cannot clean away', async (t) => {
 // A package unpacked by npx at version `version`: the files the installer needs.
 async function npxPackage(dir, version, name = 'one') {
   const folder = path.join(dir, 'cache', '_npx', name, 'node_modules', 'righthtml')
-  for (const part of ['server', 'adapters', 'scripts', 'bin', 'mod', '.claude-plugin', 'package.json', path.join('web', 'dist', 'index.html')]) {
+  for (const part of ['server', 'html-core', 'preview-runtime', 'adapters', 'scripts', 'bin', 'mod', '.claude-plugin', 'package.json', path.join('web', 'dist', 'index.html')]) {
     await fs.cp(path.join(repo, part), path.join(folder, part), { recursive: true })
+  }
+  // npx puts the runtime dependencies next to the package, not inside it
+  for (const dep of Object.keys(pkg.dependencies)) {
+    await fs.cp(path.join(repo, 'node_modules', dep), path.join(path.dirname(folder), dep), { recursive: true, dereference: true })
   }
   const manifest = path.join(folder, 'package.json')
   await fs.writeFile(manifest, (await fs.readFile(manifest, 'utf8')).replace(`"version": "${pkg.version}"`, `"version": "${version}"`))
@@ -291,6 +331,9 @@ test('npx install registers a copy that still serves after npm cleans its cache;
   assert.match(again.stdout, /using the copy of righthtml/)
   await fs.rm(path.join(f.dir, 'cache'), { recursive: true })
   assert.equal(execFileSync(process.execPath, [path.join(f.copy(pkg.version), 'bin', 'righthtml.mjs'), '--version'], { encoding: 'utf8' }).trim(), pkg.version)
+  // the bridge's own modules load from the copy alone, runtime dependencies included
+  const app = path.join(f.copy(pkg.version), 'server', 'app.mjs')
+  execFileSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(app).href)})`], { cwd: f.dir })
   f.ok(f.run(f.copy(pkg.version), 'codex', 'uninstall'))
   assert.doesNotMatch(await f.read(f.paths.codex), /righthtml/)
   assert.equal(await exists(appRoot(f.home)), false)

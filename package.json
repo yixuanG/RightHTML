@@ -60,13 +60,15 @@
   "scripts": {
     "dev": "vite web",
     "build": "vite build web",
+    "build:t3": "node t3code/build.mjs",
     "start": "node server/index.mjs",
     "install-mod": "node scripts/install-mod.mjs",
     "install-harness": "node scripts/install.mjs",
     "mcp": "node adapters/mcp/server.mjs",
     "test": "node --test server/*.test.mjs test/*.test.mjs",
+    "test:t3": "node --test t3code/test/*.test.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "check": "npm run build && npm test",
+    "check": "npm run build && npm run build:t3 && npm test && npm run test:t3",
     "demo": "node demo/build.mjs",
     "prepack": "npm run build"
   },

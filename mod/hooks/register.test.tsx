@@ -53,7 +53,7 @@ function machine(on: On, m: Machine) {
 // The bridge on 4527 and Claude Desktop's browser and pane tools, as a session in /workspace
 // sees them. `editors` is how many editor pages a switch of file reaches. A test registers
 // its own hooks, then calls `start`.
-function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]; editors?: number; lang?: string | null; env?: Record<string, string>; commands?: boolean; t3?: boolean } = {}) {
+function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]; editors?: number; lang?: string | null; env?: Record<string, string>; commands?: boolean; t3?: boolean; onFetch?: (pathname: string) => { deny: string } | undefined } = {}) {
   const calls: McpCall[] = []
   const posted: { path: string; body: Record<string, unknown> }[] = []
   const fetched: string[] = []
@@ -65,6 +65,8 @@ function desktopMocks(on: On, opts: { tabs?: { tabId: string; origin: string }[]
   machine(on, { root: '/repo/mod', files: ['/repo/server/index.mjs'], nodes: { node: '24.1.0' }, env: opts.env })
   on('http.fetch', (_, e) => {
     const pathname = new URL(e.url).pathname
+    const override = opts.onFetch?.(pathname)
+    if (override) return override
     fetched.push(e.url)
     const body = typeof e.init?.body === 'string' ? (JSON.parse(e.init.body) as Record<string, unknown>) : {}
     if (e.init?.method === 'POST') posted.push({ path: pathname, body })
@@ -194,7 +196,7 @@ test('in T3 Code, /md opens the editor in the thread preview browser', async ($,
   expect(url.searchParams.get('t')).toBe('test-token')
 })
 
-test('a T3 Code session opens the editor for its thread and leaves the quote queue alone', async ($, on) => {
+test('a T3 Code session opens the editor for its thread and skips gateway polling', async ($, on) => {
   const { calls, fetched, start, clock } = desktopMocks(on, { t3: true, env: { CLAUDE_CODE_ENTRYPOINT: 't3-code', T3CODE_THREAD_ID: 'mcp:abc-123' } })
   await start($)
   await $.command.run({ command: 'html', args: 'docs/a.html', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
@@ -202,17 +204,43 @@ test('a T3 Code session opens the editor for its thread and leaves the quote que
   expect(url.searchParams.get('thread')).toBe('mcp:abc-123')
   await clock.advance(2000)
   const polls = fetched.filter((u) => new URL(u).pathname === '/api/quotes')
-  expect(polls.length > 0).toBe(true)
-  expect(polls.some((u) => new URL(u).searchParams.has('mod'))).toBe(false)
+  expect(polls.length).toBe(0)
 })
 
-test('a T3 Code session without a usable thread id still leaves the queue alone', async ($, on) => {
+test('a T3 Code session without a usable thread id still skips gateway polling', async ($, on) => {
   const { calls, fetched, start, clock } = desktopMocks(on, { t3: true, env: { CLAUDE_CODE_ENTRYPOINT: 't3-code', T3CODE_THREAD_ID: '-bad' } })
   await start($)
   await $.command.run({ command: 'html', args: 'docs/a.html', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
   expect(new URL(String(calls.at(-1)?.args.url)).searchParams.has('thread')).toBe(false)
   await clock.advance(2000)
-  expect(fetched.some((u) => new URL(u).pathname === '/api/quotes' && new URL(u).searchParams.has('mod'))).toBe(false)
+  expect(fetched.some((u) => new URL(u).pathname === '/api/quotes')).toBe(false)
+})
+
+test('a T3 Code session cold-starting /html catches ECONNREFUSED, spawns server, and retries /api/state', async ($, on) => {
+  let spawned = false
+  let stateCalls = 0
+  const { calls, start } = desktopMocks(on, {
+    t3: true,
+    env: { CLAUDE_CODE_ENTRYPOINT: 't3-code', T3CODE_THREAD_ID: 'mcp:cold-1' },
+    onFetch: (pathname) => {
+      if (pathname === '/api/state') {
+        stateCalls++
+        if (!spawned || stateCalls < 2) return { deny: 'ECONNREFUSED' }
+      }
+      return undefined
+    },
+  })
+  on('process.spawn', async function* () {
+    spawned = true
+    return { value: { exitCode: 0 } }
+  })
+  await start($)
+  expect(spawned).toBe(false)
+  const r = await $.command.run({ command: 'html', args: 'docs/a.html', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  expect(spawned).toBe(true)
+  expect(stateCalls >= 2).toBe(true)
+  expect(r.text).toBe('Opened docs/a.html in the editor on the right')
+  expect(new URL(String(calls.at(-1)?.args.url)).searchParams.get('thread')).toBe('mcp:cold-1')
 })
 
 test('a T3 thread id from another entrypoint is ignored', async ($, on) => {
