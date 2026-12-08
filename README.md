@@ -11,7 +11,7 @@ English | [简体中文](README.zh-CN.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen.svg)](package.json)
 
-A local-first visual editor for HTML files that sits beside the chat in your AI agent app. The page renders live; click any element to select it, double-click text to change it in place, or press `⌘L` to hand the element to the agent with one instruction. When the agent edits the file, the page updates and flashes what changed.
+A local-first visual editor for HTML files that sits beside the chat in your AI agent app. The page renders live; click any text element to edit it in place, click non-text elements to select them, or press `⌘L` to hand an element to the agent with one instruction. When the agent edits the file, the page updates and flashes what changed.
 
 Built for the HTML that agents write: single-file reports, slide decks, landing pages, dashboards.
 
@@ -19,13 +19,12 @@ Built for the HTML that agents write: single-file reports, slide decks, landing 
 
 ## What it solves
 
-An agent writes you a 900-line HTML report. One heading is too long, a number is wrong, a card should be red. In the chat you have to describe *where* ("the third card in the second section…"), or copy markup out of the file; then you refresh and hunt for what changed. RightHTML shows the page next to the chat: fix the typo yourself with a double-click, or point at the element and tell the agent what to do. The agent gets the element's exact source and line range; you get the result flashing in the page.
+An agent writes you a 900-line HTML report. One heading is too long, a number is wrong, a card should be red. In the chat you have to describe *where* ("the third card in the second section…"), or copy markup out of the file; then you refresh and hunt for what changed. RightHTML shows the page next to the chat: fix the typo yourself with a single click, or point at the element and tell the agent what to do. The agent gets the element's exact source and line range; you get the result flashing in the page.
 
 ## Features
 
 - **Live page, real rendering**: a browser renders your HTML, CSS and scripts in a sandboxed preview. See [preview limits](SECURITY.md#the-page-being-edited-runs-its-own-scripts).
-- **Click to select**: hover outlines elements; a click selects one and shows its tag and source lines.
-- **Edit text in place**: double-click (or `Enter`) on a text element, type, press `Enter`. Only that element's bytes change on disk — entities like `&amp;`, untouched children, formatting and everything else stay exactly as they were.
+- **Click to select & edit in place**: hover outlines elements; a single click selects an element and immediately places the caret inside text-editable elements (double-click or `Enter` also edits buttons/labels or re-opens consent on scripted pages). Press `Enter` or click outside to save — only that element's bytes change on disk, keeping entities like `&amp;`, untouched children and formatting intact.
 - **Quote to chat (`⌘L`)**: the agent receives the element's source markup and line range (and a CSS selector when a script drew the element). Select text instead to quote just those words.
 - **Jump back**: after an edit the agent calls `html_locate` with lines, a selector or visible text; the editor scrolls there and flashes it.
 - **Source mode**: the same file in CodeMirror, editable. Switching keeps your place in both directions.
@@ -43,7 +42,7 @@ Files: `.html`, `.htm`.
 | Claude Code (CLI and Desktop) | Mod: `/html`, `/html-locate`, `html_locate`, `html_status` | A chip `Ⓗ Selection` in the prompt box; the element is attached when you send |
 | Codex (CLI and desktop) | MCP server: `html_open`, `html_locate`, `html_status`, `html_selection` | `⌘L` copies a reference; you paste it; the agent calls `html_selection` |
 | Antigravity | MCP server, same four tools | Same as Codex |
-| T3 Code | Through the provider running the thread (see [docs/harnesses.md](docs/harnesses.md)) | Same as the provider |
+| T3 Code (Extensions) | Native plugin (`t3code/dist` — see [t3code/README.md](t3code/README.md)) | Click `⌘L` / quote directly into T3's composer as a native `Ⓗ` review chip (no port-4527 gateway or clipboard needed); or fall back to provider MCP |
 | Other MCP clients | Manual stdio registration | Same as Codex |
 
 ## Quick start
@@ -128,15 +127,15 @@ echo "http://127.0.0.1:4527/?t=$(cat ~/.righthtml/token-4527)"
 | Action | Edit mode (default) | Interact mode (`⌘E`) |
 | --- | --- | --- |
 | Hover | Outline the element | Page's own hover |
-| Click | Select the element (links don't navigate) | Page's own click |
-| Double-click / `Enter` on selection | Edit its text in place | — |
+| Click | Select the element; text-editable elements open immediately with the caret where you clicked (links don't navigate) | Page's own click |
+| Double-click / `Enter` on selection | Edit interactive text controls (`<button>`, `<summary>`, `<label>`) or re-prompt consent on scripted pages | — |
 | `Enter` / `Shift+Enter` / `Esc` while editing | Save / new line / cancel | — |
 | `⌘L` | Quote the selected element or text | Quote selected text |
 | `⌘S` · `⌘P` | Save now · quick open or create | same |
 
 Elements with nested blocks (a `<div>` of paragraphs, a table, an SVG) can't be edited as text — select a child, quote them with `⌘L`, or use source mode. Content drawn by the page's scripts has no source of its own: it can be quoted, not edited.
 
-Page scripts and visual edits: a page that runs no scripts of its own is shown with them blocked and edited right away. A page with scripts runs them, and its first double-click (or `Enter`) asks: **Allow for this file** (until the editor reloads), **Block scripts & edit** (reload without its scripts; **Run scripts** switches back), or **Cancel**. Selecting, quoting, interact mode and source mode work either way. Until you allow it, `⌘S` inside such a page does not save (its scripts could press it too): click outside the page and press `⌘S`.
+Page scripts and visual edits: a page that runs no scripts of its own is shown with them blocked and edited right away. A page with scripts runs them, and its first click on a text element (or double-click / `Enter`) asks: **Allow for this file** (until the editor reloads), **Block scripts & edit** (reload without its scripts; **Run scripts** switches back), or **Cancel** (after Cancel, single clicks select quietly until you double-click or press `Enter`). Selecting, quoting, interact mode and source mode work either way. Until you allow it, `⌘S` inside such a page does not save (its scripts could press it too): click outside the page and press `⌘S`.
 
 ## Configuration
 
@@ -156,7 +155,7 @@ Runtime files live in `~/.righthtml/`.
 - **`server/`**: the bridge on `127.0.0.1:4527` (hash-checked reads and writes, file watching, quote queue, SSE) plus a second, read-only **preview origin** that serves the instrumented page and its assets.
 - **`preview-runtime/`**: injected into the page: outlines, selection, in-place editing, locate flashes. Talks to the editor by `postMessage` only.
 - **`web/`**: the editor shell (tabs, quote popover, CodeMirror source mode, conflict handling).
-- **`mod/`** and **`adapters/mcp/`**: the Claude Code mod and the MCP server for every other harness.
+- **`mod/`**, **`adapters/mcp/`**, and **`t3code/`**: the Claude Code mod, the MCP server for other harnesses, and the native T3 Code Extensions plugin ([t3code/README.md](t3code/README.md)).
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md), [SECURITY.md](SECURITY.md), [docs/http-api.md](docs/http-api.md).
 

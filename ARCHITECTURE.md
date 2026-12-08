@@ -80,14 +80,18 @@ written in the source is identified by **`loc`**, the offset of its start tag.
 
 ## The flows
 
-**1. Select and edit in place.** A click in the page selects the element under
-the pointer; the runtime reports its `loc`, label and a CSS selector, and the shell
-shows the source lines. A double-click (or `Enter`) asks the shell; if the element
-is text-editable the runtime makes it `contenteditable="plaintext-only"`. `Enter`
-or blur commits: the runtime sends items, the shell applies them to `app.text`
-with `applyEdit`, then tells the runtime how far later `loc`s moved (`reloc`) and
-hands it the instrumented new content of the element. Autosave sends the whole
-text with `PUT /api/file` and `baseHash`, as in RightMD.
+**1. Select and edit in place.** A single click in the page selects the element under
+the pointer (the runtime reports its `loc`, label and CSS selector) and immediately
+asks the shell to open it for editing when it (or its enclosing block for an inline
+child like `<b>`/`<span>`) is text-editable (skipping interactive controls `<button>`,
+`<summary>` and `<label>`, which still open on double-click or `Enter`). If allowed,
+the runtime makes the element `contenteditable="plaintext-only"` and places the caret
+at the click point via `caretPositionFromPoint`/`caretRangeFromPoint`. `Enter` or blur
+commits: the runtime sends items, the shell applies them to `app.text` with
+`applyEdit`, tells the runtime how far later `loc`s moved (`reloc`) with the
+instrumented new content, and sends `edit-settled` so any queued single-click switch
+opens against the fresh post-`reloc` locations. Autosave sends the whole text with
+`PUT /api/file` and `baseHash`, as in RightMD.
 
 Page scripts share the runtime's window and could post these messages
 themselves (SECURITY.md). The first gates are whether the page runs scripts at
@@ -95,7 +99,7 @@ all and whether a message came on the loaded document's channel ("Page
 scripts" below); once edits are taken, two checks sit on this flow:
 
 - **Real input.** `edit-request` and `edit-commit` carry `trusted`. The runtime
-  sets it on a request only for an `isTrusted` double-click or `Enter`, and on a
+  sets it on a request only for an `isTrusted` click, double-click or `Enter`, and on a
   commit only when that request began the edit and an `isTrusted` `keydown`
   (not `Enter`/`Escape` alone or a ⌘/Ctrl shortcut), `beforeinput`, `input`,
   `paste` or `drop` reached the element while it was open. The shell refuses
@@ -146,8 +150,9 @@ URLs, `srcdoc`, plugins, SVG animations of links). It does this on every
   sends `edit-begin` for that element; **Block scripts & edit** adds it to
   `blocked` and reloads with `__rhns=1` (the notice then offers **Run
   scripts**, which takes it out and reloads, locked again unless allowed);
-  **Cancel** drops the question, as does leaving the visual editing view. Both
-  sets live until the editor page reloads.
+  **Cancel** drops the question and suppresses further single-click prompts on
+  that file (explicit double-click or `Enter` re-prompts), as does leaving the
+  visual editing view. Both sets live until the editor page reloads.
 - **Load id**: each `load` makes a random id and sends it as `__rh=<id>`; the
   preview echoes it as `data-rh-load`, and the runtime adds `load` to every
   message. The shell drops messages with another id. The id is public and

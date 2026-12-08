@@ -316,9 +316,10 @@ async function main() {
     const sel = await waitFor(() => evalTop(`(() => { const s = document.querySelector('#selinfo'); return !s.hidden && s.textContent })()`), 'selection info')
     check(/^a#link/.test(sel) && /\d/.test(sel), `selection shows element and lines (${sel})`)
 
-    // 3. a page that runs scripts: the first double-click asks before any visual
-    // edit, and a commit the page posts meanwhile is not written; Allow starts
-    // the edit. Then it edits text in place; only that element changes on disk.
+    // 3. a page that runs scripts: the first click on editable text asks before
+    // any visual edit, and a commit the page posts meanwhile is not written;
+    // Allow starts the edit right away. Then it edits text in place; only that
+    // element changes on disk.
     const banner = () => evalTop(`(() => { const b = document.querySelector('#banner'); return b.hidden ? null : { text: b.textContent, acts: [...b.querySelectorAll('button')].map((x) => x.dataset.act).join() } })()`)
     const answer = async (act) => {
       await waitFor(() => evalTop(`!!document.querySelector('#banner:not([hidden]) [data-act="${act}"]')`), `banner button ${act}`, 3000)
@@ -327,9 +328,9 @@ async function main() {
     // what a page script can post: it reads this load's id like the runtime does
     const postAsPage = (msg) => evalPage(`parent.postMessage({ ...${JSON.stringify(msg)}, load: document.querySelector('script[data-rh-runtime]')?.getAttribute('data-rh-load') }, '*')`)
     check(await evalTop('window.__mir.app.scripted === true && window.__mir.app.noScripts === false'), 'a page with scripts is shown with them running')
-    await click(await pointOf('p.lead'), 2)
+    await click(await pointOf('p.lead'))
     const asked = await waitFor(banner, 'consent question', 3000).catch(() => null)
-    check(asked?.acts === 'cancel,block,allow' && asked.text.includes('page.html'), `the first double-click on a page with scripts asks first (${asked?.text})`)
+    check(asked?.acts === 'cancel,block,allow' && asked.text.includes('page.html'), `the first click on a page with scripts asks first (${asked?.text})`)
     check(!(await evalPage(`document.querySelector('p.lead').isContentEditable`)), 'no edit starts before the answer')
     const leadLoc = Number(await evalPage(`document.querySelector('p.lead').getAttribute('data-rh-loc')`))
     await postAsPage({ rh: 1, type: 'edit-commit', loc: leadLoc, items: [{ kind: 'text', value: 'Forged before consent' }], trusted: true })
@@ -338,6 +339,9 @@ async function main() {
     await answer('allow')
     await waitFor(() => evalPage(`document.querySelector('p.lead').isContentEditable`), 'edit mode on p.lead')
     check(await evalTop(`document.querySelector('#banner').hidden`), 'Allow takes the question down and starts the edit')
+    // Single-click caret placement: caret landed inside the clicked word (not jumped to the end of p.lead)
+    const caretAfterAllow = await evalPage(`(() => { const p = document.querySelector('p.lead'); const s = getSelection(); return { inside: p.contains(s.anchorNode), atEnd: s.anchorNode === p.lastChild && s.anchorOffset === p.lastChild.length } })()`)
+    check(caretAfterAllow.inside && !caretAfterAllow.atEnd, `single-click places caret at click point instead of jumping to end (${JSON.stringify(caretAfterAllow)})`)
     await evalPage(`(() => { const p = document.querySelector('p.lead'); const t = p.firstChild; const s = getSelection(); const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 7); s.removeAllRanges(); s.addRange(r); })()`)
     await send('Input.insertText', { text: 'Profit' })
     await key('Enter')
@@ -351,16 +355,27 @@ async function main() {
     const h2loc = Number(await evalPage(`document.querySelector('section h2').getAttribute('data-rh-loc')`))
     check((await fs.readFile(file, 'utf8')).startsWith('<h2>', h2loc), 'later elements were re-located after the edit')
 
-    // Saving from inside a visual edit writes the active draft immediately.
-    await click(await pointOf('h1'), 2)
+    // Single-clicking an inline <b> inside <p.lead> opens the enclosing <p.lead> for editing
+    await click(await pointOf('p.lead b'))
+    await waitFor(() => evalPage(`document.querySelector('p.lead').isContentEditable`), 'inline click opens enclosing block')
+    check(await evalPage(`document.querySelector('p.lead').isContentEditable`), 'single-clicking inline <b> opens its enclosing text-editable <p>')
+    await key('Escape')
+
+    // Saving from inside a single-click visual edit writes the active draft immediately.
+    await click(await pointOf('h1'))
     await waitFor(() => evalPage(`document.querySelector('h1').isContentEditable`), 'title edit for manual save')
+    await evalPage(`(() => { const h = document.querySelector('h1'); const r = document.createRange(); r.selectNodeContents(h); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`)
     await send('Input.insertText', { text: ' revised' })
     await key('s', MOD)
     const manualSave = expected.replace('Quarterly   report', 'Quarterly   report revised')
     check(await waitFor(async () => (await fs.readFile(file, 'utf8')) === manualSave, 'manual save of active visual edit', 1000).catch(() => false), '⌘S saves an active visual draft')
     await key('Escape')
 
-    // 4. script-generated content cannot be edited, but can be quoted
+    // 4. script-generated content cannot be edited: single-click is silent, double-click explains
+    await evalTop(`window.__clickToasts = []; new MutationObserver((rs) => rs.forEach((r) => r.addedNodes.forEach((n) => window.__clickToasts.push(n.textContent)))).observe(document.querySelector('#toasts'), { childList: true })`)
+    await click(await pointOf('p.made'))
+    await sleep(250)
+    check(!(await evalPage(`document.querySelector('p.made').isContentEditable`)) && (await evalTop('window.__clickToasts.length')) === 0, 'single-clicking generated content selects silently without toast')
     await click(await pointOf('p.made'), 2)
     await sleep(300)
     check(!(await evalPage(`document.querySelector('p.made').isContentEditable`)), 'generated content is not editable')
@@ -562,12 +577,12 @@ async function main() {
     check(await evalPage(`(() => { const i = document.getElementById('rimg'); return i.complete && i.naturalWidth > 0 })()`), 'a root-relative <img src="/…"> loads')
     check(await evalPage(`document.getElementById('base-img').naturalWidth > 0`), 'a rebased <base> resolves a relative image with a query and hash')
     const capPath = new URL(await evalPage('location.href')).pathname.split('/').slice(0, 3).join('/') // /<cap>/f
-    await click(await pointOf('p.linkp'), 2)
+    await click(await pointOf('p.linkp'))
     await waitFor(() => evalPage(`document.querySelector('p.linkp').isContentEditable`), 'edit on p.linkp')
     await send('Input.insertText', { text: 'cancel this' })
     await key('Escape')
     check(await evalPage(`document.querySelector('p.linkp').textContent === 'See this page now' && document.querySelector('a.rl').hasAttribute('data-rh-loc')`), 'cancelling restores the original inline link and its location')
-    await click(await pointOf('p.linkp'), 2)
+    await click(await pointOf('p.linkp'))
     await waitFor(() => evalPage(`document.querySelector('p.linkp').isContentEditable`), 'edit after cancellation')
     await evalPage(`(() => { const t = document.querySelector('p.linkp').firstChild; const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 3); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
     await send('Input.insertText', { text: 'Read' })
@@ -654,7 +669,7 @@ async function main() {
 
     // 8c. a visual edit being typed survives an external change (conflict, not reload)
     await waitFor(() => evalPage(`!!document.querySelector('ul li')`), 'page ready for draft test')
-    await click(await pointOf('ul li'), 2)
+    await click(await pointOf('ul li'))
     await waitFor(() => evalPage(`document.querySelector('ul li').isContentEditable`), 'draft edit started')
     await send('Input.insertText', { text: 'DRAFT ' })
     await sleep(200)
@@ -670,24 +685,37 @@ async function main() {
     await waitFor(() => evalTop(`document.querySelector('#banner').hidden`), 'external revision accepted')
     await waitFor(() => evalPage(`document.readyState === 'complete' && !!document.querySelector('ul li')`), 'external revision preview ready')
 
-    await click(await pointOf('ul li:first-child'), 2)
+    await click(await pointOf('ul li:first-child'))
     await waitFor(() => evalPage(`document.querySelector('ul li').isContentEditable`), 'active edit to quote')
+    await evalPage(`(() => { const li = document.querySelector('ul li'); const r = document.createRange(); r.selectNodeContents(li); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`)
     await send('Input.insertText', { text: ' quoted' })
     await key('l', MOD)
     await waitFor(() => evalTop(`!!document.querySelector('.qp-text')`), 'quote opened from an active edit')
     check(await evalTop(`document.querySelector('.qp-text').textContent.includes('<li>Supply delays quoted</li>')`), '⌘L quotes the text just typed in the visual edit')
     await key('Escape')
 
-    await click(await pointOf('ul li:first-child'), 2)
+    // Text selected inside an open edit + ⌘L produces a text quote with narrowed lines (not the whole element)
+    await click(await pointOf('ul li:first-child'))
+    await waitFor(() => evalPage(`document.querySelector('ul li').isContentEditable`), 'open edit for text selection quote')
+    await evalPage(`(() => { const t = document.querySelector('ul li').firstChild; const r = document.createRange(); r.setStart(t, 7); r.setEnd(t, 13); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`)
+    await key('l', MOD)
+    await waitFor(() => evalTop(`!!document.querySelector('.qp-text')`), 'text quote from inside open edit')
+    check(await evalTop(`document.querySelector('.qp-text').textContent.trim() === 'delays'`), '⌘L inside an open edit with selected text quotes the selected text')
+    await key('Escape')
+
+    await click(await pointOf('ul li:first-child'))
     await waitFor(() => evalPage(`document.querySelector('ul li').isContentEditable`), 'active edit to quote from the toolbar')
+    await evalPage(`(() => { const li = document.querySelector('ul li'); const r = document.createRange(); r.selectNodeContents(li); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`)
     await send('Input.insertText', { text: ' twice' })
-    await evalTop(`document.querySelector('#btn-quote').click()`)
+    const btnQuotePt = await evalTop(`(() => { const r = document.querySelector('#btn-quote').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
+    await click(btnQuotePt)
     await waitFor(() => evalTop(`!!document.querySelector('.qp-text')`), 'toolbar quote opened from an active edit')
     check(await evalTop(`document.querySelector('.qp-text').textContent.includes('<li>Supply delays quoted twice</li>')`), 'the quote button commits the draft before building the quote')
     await key('Escape')
 
-    await click(await pointOf('ul li:last-child'), 2)
+    await click(await pointOf('ul li:last-child'))
     await waitFor(() => evalPage(`document.querySelector('ul li:last-child').isContentEditable`), 'active edit before switching tabs')
+    await evalPage(`(() => { const li = document.querySelector('ul li:last-child'); const r = document.createRange(); r.selectNodeContents(li); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`)
     await send('Input.insertText', { text: ' on tab switch' })
     const edgeTab = await evalTop(`(() => {
       const tab = [...document.querySelectorAll('#tabs .tab-name')].find((b) => b.textContent === 'edge.html')
@@ -728,9 +756,15 @@ async function main() {
     )
     const editText = async (selector, text, { keyboard = false } = {}) => {
       await waitFor(() => evalPage(`document.readyState === 'complete' && !!document.querySelector(${JSON.stringify(selector)})`), `${selector} ready`)
-      await click(await pointOf(selector), keyboard ? 1 : 2)
-      if (keyboard) await key('Enter')
+      await click(await pointOf(selector))
       await waitFor(() => evalPage(`document.querySelector(${JSON.stringify(selector)}).isContentEditable`), `edit on ${selector}`, 3000)
+      if (keyboard) {
+        // Exit the single-click edit while keeping selection, then reopen via Enter.
+        await key('Escape')
+        await waitFor(() => evalPage(`!document.querySelector(${JSON.stringify(selector)}).isContentEditable`), `exit edit on ${selector}`, 2000)
+        await key('Enter')
+        await waitFor(() => evalPage(`document.querySelector(${JSON.stringify(selector)}).isContentEditable`), `reopen edit via Enter on ${selector}`, 3000)
+      }
       await evalPage(`(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector(${JSON.stringify(selector)})); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
       await send('Input.insertText', { text })
       await key('Enter')
@@ -740,13 +774,53 @@ async function main() {
     await editText('#r2', 'Second, edited', { keyboard: true })
     check(await waitFor(async () => (await disk(raceFile)) === RACE_EDITED, 'edit after realign saved', 4000).catch(() => false), 'after re-reading, an edit started with Enter saves to the right element')
 
-    // 10. every visual edit can be undone from the toast it shows
+    // 10. every visual edit can be undone from the toast it shows (even while an untyped edit is open on another block)
     const undoToast = () => evalTop(`(() => { const t = document.querySelector('#toasts .toast.undo'); return t ? t.textContent : null })()`)
     const shown = await waitFor(undoToast, 'undo toast', 2000).catch(() => null)
     check(!!shown && shown.includes('<p>'), `a visual edit shows an undo toast naming the element (${shown})`)
+    // Open an untyped edit on #r1, press ArrowRight (non-mutating navigation key), then click Undo:
+    // it must still close the untyped edit cleanly (never leaving an orphaned edit on #r1) and undo #r2.
+    await click(await pointOf('#r1'))
+    await waitFor(() => evalPage(`document.getElementById('r1').isContentEditable`), 'untyped edit open before undo')
+    await key('ArrowRight')
     await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
-    check(await waitFor(async () => (await disk(raceFile)) === RACE_B, 'undo saved', 4000).catch(() => false), 'undo restores and saves the text from before the edit')
-    check(await waitFor(() => evalPage(`document.getElementById('r2').textContent === 'Second'`), 'undo shown', 3000).catch(() => false), 'undo puts the old text back in the page')
+    check(await waitFor(async () => (await disk(raceFile)) === RACE_B, 'undo saved', 4000).catch(() => false), 'undo restores and saves the text from before the edit (even after ArrowRight in an untyped edit)')
+    check(await waitFor(() => evalPage(`!document.getElementById('r1').isContentEditable && document.getElementById('r2').textContent === 'Second'`), 'undo closed untyped edit and restored #r2', 3000).catch(() => false), 'undo closes the untyped edit and puts the old text back in the page')
+
+    // Fast A -> B single-click switch: type in #r1, immediately click #r2 without pressing Enter
+    await click(await pointOf('#r1'))
+    await waitFor(() => evalPage(`document.getElementById('r1').isContentEditable`), 'fast switch open #r1')
+    await evalPage(`(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('r1')); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
+    await send('Input.insertText', { text: 'First, switched much longer text' })
+    await click(await pointOf('#r2'))
+    await waitFor(() => evalPage(`document.getElementById('r2').isContentEditable`), 'fast switch opens #r2 at shifted loc', 3000)
+    await evalPage(`(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('r2')); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
+    await send('Input.insertText', { text: 'Second, after switch' })
+    await key('Enter')
+    const RACE_SWITCHED = RACE_B.replace('>First, changed<', '>First, switched much longer text<').replace('>Second<', '>Second, after switch<')
+    check(await waitFor(async () => (await disk(raceFile)) === RACE_SWITCHED, 'fast A->B switch saved', 4000).catch(() => false), 'fast single-click switch from edited A to B commits A and opens B at its shifted location')
+    // Undo both edits to return to RACE_B for the rest of the suite
+    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await waitFor(async () => (await disk(raceFile)) === RACE_B.replace('>First, changed<', '>First, switched much longer text<'), 'undo B', 4000).catch(() => null)
+    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await waitFor(async () => (await disk(raceFile)) === RACE_B, 'undo A', 4000).catch(() => null)
+
+    // Fast A -> double-click B: edit #r1 then immediately double-click #r2 while commit is settling
+    await click(await pointOf('#r1'))
+    await waitFor(() => evalPage(`document.getElementById('r1').isContentEditable`), 'fast dblclick switch open #r1')
+    await evalPage(`(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('r1')); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
+    await send('Input.insertText', { text: 'First, dblclick shifted text' })
+    await click(await pointOf('#r2'), 2)
+    await waitFor(() => evalPage(`document.getElementById('r2').isContentEditable`), 'fast dblclick opens #r2 at shifted loc', 3000)
+    await evalPage(`(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('r2')); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
+    await send('Input.insertText', { text: 'Second, dblclick' })
+    await key('Enter')
+    const RACE_DBL = RACE_B.replace('>First, changed<', '>First, dblclick shifted text<').replace('>Second<', '>Second, dblclick<')
+    check(await waitFor(async () => (await disk(raceFile)) === RACE_DBL, 'fast A->dblclick B saved', 4000).catch(() => false), 'fast double-click switch from edited A to B commits A and opens B at its shifted location')
+    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await waitFor(async () => (await disk(raceFile)) === RACE_B.replace('>First, changed<', '>First, dblclick shifted text<'), 'undo dbl B', 4000).catch(() => null)
+    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await waitFor(async () => (await disk(raceFile)) === RACE_B, 'undo dbl A', 4000).catch(() => null)
     await editText('#r1', 'First, again').catch(() => null)
     const RACE_AGAIN = RACE_B.replace('>First, changed<', '>First, again<')
     check(await waitFor(async () => (await disk(raceFile)) === RACE_AGAIN, 'edit after undo saved', 4000).catch(() => false), 'an edit after an undo lands on the right bytes')
@@ -828,13 +902,13 @@ async function main() {
     await sleep(400)
     check(!(await evalPage(`document.getElementById('r1').isContentEditable`)), 'a forged edit request starts no edit')
     check((await evalTop('window.__toasts')).some((x) => x.includes('err')), 'a forged edit request is refused with a message')
-    await click(await pointOf('#r1'), 2)
-    await waitFor(() => evalPage(`document.getElementById('r1').isContentEditable`), 'edit started by a double-click', 3000).catch(() => null)
+    await click(await pointOf('#r1'))
+    await waitFor(() => evalPage(`document.getElementById('r1').isContentEditable`), 'edit started by a click', 3000).catch(() => null)
     await evalPage(`(() => { const p = document.getElementById('r1'); p.textContent = 'Forged by a script'; p.blur() })()`)
     await sleep(600)
     check((await disk(forgeFile)) === FORGE, 'content a script put into an open edit is not written')
     check(await evalPage(`document.getElementById('r1').textContent === 'First, changed'`), 'the page shows the file again after a refused edit')
-    await click(await pointOf('#r1'), 2)
+    await click(await pointOf('#r1'))
     await waitFor(() => evalPage(`document.getElementById('r1').isContentEditable`), 'edit open for a forged commit', 3000).catch(() => null)
     await postAsPage({ rh: 1, type: 'edit-commit', loc: r1loc, items: [{ kind: 'text', value: 'Forged message' }] })
     await sleep(600)
@@ -983,6 +1057,9 @@ async function main() {
     await answer('cancel')
     await sleep(200)
     check(await evalTop(`document.querySelector('#banner').hidden`) && !(await evalPage(`document.getElementById('s1').isContentEditable`)), 'Cancel takes the question down and starts no edit')
+    await click(await pointOf('#s1'))
+    await sleep(250)
+    check(await evalTop(`document.querySelector('#banner').hidden`), 'after Cancel, single-clicking stays silent without re-prompting')
     await click(await pointOf('#s1'), 2)
     await waitFor(async () => (await banner())?.acts === 'cancel,block,allow', 'consent before source mode')
     await evalTop(`document.querySelector('#btn-source').click()`)

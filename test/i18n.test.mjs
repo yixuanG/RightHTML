@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url'
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'src')
 
 async function tables() {
-  const text = await fs.readFile(path.join(SRC, 'i18n.js'), 'utf8')
-  const block = (name) => text.slice(text.indexOf(`const ${name} = {`), text.indexOf('\n}\n', text.indexOf(`const ${name} = {`)))
+  const text = await fs.readFile(path.join(SRC, 'strings.js'), 'utf8')
+  const block = (name) => text.slice(text.indexOf(`export const ${name} = {`), text.indexOf('\n}\n', text.indexOf(`export const ${name} = {`)))
   const keys = (b) => new Set([...b.matchAll(/^\s+(?:'([^']+)'|(\w+)):/gm)].map((m) => m[1] ?? m[2]))
   return { zh: keys(block('zh')), en: keys(block('en')) }
 }
@@ -26,7 +26,7 @@ test('every key the web app asks for exists', async () => {
   const { zh } = await tables()
   const used = new Set()
   for (const f of await fs.readdir(SRC)) {
-    if (!f.endsWith('.js') || f === 'i18n.js') continue
+    if (!f.endsWith('.js') || f === 'i18n.js' || f === 'strings.js') continue
     const text = await fs.readFile(path.join(SRC, f), 'utf8')
     for (const m of text.matchAll(/\b(?:t|tr)\(\s*['`]([\w.]+)['`]/g)) used.add(m[1])
     // settings.js builds `settings.${label}` from these labels

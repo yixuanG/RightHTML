@@ -37,6 +37,7 @@ export function buildShell(ctx) {
             title: `${t('ai.edit')} (${MOD}L)`,
             'aria-label': t('ai.edit'),
             onpointerdown: (e) => e.preventDefault(),
+            onmousedown: (e) => e.preventDefault(),
             onclick: () => ctx.quote.open(),
           },
           iconSpark(),

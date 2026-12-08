@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
+import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -32,19 +34,47 @@ function send(path, token, body, timeout = 4000) {
   })
 }
 
+// The bridge's stderr goes to a file next to its token, so a bridge that dies while
+// starting (a missing module, a bad Node.js) can say why instead of timing out.
+const logFile = () => path.join(path.dirname(tokenFile()), `bridge-${PORT}.log`)
+
 async function startBridge() {
-  const child = spawn(process.execPath, [entry], {
-    cwd: ROOT,
-    env: { ...process.env, [BRIDGE_ENV.port]: String(PORT), [BRIDGE_ENV.root]: ROOT },
-    detached: true,
-    stdio: 'ignore',
-  })
+  const log = logFile()
+  await fs.mkdir(path.dirname(log), { recursive: true, mode: 0o700 })
+  const fd = fsSync.openSync(log, 'w', 0o600)
+  let child
+  try {
+    child = spawn(process.execPath, [entry], {
+      cwd: ROOT,
+      env: { ...process.env, [BRIDGE_ENV.port]: String(PORT), [BRIDGE_ENV.root]: ROOT },
+      detached: true,
+      stdio: ['ignore', 'ignore', fd],
+    })
+  } finally {
+    fsSync.closeSync(fd)
+  }
   await once(child, 'spawn')
+  const exit = { code: undefined }
+  child.once('exit', (code, signal) => { exit.code = code ?? signal })
   child.unref()
+  return exit
+}
+
+async function startFailure(exit) {
+  const text = await fs.readFile(logFile(), 'utf8').catch(() => '')
+  // the thrown error's own line, not the stack under it; else the last lines
+  const lines = text.trim().split('\n').filter(Boolean)
+  const thrown = lines.find((line) => /^(?:\w+)?Error\b/.test(line))
+  const why = thrown ?? lines.slice(-5).join('\n')
+  return new Error(
+    `The editor bridge (${entry}) exited with ${exit.code} before it was ready` +
+      (why ? `:\n${why}` : '') +
+      `\nIts log is ${logFile()}.`,
+  )
 }
 
 export async function ensureBridge() {
-  let launched = false
+  let launched = null
   let triedLegacy = false
   let deadline = Date.now() + 4000
   while (Date.now() < deadline) {
@@ -70,8 +100,9 @@ export async function ensureBridge() {
         }
       }
     } else if (!launched) {
-      await startBridge()
-      launched = true
+      launched = await startBridge()
+    } else if (launched.code !== undefined) {
+      throw await startFailure(launched)
     }
     await delay(80)
   }

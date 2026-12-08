@@ -79,6 +79,7 @@ export function createEditor(ctx) {
   // ⌘S, buttons, source-mode typing and its autosave) save as usual.
   const allowed = new Set() // paths whose scripts may run while visual edits are taken
   const blocked = new Set() // paths shown with their scripts blocked
+  const declined = new Set() // paths where the person cancelled the consent prompt (single-click stays silent)
   let noScripts = false // the page in the frame was served with its scripts blocked
   let consent = null // { loc, frame, path }: the edit waiting for the person's answer
   const unlocked = () => noScripts || allowed.has(app.path) // the page may write
@@ -172,7 +173,7 @@ export function createEditor(ctx) {
         [
           h('span', {}, t('edit.consent', { name })),
           h('div', { class: 'spacer' }),
-          button('cancel', t('edit.cancel'), cancelConsent),
+          button('cancel', t('edit.cancel'), () => cancelConsent({ fromUser: true })),
           button('block', t('edit.blockScripts'), blockScripts),
           button('allow', t('edit.allowFile'), allowScripts, true),
         ],
@@ -194,10 +195,13 @@ export function createEditor(ctx) {
     consent = { loc, frame, path: app.path }
     showNotice()
   }
-  function cancelConsent() {
+  function cancelConsent({ fromUser = false } = {}) {
     if (!consent) return
+    const path = consent.path
     consent = null
+    if (fromUser && path) declined.add(path)
     showNotice()
+    if (fromUser && app.selected) showSelection(app.selected, app.selectedInfo)
   }
   function allowScripts() {
     const c = consent
@@ -205,21 +209,32 @@ export function createEditor(ctx) {
     if (!c || c.frame !== frame || c.path !== app.path) return
     if (activeEdit !== null || !canReadPreview() || app.mode !== 'edit' || ctx.source.shown() || app.readOnly || app.pendingDisk) return
     if (!describeLoc(c.loc)?.editable) return
+    declined.delete(c.path)
     allowed.add(c.path)
     frame.focus()
     beginEdit(c.loc)
+  }
+  function endUntypedEdit() {
+    if (activeEdit !== null && !app.pageDraft) {
+      send('cancel-untyped', { loc: activeEdit })
+      activeEdit = null
+      return true
+    }
+    return activeEdit === null && !app.pageDraft
   }
   // Reload this file with its scripts blocked, or running again (locked again
   // unless the file is allowed). An edit being typed is finished first, and the
   // text is saved first (the person clicked; the preview reads the disk).
   function blockScripts() {
-    if (activeEdit !== null || app.pageDraft) return toast(t('undo.finishEdit'))
+    if (!endUntypedEdit()) return toast(t('undo.finishEdit'))
     consent = null
+    declined.delete(app.path)
     blocked.add(app.path)
     reloadSaved()
   }
   function runScripts() {
-    if (activeEdit !== null || app.pageDraft) return toast(t('undo.finishEdit'))
+    if (!endUntypedEdit()) return toast(t('undo.finishEdit'))
+    declined.delete(app.path)
     blocked.delete(app.path)
     reloadSaved()
   }
@@ -294,7 +309,7 @@ export function createEditor(ctx) {
       h('span', {}, t('undo.edited', { tag: top.tag })),
       h('span', { class: 'toast-sep', 'aria-hidden': 'true' }, '·'),
       // keeps the page focused: a blur would commit an edit being typed
-      h('button', { type: 'button', onmousedown: (e) => e.preventDefault(), onclick: () => undo() }, t('undo.action')),
+      h('button', { type: 'button', onpointerdown: (e) => e.preventDefault(), onmousedown: (e) => e.preventDefault(), onclick: () => undo() }, t('undo.action')),
     )
     $('#toasts').append(undoToast)
     undoTimer = setTimeout(hideUndo, UNDO_MS)
@@ -307,7 +322,7 @@ export function createEditor(ctx) {
   function undo() {
     const top = undos.at(-1)
     if (!top) return hideUndo()
-    if (activeEdit !== null || app.pageDraft) return toast(t('undo.finishEdit'))
+    if (!endUntypedEdit()) return toast(t('undo.finishEdit'))
     if (app.text !== top.after) {
       // changed since (source mode, the disk, an agent): this edit's bytes are not there to take back
       clearUndo()
@@ -477,6 +492,21 @@ export function createEditor(ctx) {
     }
   }
 
+  function resolveEditCandidate(m) {
+    const list = Array.isArray(m.candidates) && m.candidates.length ? m.candidates : [{ loc: m.loc, tag: m.tag }]
+    // Outermost text-editable ancestor wins (so clicking an inline <span> inside <h1> edits the whole <h1>).
+    for (let i = list.length - 1; i >= 0; i--) {
+      const c = list[i]
+      const info = describeLoc(c?.loc)
+      if (!info) continue
+      if (c.tag && info.entry.tag !== c.tag) continue
+      if (info.editable) return { loc: c.loc, info }
+    }
+    const info = describeLoc(m.loc)
+    if (info && m.tag && info.entry.tag !== m.tag) return { staleTag: true }
+    return { loc: m.loc, info }
+  }
+
   function receive(m, bound) {
     if (!m || m.rh !== 1 || m.load !== loadId) return
     switch (m.type) {
@@ -519,20 +549,28 @@ export function createEditor(ctx) {
       case 'edit-request': {
         if (activeEdit !== null || !frameReady || app.mode !== 'edit' || ctx.source.shown()) break
         // only an edit the runtime asks for on this document's channel, begun by
-        // a real double-click or Enter (the runtime says so)
+        // a real click, double-click or Enter (the runtime says so)
         if (!bound || m.trusted !== true) {
           refuseForged()
           break
         }
+        const fromClick = m.via === 'click'
         if (app.pageStale) {
-          toast(t('preview.stale'), 'err')
+          if (!fromClick) toast(t('preview.stale'), 'err')
           break
         }
-        const info = describeLoc(m.loc)
-        if (app.readOnly) toast(t('file.readOnly'), 'err')
-        else if (!info?.editable) toast(t('edit.notText'))
-        else if (!unlocked()) askConsent(m.loc)
-        else beginEdit(m.loc)
+        const resolved = resolveEditCandidate(m)
+        if (resolved.staleTag) break
+        const { loc, info } = resolved
+        if (app.readOnly) {
+          if (!fromClick) toast(t('file.readOnly'), 'err')
+        } else if (!info?.editable) {
+          if (!fromClick) toast(t('edit.notText'))
+        } else if (!unlocked()) {
+          if (!fromClick || !declined.has(app.path)) askConsent(loc)
+        } else {
+          beginEdit(loc)
+        }
         break
       }
       case 'edit-denied':
@@ -548,6 +586,9 @@ export function createEditor(ctx) {
         }
         break
       case 'edit-commit': {
+        const settle = () => {
+          if (bound && m.commitSeq) send('edit-settled', { commitSeq: m.commitSeq })
+        }
         const open = activeEdit !== null && m.loc === activeEdit
         // Written only when it came on this document's channel and the page may
         // write (scripts blocked, or allowed). Locked: the page's scripts run and
@@ -560,19 +601,29 @@ export function createEditor(ctx) {
             app.pageDraft = false
             if (canReadPreview()) restoreElement(m.loc)
           }
+          settle()
           break
         }
-        if (!open) break
+        if (!open) {
+          if (canReadPreview()) restoreElement(m.loc)
+          settle()
+          break
+        }
         activeEdit = null
         app.pageDraft = false
-        if (!canReadPreview()) break
+        if (!canReadPreview()) {
+          settle()
+          break
+        }
         // changed without real input reaching it (a page script did it): not written
         if (m.trusted !== true) {
           refuseForged()
           restoreElement(m.loc)
+          settle()
           break
         }
         commit(m.loc, m.items)
+        settle()
         break
       }
       case 'quote':
@@ -612,7 +663,10 @@ export function createEditor(ctx) {
       return
     }
     s.hidden = false
-    s.textContent = info ? `${el.label} · ${t('sel.lines', { lines: info.lines })}${info.editable ? ` · ${t('sel.editHint')}` : ''}` : `${el.label} · ${t('sel.generated')}`
+    const hint = info?.editable
+      ? ` · ${t(!unlocked() && declined.has(app.path) ? 'sel.editHintLocked' : 'sel.editHint')}`
+      : ''
+    s.textContent = info ? `${el.label} · ${t('sel.lines', { lines: info.lines })}${hint}` : `${el.label} · ${t('sel.generated')}`
   }
 
   function flashSynced() {

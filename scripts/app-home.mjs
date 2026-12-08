@@ -7,9 +7,12 @@
 // So a package running from a cache is first copied to ~/.righthtml/app/<version>/ and
 // registered from there.
 //
-// The package has no runtime dependencies (everything in node_modules is a build-time
-// dependency of the editor, which ships prebuilt in web/dist), so the copy is the
-// package folder alone.
+// The copy is the package folder plus its runtime dependencies (package.json's
+// `dependencies`, and theirs). Under npx those are not inside the package folder: npm
+// hoists them next to it. So they are looked up the way Node.js would from where the
+// package sits, and laid out in the copy's own node_modules so that Node.js finds the
+// same ones from the copy (see copyDependencies). Build-time dependencies are left out:
+// the editor ships prebuilt in web/dist.
 //
 // The rules for ~/.righthtml/app:
 //
@@ -172,12 +175,65 @@ export async function stageApp({ source, home, version, hooks = {} }) {
       dereference: true,
       filter: (from) => !SKIP.has(path.basename(from)) || path.resolve(from) === path.resolve(source),
     })
+    await copyDependencies(source, staged)
     // last: the folder is complete only with it
     await fs.writeFile(path.join(staged, MARKER), `${version}\n`)
     await hooks.beforePlace?.()
     return { target, reused: !(await place(staged, target, version)) }
   } finally {
     await fs.rm(staged, { recursive: true, force: true })
+  }
+}
+
+// The folder of package `name` as Node.js resolves it from `from`: the first
+// node_modules/<name> with a package.json, walking up.
+async function findPackage(name, from) {
+  for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, 'node_modules', name)
+    if (await fs.stat(path.join(candidate, 'package.json')).then((st) => st.isFile(), () => false)) return real(candidate)
+    if (path.dirname(dir) === dir) return null
+  }
+}
+
+const readManifest = async (dir) => JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8'))
+
+// Copies the runtime dependencies of the package at `source` into `target`/node_modules.
+// Each package goes to the highest node_modules where the name is free; when another
+// version took it, it goes under the package that needs it. Either way the copy
+// resolves each name to the same package the source does.
+export async function copyDependencies(source, target) {
+  const placed = new Map() // folder in the copy -> folder it was copied from
+  const queue = [{ from: real(source), at: target }]
+  while (queue.length) {
+    const { from, at } = queue.shift()
+    const manifest = await readManifest(from)
+    for (const name of Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies })) {
+      const found = await findPackage(name, from)
+      if (!found) {
+        if (manifest.optionalDependencies?.[name]) continue
+        throw new Error(`${manifest.name ?? from} needs ${name}, which is not installed next to it. Nothing was changed.`)
+      }
+      // what the copy already resolves `name` to from `at`
+      let resolved = null
+      for (let dir = at; ; dir = path.dirname(dir)) {
+        const candidate = path.join(dir, 'node_modules', name)
+        if (placed.has(candidate)) {
+          resolved = candidate
+          break
+        }
+        if (dir === target || !inside(dir, target)) break
+      }
+      if (resolved && placed.get(resolved) === found) continue
+      const dest = resolved ? path.join(at, 'node_modules', name) : path.join(target, 'node_modules', name)
+      placed.set(dest, found)
+      await fs.mkdir(path.dirname(dest), { recursive: true })
+      await fs.cp(found, dest, {
+        recursive: true,
+        dereference: true,
+        filter: (file) => path.basename(file) !== 'node_modules' || path.resolve(file) === path.resolve(found),
+      })
+      queue.push({ from: found, at: dest })
+    }
   }
 }
 
