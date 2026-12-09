@@ -3,7 +3,8 @@
 // extension's on-demand ephemeral loopback listener), CodeMirror 6 (mounted inside
 // a ShadowRoot so zero <style> tags leak into T3's <head>), and native T3 composer chips.
 import { EditorView, basicSetup } from 'codemirror'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
+import { Decoration } from '@codemirror/view'
 import { html as htmlLang } from '@codemirror/lang-html'
 import { oneDark } from '@codemirror/theme-one-dark'
 
@@ -40,6 +41,19 @@ const MOD = isMac ? '⌘' : 'Ctrl'
 // Electron-hardened sandbox: no allow-same-origin, no allow-popups (T3 opens external
 // browser), no allow-modals (blocks Electron window), no allow-downloads.
 const SANDBOX = 'allow-scripts allow-forms'
+
+const setSourceFlash = StateEffect.define()
+const sourceFlashField = StateField.define({
+  create: () => Decoration.none,
+  update(decos, tr) {
+    decos = decos.map(tr.changes)
+    for (const e of tr.effects) {
+      if (e.is(setSourceFlash)) return e.value ?? Decoration.none
+    }
+    return decos
+  },
+  provide: (f) => EditorView.decorations.from(f),
+})
 
 function el(tag, attrs = {}, ...kids) {
   const node = document.createElement(tag)
@@ -1054,6 +1068,9 @@ export function createEditorPanel({
   }
 
   // ---- CodeMirror 6 Source View (mounted in ShadowRoot -> zero <head> <style> leak) ----
+  let sourceFlashTimer = null
+  let sourceFlashAlt = false
+
   function makeSourceState(text) {
     cmLoadedPath = state.path
     return EditorState.create({
@@ -1062,6 +1079,7 @@ export function createEditorPanel({
         basicSetup,
         htmlLang(),
         EditorView.lineWrapping,
+        sourceFlashField,
         cmTheme.of(isDark() ? oneDark : []),
         cmReadOnly.of(EditorState.readOnly.of(!!state.readOnly)),
         EditorView.updateListener.of((u) => {
@@ -1086,6 +1104,21 @@ export function createEditorPanel({
         .cm-scroller { font-family: var(--rht-mono, ui-monospace, Menlo, monospace); line-height: 1.6; }
         .cm-editor.cm-focused { outline: none; }
         .cm-selectionBackground { background: var(--rht-selected) !important; }
+        .rht-cm-flash-line { background-color: rgba(245, 158, 11, 0.34); animation: rht-cm-flash-a 2.4s ease-in-out forwards; }
+        .rht-cm-flash-line.rht-cm-flash-alt { animation-name: rht-cm-flash-b; }
+        .rht-cm-flash-mark { background-color: rgba(250, 204, 21, 0.44); border-radius: 3px; box-shadow: 0 0 0 1.5px rgba(245, 158, 11, 0.85); animation: rht-cm-flash-a 2.4s ease-in-out forwards; }
+        .rht-cm-flash-mark.rht-cm-flash-alt { animation-name: rht-cm-flash-b; }
+        @keyframes rht-cm-flash-a {
+          0%, 28%, 58%, 100% { background-color: transparent; box-shadow: none; }
+          14%, 44%, 74% { background-color: rgba(245, 158, 11, 0.38); box-shadow: 0 0 0 1.5px rgba(245, 158, 11, 0.85), 0 0 12px rgba(245, 158, 11, 0.45); }
+        }
+        @keyframes rht-cm-flash-b {
+          0%, 28%, 58%, 100% { background-color: transparent; box-shadow: none; }
+          14%, 44%, 74% { background-color: rgba(245, 158, 11, 0.38); box-shadow: 0 0 0 1.5px rgba(245, 158, 11, 0.85), 0 0 12px rgba(245, 158, 11, 0.45); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .rht-cm-flash-line, .rht-cm-flash-mark { animation: none; background-color: rgba(245, 158, 11, 0.34); }
+        }
       `
       const mount = document.createElement('div')
       mount.className = 'cm-host'
@@ -1128,14 +1161,73 @@ export function createEditorPanel({
     }
   }
 
-  function revealSourceLines(a, b = a) {
+  function revealSourceLines(a, b = a, text = '') {
     const v = ensureSource()
-    const line = v.state.doc.line(Math.min(Math.max(1, a), v.state.doc.lines))
-    const last = v.state.doc.line(Math.min(Math.max(a, b), v.state.doc.lines))
+    let startLine = Math.min(Math.max(1, a), v.state.doc.lines)
+    let endLine = Math.min(Math.max(startLine, b), v.state.doc.lines)
+    let line = v.state.doc.line(startLine)
+    let last = v.state.doc.line(endLine)
+    sourceFlashAlt = !sourceFlashAlt
+    const alt = sourceFlashAlt ? ' rht-cm-flash-alt' : ''
+    const decos = []
+    const needle = String(text || '')
+      .split('\n')
+      .map((l) => l.trim())
+      .find(Boolean)
+    let matchedMark = false
+    if (needle) {
+      const probe = needle.slice(0, 80)
+      const slice = v.state.doc.sliceString(line.from, last.to)
+      let hitFrom = -1
+      const inRange = slice.indexOf(probe)
+      if (inRange >= 0) {
+        hitFrom = line.from + inRange
+      } else {
+        // Line numbers may have shifted slightly since quote creation: find nearest match in doc
+        const full = v.state.doc.toString()
+        let best = -1
+        let bestDist = Infinity
+        let pos = 0
+        while ((pos = full.indexOf(probe, pos)) >= 0) {
+          const dist = Math.abs(pos - line.from)
+          if (dist < bestDist) {
+            bestDist = dist
+            best = pos
+          }
+          pos += probe.length
+        }
+        if (best >= 0) {
+          hitFrom = best
+          line = v.state.doc.lineAt(hitFrom)
+          last = v.state.doc.lineAt(Math.min(v.state.doc.length, hitFrom + needle.length))
+          startLine = line.number
+          endLine = last.number
+        }
+      }
+      if (hitFrom >= 0) {
+        const mTo = Math.min(v.state.doc.length, hitFrom + needle.length)
+        if (mTo > hitFrom) {
+          decos.push(Decoration.mark({ class: `rht-cm-flash-mark${alt}` }).range(hitFrom, mTo))
+          matchedMark = true
+        }
+      }
+    }
+    if (!matchedMark) {
+      for (let ln = startLine; ln <= endLine; ln++) {
+        const lObj = v.state.doc.line(ln)
+        decos.push(Decoration.line({ class: `rht-cm-flash-line${alt}` }).range(lObj.from))
+      }
+    }
+    clearTimeout(sourceFlashTimer)
     v.dispatch({
       selection: { anchor: line.from, head: last.to },
-      effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+      effects: [EditorView.scrollIntoView(line.from, { y: 'center' }), setSourceFlash.of(Decoration.set(decos, true))],
     })
+    sourceFlashTimer = setTimeout(() => {
+      if (cmView && !state.disposed) {
+        cmView.dispatch({ effects: setSourceFlash.of(Decoration.none) })
+      }
+    }, 2500)
   }
 
   async function toggleSource(show = !state.sourceOpen) {
@@ -1263,7 +1355,7 @@ export function createEditorPanel({
     }
     if (state.sourceOpen) {
       if (range) {
-        revealSourceLines(range[0], range[1])
+        revealSourceLines(range[0], range[1], text)
         return true
       }
       const e = sourceHit(text)
@@ -1273,21 +1365,21 @@ export function createEditorPanel({
       }
       const { starts } = indexFor()
       const ln = lineOf(starts, e.start)
-      revealSourceLines(ln, ln)
+      revealSourceLines(ln, ln, text)
       return true
     }
 
     const locateIn = (target) => (frameReady && !canReadPreview() ? Promise.resolve(false) : ask('locate', target, 2500))
     const { index } = indexFor()
-    if (selector && (await locateIn({ selector }))) return true
+    if (selector && (await locateIn({ selector, text }))) return true
     if (range) {
       const e = elementAtLines(state.text, index, range[0], range[1])
-      if (e && (await locateIn({ loc: e.loc }))) return true
+      if (e && (await locateIn({ loc: e.loc, text }))) return true
     }
     if (text) {
       if (await locateIn({ text })) return true
       const e = sourceHit(text)
-      if (e && (await locateIn({ loc: e.loc }))) return true
+      if (e && (await locateIn({ loc: e.loc, text }))) return true
     }
     toast(range && !text ? t('locate.noText') : t('locate.notFound'))
     return false
@@ -2071,6 +2163,7 @@ export function createEditorPanel({
     clearTimeout(state.saveTimer)
     clearTimeout(state.dirtyTimer)
     clearTimeout(undoTimer)
+    clearTimeout(sourceFlashTimer)
     window.removeEventListener('message', onMessage)
     offEvents?.()
     themeObserver?.disconnect()

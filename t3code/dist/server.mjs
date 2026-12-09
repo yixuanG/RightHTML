@@ -85,7 +85,11 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
       .hover{outline:1.5px solid rgba(59,130,246,.9);background:rgba(59,130,246,.06)}
       .sel{outline:2px solid #f97316;background:rgba(249,115,22,.07)}
       .edit{outline:2px dashed #16a34a}
-      .flash{outline:3px solid #f59e0b;background:rgba(245,158,11,.18);transition:opacity .9s ease .7s}
+      .flash{outline:3px solid #f59e0b;background:rgba(250,204,21,.34);box-shadow:0 0 0 3px rgba(245,158,11,.34),0 0 18px rgba(245,158,11,.55);border-radius:4px;animation:rh-flash 2.4s ease-in-out forwards}
+      .flash-text{outline:2px solid #f59e0b;background:rgba(250,204,21,.44);box-shadow:0 0 0 2px rgba(245,158,11,.38),0 0 14px rgba(245,158,11,.6);border-radius:3px;animation:rh-flash 2.4s ease-in-out forwards}
+      .flash.persist,.flash-text.persist{animation:none;opacity:1}
+      @keyframes rh-flash{0%{opacity:0}14%{opacity:1}28%{opacity:0}44%{opacity:1}58%{opacity:0}74%{opacity:1}100%{opacity:0}}
+      @media (prefers-reduced-motion:reduce){.flash,.flash-text{animation:none;opacity:1}}
       .tag{position:fixed;display:none;font:600 11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#fff;background:#2563eb;padding:0 5px;border-radius:3px;white-space:nowrap}
       .tag.s{background:#ea580c}
     </style><div class="b hover"></div><div class="b sel"></div><div class="b edit"></div><div class="tag"></div>\`
@@ -125,7 +129,34 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
       boxes.tag.className = hr ? 'tag' : 'tag s'
       Object.assign(boxes.tag.style, { display: 'block', left: \`\${Math.max(0, r.left)}px\`, top: \`\${r.top > 18 ? r.top - 18 : r.bottom + 2}px\` })
     } else boxes.tag.style.display = 'none'
-    for (const f of flashes) place(f.box, f.el)
+    for (const f of flashes) {
+      if (f.range) {
+        if (!f.el?.isConnected || !f.range.startContainer?.isConnected) {
+          for (const b of f.rectBoxes) b.style.display = 'none'
+          continue
+        }
+        const rects = [...f.range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5)
+        while (f.rectBoxes.length < rects.length) {
+          const b = document.createElement('div')
+          b.className = f.persist ? 'b flash-text persist' : 'b flash-text'
+          boxes.root.appendChild(b)
+          f.rectBoxes.push(b)
+        }
+        while (f.rectBoxes.length > rects.length) f.rectBoxes.pop().remove()
+        for (let i = 0; i < rects.length; i++) {
+          const r = rects[i]
+          Object.assign(f.rectBoxes[i].style, {
+            display: 'block',
+            left: \`\${r.left}px\`,
+            top: \`\${r.top}px\`,
+            width: \`\${r.width}px\`,
+            height: \`\${r.height}px\`,
+          })
+        }
+      } else {
+        place(f.box, f.el)
+      }
+    }
   }
   let raf = 0
   const repaint = () => {
@@ -753,45 +784,112 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
   const isEditable = (t) => t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName || '')
 
   // ---------- locate / flash ----------
-  function findText(excerpt) {
-    const want = excerpt.replace(/\\s+/g, ' ').trim().slice(0, 120)
+  function extractExcerptText(excerpt) {
+    let raw = String(excerpt || '')
+    if (!raw.trim()) return ''
+    if (raw.trim().startsWith('<') && raw.includes('>')) {
+      try {
+        const tpl = document.createElement('template')
+        tpl.innerHTML = raw
+        raw = tpl.content.textContent || ''
+      } catch {}
+    }
+    return raw.replace(/\\s+/g, ' ').trim().slice(0, 180)
+  }
+
+  function findTextRange(rootEl, excerpt) {
+    if (!rootEl) return null
+    const want = extractExcerptText(excerpt)
     if (!want) return null
-    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT)
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT)
     let joined = ''
-    const marks = []
+    const items = []
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (n.parentElement?.closest('script,style,noscript,template,rh-overlay')) continue
-      const text = n.data.replace(/\\s+/g, ' ')
-      const part = joined.endsWith(' ') ? text.trimStart() : text
-      if (!part) continue
-      marks.push([joined.length, n])
-      joined += part
+      const data = n.data
+      let i = 0
+      while (i < data.length) {
+        if (/\\s/.test(data[i])) {
+          const wsStart = i
+          while (i < data.length && /\\s/.test(data[i])) i++
+          if (joined.length > 0 && joined[joined.length - 1] !== ' ') {
+            joined += ' '
+            items.push({ node: n, start: wsStart, end: i })
+          }
+          continue
+        }
+        joined += data[i]
+        items.push({ node: n, start: i, end: i + 1 })
+        i++
+      }
+    }
+    while (joined.length > 0 && joined[joined.length - 1] === ' ') {
+      joined = joined.slice(0, -1)
+      items.pop()
     }
     const at = joined.indexOf(want)
     if (at < 0) return null
-    let node = marks[0][1]
-    for (const [start, n] of marks) {
-      if (start > at) break
-      node = n
+    const first = items[at]
+    const last = items[at + want.length - 1]
+    if (!first || !last) return null
+    try {
+      const range = document.createRange()
+      range.setStart(first.node, first.start)
+      range.setEnd(last.node, last.end)
+      return range
+    } catch {
+      return null
     }
-    return node.parentElement
   }
-  function flash(el, { persist = false } = {}) {
+
+  function findText(excerpt) {
+    const range = findTextRange(document.body || document.documentElement, excerpt)
+    if (!range) return null
+    const container = range.startContainer
+    return container.nodeType === 1 ? container : container.parentElement
+  }
+
+  function removeFlash(f) {
+    clearTimeout(f.timer)
+    flashes.delete(f)
+    f.box?.remove()
+    if (f.rectBoxes) {
+      for (const b of f.rectBoxes) b.remove()
+      f.rectBoxes.length = 0
+    }
+  }
+
+  function flash(el, { persist = false, text = '' } = {}) {
     if (!el) return false
     overlay()
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    const box = document.createElement('div')
-    box.className = 'b flash'
-    boxes.root.appendChild(box)
-    const f = { box, el }
+    if (!persist) {
+      for (const old of [...flashes]) {
+        if (!old.persist) removeFlash(old)
+      }
+    }
+    const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    const textRange = text ? findTextRange(el, text) : null
+    const scrollTarget =
+      textRange && textRange.startContainer?.parentElement && el.contains(textRange.startContainer.parentElement)
+        ? textRange.startContainer.parentElement
+        : el
+    scrollTarget.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' })
+
+    const useTextRange =
+      textRange && [...textRange.getClientRects()].some((r) => r.width > 0.5 && r.height > 0.5)
+    let f
+    if (useTextRange) {
+      f = { el, range: textRange, rectBoxes: [], persist, timer: null }
+    } else {
+      const box = document.createElement('div')
+      box.className = persist ? 'b flash persist' : 'b flash'
+      boxes.root.appendChild(box)
+      f = { box, el, persist, timer: null }
+    }
     flashes.add(f)
     paint()
     if (!persist) {
-      requestAnimationFrame(() => requestAnimationFrame(() => (box.style.opacity = '0')))
-      setTimeout(() => {
-        flashes.delete(f)
-        box.remove()
-      }, 1800)
+      f.timer = setTimeout(() => removeFlash(f), 2500)
     }
     return true
   }
@@ -869,7 +967,7 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
           selected = el
           repaint()
         }
-        post('located', { id: m.id, ok: flash(el) })
+        post('located', { id: m.id, ok: flash(el, { text: m.text || '' }) })
         break
       }
       case 'select-loc': {

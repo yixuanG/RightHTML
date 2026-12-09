@@ -14,7 +14,7 @@ import {
 } from '../src/web/composer.js'
 import { computeChangedLineRange } from '../src/web/editor-panel.js'
 import { allStrings, createTranslator } from '../src/web/i18n.js'
-import { isEditableSurface } from '../src/web/overlay.js'
+import { createOverlayManager, isEditableSurface } from '../src/web/overlay.js'
 import { parseSlashCommand } from '../src/web/slash.js'
 import { parseThreadKey, resolveFileAbs, toRelativePath } from '../src/web/thread.js'
 import {
@@ -396,5 +396,292 @@ describe('i18n: zh and en parity for t3code extension', () => {
     const tZh = createTranslator(() => 'zh')
     assert.ok(tEn('t3.settings.previewActive', { port: 1234 }).includes('1234'))
     assert.ok(tZh('t3.settings.previewActive', { port: 1234 }).includes('1234'))
+  })
+})
+
+describe('overlay, composer & preview-runtime: locate flash priority, plain-click chip & blinking keyframes', () => {
+  it('passes numeric revealLine and prioritizes pendingLocate (preserving selector & text) over revealChanged and iframe reattach', async () => {
+    const origDoc = globalThis.document
+    const origRaf = globalThis.requestAnimationFrame
+    const origCancelRaf = globalThis.cancelAnimationFrame
+    const rafQueue = []
+    globalThis.requestAnimationFrame = (cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    }
+    globalThis.cancelAnimationFrame = () => {}
+
+    const flushRaf = async () => {
+      for (let i = 0; i < 6 && rafQueue.length; i++) {
+        const batch = rafQueue.splice(0)
+        for (const cb of batch) cb()
+        await Promise.resolve()
+      }
+    }
+
+    const fakeClassList = () => ({ add() {}, remove() {}, toggle() {} })
+    const overlayEl = { parentElement: null, remove() { this.parentElement = null } }
+    let container = {
+      children: [],
+      classList: fakeClassList(),
+      append(node) {
+        node.parentElement = container
+        if (!this.children.includes(node)) this.children.push(node)
+      },
+    }
+    const panel = {
+      closest: () => null,
+      querySelector: (sel) => (sel === '[data-right-panel-surface-content]' ? container : null),
+    }
+    globalThis.document = {
+      body: {},
+      querySelectorAll: (sel) => (sel === '[data-workspace-area="panel"]' ? [panel] : []),
+    }
+
+    const openFileCalls = []
+    const surface = { id: 's1', kind: 'file', relativePath: 'site/index.html', revealRequestId: 1, revealLine: null }
+    const rightPanelStore = {
+      getState: () => ({
+        byThreadKey: { 'e1:t1': { isOpen: true, activeSurfaceId: 's1', surfaces: [surface] } },
+        openFile(ref, rel, lineArg) {
+          openFileCalls.push({ ref, rel, lineArg })
+          surface.revealLine = lineArg ?? null
+          surface.revealRequestId += 1
+        },
+      }),
+      subscribe: () => () => {},
+    }
+
+    const locateCalls = []
+    let reattachCount = 0
+    const editorPanel = {
+      el: overlayEl,
+      state: { loading: false },
+      openFile: async () => true,
+      flushSave: async () => {},
+      clearWatch() {},
+      onHostReattached() {
+        reattachCount += 1
+      },
+      locate(text, lines, selector) {
+        locateCalls.push({ text, lines, selector })
+        return Promise.resolve(true)
+      },
+    }
+
+    try {
+      const overlay = createOverlayManager({
+        editorPanel,
+        getT3: () => ({ rightPanelStore }),
+        getThread: () => ({
+          ref: { environmentId: 'e1', threadId: 't1' },
+          threadKey: 'e1:t1',
+          cwd: '/repo',
+          isLocal: true,
+        }),
+        t: (k) => k,
+      })
+
+      overlay.sync()
+      await flushRaf()
+      assert.equal(locateCalls.length, 0)
+
+      // 1. Already-open file: openInRightPanel passes numeric line & sync preserves selector/text/lines
+      overlay.openInRightPanel('/repo/site/index.html', {
+        text: 'Hero headline',
+        lines: '24-26',
+        selector: 'main > h1.hero',
+      })
+      await flushRaf()
+
+      assert.equal(openFileCalls.length, 1)
+      assert.equal(openFileCalls[0].lineArg, 24)
+      assert.deepEqual(locateCalls, [{ text: 'Hero headline', lines: '24-26', selector: 'main > h1.hero' }])
+
+      // 2. React container replacement (!preserved) during locate must STILL run pendingLocate
+      container = {
+        children: [],
+        classList: fakeClassList(),
+        append(node) {
+          node.parentElement = container
+          if (!this.children.includes(node)) this.children.push(node)
+        },
+      }
+      overlay.openInRightPanel('/repo/site/index.html', {
+        text: 'Pricing tier',
+        lines: '40',
+        selector: '#pricing > p',
+      })
+      await flushRaf()
+      assert.equal(reattachCount, 1)
+      assert.equal(locateCalls.length, 2)
+      assert.deepEqual(locateCalls[1], { text: 'Pricing tier', lines: '40', selector: '#pricing > p' })
+
+      overlay.dispose()
+    } finally {
+      globalThis.document = origDoc
+      globalThis.requestAnimationFrame = origRaf
+      globalThis.cancelAnimationFrame = origCancelRaf
+    }
+  })
+
+  it('locates on plain-click and Alt-click for RightHTML composer chips, ignoring plain text and RightMD chips', () => {
+    const origWin = globalThis.window
+    const origEl = globalThis.Element
+    class MockEl {
+      constructor({ attrs = {}, text = '', parent = null, editor = null } = {}) {
+        this.attrs = attrs
+        this.textContent = text
+        this.parent = parent
+        this.editor = editor
+        this.children = []
+        if (parent) parent.children.push(this)
+      }
+      getAttribute(k) {
+        return this.attrs[k] ?? null
+      }
+      matches(sel) {
+        return sel.split(',').some((part) => {
+          const s = part.trim()
+          if (s === 'button') return this.attrs.tag === 'button'
+          const m = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(s)
+          if (!m) return false
+          return m[2] !== undefined ? this.attrs[m[1]] === m[2] : m[1] in this.attrs
+        })
+      }
+      closest(sel) {
+        let cur = this
+        while (cur) {
+          if (cur.matches(sel)) return cur
+          cur = cur.parent
+        }
+        return null
+      }
+      contains(other) {
+        let cur = other
+        while (cur) {
+          if (cur === this) return true
+          cur = cur.parent
+        }
+        return false
+      }
+    }
+
+    const listeners = []
+    globalThis.Element = MockEl
+    globalThis.window = {
+      addEventListener: (type, fn) => listeners.push({ type, fn }),
+      removeEventListener: (type, fn) => {
+        const idx = listeners.findIndex((l) => l.type === type && l.fn === fn)
+        if (idx >= 0) listeners.splice(idx, 1)
+      },
+    }
+
+    try {
+      const comment = {
+        id: 'righthtml-abc',
+        filePath: 'site/index.html',
+        rangeLabel: 'L18',
+        startIndex: 17,
+        endIndex: 17,
+        diff: 'Pricing headline',
+      }
+      const rmdComment = { id: 'rightmd-xyz', filePath: 'README.md', rangeLabel: 'L3', diff: 'Intro' }
+      const store = {
+        getState: () => ({
+          getComposerDraft: () => ({ reviewComments: [comment, rmdComment] }),
+        }),
+      }
+      const located = []
+      const bridge = createComposerBridge(
+        { t3: { atoms: { threadState: () => ({}) }, get: () => ({ value: { data: { value: { messages: [] } } } }) } },
+        {
+          getT3: () => ({ draftStore: store }),
+          getThread: () => ({ ref: { environmentId: 'e1', threadId: 't1' }, draftTarget: 'e1:t1' }),
+          onLocate: (x) => located.push(x),
+          t: (k) => k,
+        },
+      )
+      bridge.registry.set('righthtml-abc', {
+        absPath: '/repo/site/index.html',
+        rel: 'site/index.html',
+        lines: '18',
+        text: 'Pricing headline',
+        selector: '#pricing > h2',
+      })
+      const detach = bridge.attachChipClickListener()
+
+      const rhtNode = { attrs: { contextId: 'review-comment_righthtml-abc' }, nodeSize: 1 }
+      const rmdNode = { attrs: { contextId: 'review-comment_rightmd-xyz' }, nodeSize: 1 }
+      let rhtWrap
+      let rmdWrap
+      const view = {
+        state: {
+          doc: {
+            nodeAt: (pos) => (pos === 2 ? rhtNode : pos === 5 ? rmdNode : null),
+            resolve: (pos) => ({ nodeAfter: pos === 2 ? rhtNode : null, nodeBefore: null }),
+          },
+        },
+        posAtDOM: (el) => (el === rhtWrap || rhtWrap.contains(el) ? 2 : el === rmdWrap || rmdWrap.contains(el) ? 5 : 0),
+        nodeDOM: (pos) => (pos === 2 ? rhtWrap : pos === 5 ? rmdWrap : null),
+      }
+      const editorEl = new MockEl({ attrs: { 'data-testid': 'composer-editor' }, editor: { view } })
+      const plainSpan = new MockEl({ attrs: { tag: 'span' }, text: 'plain text', parent: editorEl })
+      rhtWrap = new MockEl({ attrs: { 'data-node-view-wrapper': '' }, parent: editorEl })
+      const rhtBtn = new MockEl({ attrs: { tag: 'button' }, text: 'site/index.html L18', parent: rhtWrap })
+      rmdWrap = new MockEl({ attrs: { 'data-node-view-wrapper': '' }, parent: editorEl })
+      const rmdBtn = new MockEl({ attrs: { tag: 'button' }, text: 'README.md L3', parent: rmdWrap })
+
+      const dispatchClick = (target, opts = {}) => {
+        let prevented = false
+        let stopped = false
+        const ev = {
+          button: 0,
+          altKey: false,
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+          target,
+          preventDefault: () => { prevented = true },
+          stopImmediatePropagation: () => { stopped = true },
+          ...opts,
+        }
+        for (const l of listeners) if (l.type === 'click') l.fn(ev)
+        return { prevented, stopped }
+      }
+
+      const r1 = dispatchClick(rhtBtn)
+      assert.equal(located.length, 1)
+      assert.equal(located[0].rel, 'site/index.html')
+      assert.equal(located[0].selector, '#pricing > h2')
+      assert.equal(r1.prevented, false)
+
+      const r2 = dispatchClick(rhtBtn, { altKey: true })
+      assert.equal(located.length, 2)
+      assert.equal(r2.prevented, true)
+      assert.equal(r2.stopped, true)
+
+      dispatchClick(plainSpan)
+      assert.equal(located.length, 2)
+
+      dispatchClick(rmdBtn)
+      assert.equal(located.length, 2)
+
+      detach()
+    } finally {
+      globalThis.window = origWin
+      globalThis.Element = origEl
+    }
+  })
+
+  it('embeds 3-pulse blinking flash keyframes and sub-text range highlighting in runtime.js and dist/server.mjs', async () => {
+    const rt = await fs.readFile(path.resolve(WEB_DIR, '..', '..', '..', 'preview-runtime', 'runtime.js'), 'utf8')
+    const srv = await fs.readFile(path.resolve(WEB_DIR, '..', '..', 'dist', 'server.mjs'), 'utf8')
+    for (const src of [rt, srv]) {
+      assert.ok(src.includes('@keyframes rh-flash'), 'missing @keyframes rh-flash')
+      assert.ok(src.includes('.flash-text'), 'missing .flash-text sub-range highlight class')
+      assert.ok(src.includes('findTextRange'), 'missing findTextRange helper')
+      assert.ok(src.includes('prefers-reduced-motion'), 'missing prefers-reduced-motion fallback')
+    }
   })
 })
