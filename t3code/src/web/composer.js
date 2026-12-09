@@ -275,40 +275,76 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
     })
   }
 
-  // Alt-click (⌥-click) strictly on RightHTML review-comment chips (righthtml-*)
-  // inside the composer or sent chat bubbles; calls stopImmediatePropagation so
-  // RightMD's broader listener does not also act on our Ⓗ chips.
+  function resolveComposerChipContextId(editorEl, target) {
+    const view = editorEl?.editor?.view
+    if (!view) return null
+    const chipEl = target.closest('[data-node-view-wrapper], [data-composer-context-reference], [data-context-chip], button')
+    if (!chipEl || !editorEl.contains(chipEl)) return null
+    const anchor = target.closest('[data-node-view-wrapper]') || chipEl
+    const probes = anchor === target ? [anchor] : [anchor, target]
+    const doc = view.state?.doc
+    if (!doc) return null
+    for (const el of probes) {
+      try {
+        const pos = view.posAtDOM(el, 0)
+        const candidates = []
+        const direct = doc.nodeAt(pos)
+        if (direct) candidates.push({ node: direct, pos })
+        const resolved = doc.resolve(pos)
+        if (resolved?.nodeAfter && resolved.nodeAfter !== direct) {
+          candidates.push({ node: resolved.nodeAfter, pos })
+        }
+        if (resolved?.nodeBefore) {
+          candidates.push({ node: resolved.nodeBefore, pos: pos - resolved.nodeBefore.nodeSize })
+        }
+        for (const cand of candidates) {
+          const ctxId = cand.node?.attrs?.contextId
+          if (typeof ctxId !== 'string' || !ctxId) continue
+          if (typeof view.nodeDOM === 'function') {
+            const dom = view.nodeDOM(cand.pos)
+            if (dom && typeof dom.contains === 'function' && !dom.contains(target) && !dom.contains(chipEl)) {
+              continue
+            }
+          }
+          return ctxId
+        }
+      } catch {}
+    }
+    return null
+  }
+
+  // Click (or Alt-click to skip T3's details popover) strictly on RightHTML
+  // review-comment chips (righthtml-*) inside the composer or sent chat bubbles.
   function attachChipClickListener() {
     const onClick = (e) => {
-      if (!e.altKey || !isActive()) return
+      if (!isActive()) return
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return
       const target = e.target
       if (!(target instanceof Element)) return
 
-      // 1. Inside composer editor: resolve TipTap node at DOM position
+      // 1. Inside composer editor: resolve TipTap composer-context-reference node
       const editorEl = target.closest('[data-testid="composer-editor"]')
       if (editorEl && !editorEl.closest('[data-side-chat-pane]') && editorEl.editor?.view) {
-        try {
-          const pos = editorEl.editor.view.posAtDOM(target, 0)
-          const node = editorEl.editor.view.state.doc.nodeAt(pos) || editorEl.editor.view.state.doc.resolve(pos).nodeBefore
-          const ctxId = node?.attrs?.contextId
-          if (typeof ctxId === 'string' && ctxId.startsWith('review-comment_righthtml-')) {
-            const id = ctxId.slice('review-comment_'.length)
-            const draft = getDraft(getThread()?.draftTarget)
-            const c = draft?.reviewComments?.find((x) => x.id === id)
-            if (c) {
+        const ctxId = resolveComposerChipContextId(editorEl, target)
+        if (typeof ctxId === 'string' && ctxId.startsWith('review-comment_righthtml-')) {
+          const id = ctxId.slice('review-comment_'.length)
+          const draft = getDraft(getThread()?.draftTarget)
+          const c = draft?.reviewComments?.find((x) => x.id === id)
+          if (c) {
+            if (e.altKey) {
               e.preventDefault()
               e.stopImmediatePropagation()
-              locateChip(c)
             }
+            locateChip(c)
           }
-        } catch {}
+        }
         return
       }
 
       // 2. Inside sent message bubble: match only RightHTML context records
       const msgEl = target.closest('[data-message-id]')
       if (!msgEl) return
-      const chip = target.closest('[data-assistant-citation-chip], [data-context-chip], button')
+      const chip = target.closest('[data-context-chip], [data-composer-context-reference], button')
       if (!chip) return
       const msgId = msgEl.getAttribute('data-message-id')
       const thread = getThread()
@@ -325,16 +361,19 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
         )
         if (!records?.length) return
         const text = (chip.textContent || '').trim()
-        const hit = records.find((r) => {
-          if (!text) return false
-          const base = (r.filePath || '').split('/').pop()
-          const matchesPath = (r.filePath && text.includes(r.filePath)) || (base && text.includes(base))
-          const matchesRange = !r.rangeLabel || text.includes(r.rangeLabel)
-          return matchesPath && matchesRange
-        })
+        const hit =
+          records.find((r) => {
+            if (!text) return false
+            const base = (r.filePath || '').split('/').pop()
+            const matchesPath = (r.filePath && text.includes(r.filePath)) || (base && text.includes(base))
+            const matchesRange = !r.rangeLabel || text.includes(r.rangeLabel)
+            return matchesPath && matchesRange
+          }) || (e.altKey && records.length === 1 ? records[0] : null)
         if (hit) {
-          e.preventDefault()
-          e.stopImmediatePropagation()
+          if (e.altKey) {
+            e.preventDefault()
+            e.stopImmediatePropagation()
+          }
           onLocate?.({
             absPath: '',
             rel: hit.filePath,
