@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 — 2026-12-09
+
+- Clicking a RightHTML citation chip (plain click or `⌥`-click) in the main chat or a side chat now jumps to and flashes the quoted element or text span with a 3-pulse blinking locate highlight.
+- Fixed side-chat quote routing in T3 Code Extensions: `.html` files opened from a composable side chat now stage and send `⌘L` quotes, mount `Ⓗ` chip bars, handle `/html` slash commands, and resolve cross-worktree file paths strictly against that side chat instead of leaking into or submitting the main conversation.
+- Retained side-chat origin metadata when a side-chat tab is closed, deleted, or read-only, requiring explicit target choice before staging or sending rather than silently falling back to the main thread.
+- Hardened T3 Code 0.1.15 internal store discovery against renamed Vite chunks and Web Worker bundles.
+
 ## 0.2.0 — 2026-12-09
 
 - Native **T3 Code Extensions** plugin (`t3code/`, published to the T3 Extensions Community via root `plugin.json` and `t3code-extension` topic): docks RightHTML directly inside T3 Code's right panel with on-demand ephemeral loopback preview (no always-on port-4527/4529 gateway), Electron-hardened iframe sandbox, ShadowRoot CodeMirror 6 source mode, native `⌘L` composer review-comment chips, `Ⓗ` chip bar coexisting cleanly with RightMD, `/html` & `/html-locate` slash commands, and native T3 settings.

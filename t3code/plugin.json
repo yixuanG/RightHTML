@@ -2,7 +2,7 @@
   "id": "righthtml",
   "apiVersion": 8,
   "name": "RightHTML",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "所见即所得 HTML 侧边编辑器：在右侧直接浏览并单击改字 .html 页面，按 ⌘L 选中元素或文本直接发给 AI，自动高亮 AI 改动，无需常驻网关。",
   "author": "Yixuan Guo",
   "locales": {

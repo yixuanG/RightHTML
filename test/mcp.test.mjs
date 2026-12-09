@@ -85,7 +85,7 @@ test('stdio MCP tools negotiate lazily and use the auto-started workspace bridge
   const mcp = connect(t, root, env)
   const init = (await mcp.initialize('2025-06-18')).result
   assert.equal(init.protocolVersion, '2025-06-18')
-  assert.deepEqual(init.serverInfo, { name: 'righthtml', version: '0.2.0' })
+  assert.deepEqual(init.serverInfo, { name: 'righthtml', version: '0.2.1' })
   assert.deepEqual(init.capabilities.tools, {})
   assert.match(init.instructions, /html_selection.*html_locate/s)
   assert.match(init.instructions, /Ⓗ Selection/)
