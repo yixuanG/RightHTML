@@ -7,6 +7,7 @@ import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isRendererModuleCandidate } from '../src/web/discover.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -261,40 +262,39 @@ describe('t3code build & t3code-extensions host contract', () => {
     for (const d of disposers) d()
   })
 
-  it('verifies installed T3 Code Extensions.app 0.1.14 app.asar contract & CSP', () => {
+  it('verifies installed T3 Code Extensions.app app.asar contract & CSP', () => {
     if (!fs.existsSync(T3_APP_ASAR) || !fs.existsSync(T3X_ASAR_LIB)) return
     const require = createRequire(import.meta.url)
     const { readAsar } = require(T3X_ASAR_LIB)
     const asar = readAsar(T3_APP_ASAR)
     const keys = [...asar.files.keys()]
+    const assetJsKeys = keys.filter((k) => k.startsWith('apps/server/dist/client/assets/') && k.endsWith('.js'))
+    const assetTexts = assetJsKeys.map((k) => [k, asar.read(k).toString('utf8')])
 
-    const buttonKey = keys.find((k) => /\/assets\/button-.*\.js$/.test(k))
-    const issueKey = keys.find((k) => /\/assets\/issuePresentation-.*\.js$/.test(k))
-    assert.ok(buttonKey, 'button chunk missing in app.asar')
-    assert.ok(issueKey, 'issuePresentation chunk missing in app.asar')
+    const draftTokens = ['addReviewComment', 'removeReviewComment', 'setPrompt', 'getComposerDraft']
+    const draftChunk = assetTexts.find(([, src]) => draftTokens.every((tok) => src.includes(tok)))
+    assert.ok(draftChunk, 'no client asset chunk contains all draftStore methods')
 
-    const buttonSrc = asar.read(buttonKey).toString('utf8')
-    for (const token of ['addReviewComment', 'removeReviewComment', 'setPrompt', 'getComposerDraft']) {
-      assert.ok(buttonSrc.includes(token), `button chunk missing ${token}`)
-    }
+    const panelTokens = ['openFile', 'openBrowser', 'activateSurface', 'byThreadKey', 'userActionRevisionByThreadKey', 'projectAtom', 'projectsAtom']
+    const panelChunk = assetTexts.find(([, src]) => panelTokens.every((tok) => src.includes(tok)))
+    assert.ok(panelChunk, 'no client asset chunk contains all rightPanelStore/projectsAtoms tokens')
 
-    const issueSrc = asar.read(issueKey).toString('utf8')
-    for (const token of ['openFile', 'openBrowser', 'byThreadKey', 'projectAtom', 'projectsAtom']) {
-      assert.ok(issueSrc.includes(token), `issuePresentation chunk missing ${token}`)
-    }
+    // Verify our discovery candidate filter excludes every worker/self-message module in the real app.asar
+    const workerCandidates = assetTexts
+      .filter(([k, src]) => isRendererModuleCandidate(`/${k.slice(k.indexOf('assets/'))}`) && /\bself\.(postMessage|addEventListener|onmessage)\b/.test(src))
+      .map(([k]) => k)
+    assert.deepEqual(workerCandidates, [], `discovery candidate filter allowed worker modules: ${workerCandidates.join(', ')}`)
 
     // Verify Electron renderer CSP allows http: frames and uses t3code scheme
     const mainCjs = asar.read('apps/desktop/dist-electron/main.cjs').toString('utf8')
     assert.ok(mainCjs.includes('DESKTOP_PRODUCTION_SCHEME = "t3code"'))
     assert.ok(mainCjs.includes("frame-src 'self' blob: http: https:"))
 
-    const allClientJs = keys
-      .filter((k) => k.startsWith('apps/server/dist/client/assets/') && k.endsWith('.js'))
-      .map((k) => asar.read(k).toString('utf8'))
-      .join('\n')
+    const allClientJs = assetTexts.map(([, src]) => src).join('\n')
     for (const attr of [
       'data-workspace-area',
       'data-right-panel-surface-content',
+      'data-side-chat-pane',
       'data-slot',
       'composer-host',
       'composer-editor',

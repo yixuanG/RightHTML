@@ -403,7 +403,42 @@ html.dark .rht-overlay[data-scheme='t3'][data-theme='light'] {
 @keyframes rht-pop { from { opacity: 0.6; transform: translateY(-3px); } }
 .rht-qp-head, .rht-qp-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rht-qp-head { margin-right: -4px; min-height: 30px; }
-.rht-qp-head strong { font-size: 13px; font-weight: 600; }
+.rht-qp-head-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.rht-qp-head strong { font-size: 13px; font-weight: 600; flex: none; }
+.rht-qp-target {
+  display: inline-flex;
+  align-items: center;
+  max-width: 190px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--rht-line-strong);
+  background: var(--rht-bg-soft);
+  color: var(--rht-fg-2);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+.rht-qp-target:hover:not(:disabled) {
+  background: var(--rht-hover);
+  color: var(--rht-fg);
+}
+.rht-qp-target.side {
+  border-color: color-mix(in srgb, var(--rht-accent) 36%, transparent);
+  background: var(--rht-accent-soft);
+  color: var(--rht-accent);
+}
+.rht-qp-target.warn {
+  border-color: color-mix(in srgb, var(--rht-warn) 42%, transparent);
+  background: color-mix(in srgb, var(--rht-warn) 14%, var(--rht-bg));
+  color: var(--rht-warn);
+}
+.rht-qp-target:disabled { cursor: default; }
 .rht-qp-quote {
   margin: 4px 0 9px;
   padding: 6px 10px 7px;

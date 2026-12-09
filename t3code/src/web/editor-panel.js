@@ -152,6 +152,10 @@ export function createEditorPanel({
   transport,
   composer,
   getPrefs,
+  getQuoteTarget,
+  getAvailableTargets,
+  setQuoteTarget,
+  onDetachedToast,
   t,
   onSwitchFile,
   onToggleT3Preview,
@@ -443,6 +447,10 @@ export function createEditorPanel({
   }
 
   function toast(msg, kind = '', ms = 2600) {
+    if (!overlayRoot.isConnected && onDetachedToast) {
+      onDetachedToast(msg, kind, ms)
+      return
+    }
     const node = el('div', { class: `rht-toast ${kind}`.trim() }, msg)
     toastHost.append(node)
     setTimeout(() => node.classList.add('out'), ms)
@@ -1445,6 +1453,7 @@ export function createEditorPanel({
     if (!q || !state.path) return toast(t('quote.selectFirst'))
     const { text, lines, heading, selector } = quoteFields(q)
     if (!text?.trim()) return toast(t('quote.selectFirst'))
+    const forRoot = state.root
     const forPath = state.path
     const textAtOpen = state.text
 
@@ -1478,6 +1487,72 @@ export function createEditorPanel({
       iconSend(),
       t('quote.send'),
     )
+    let targets = getAvailableTargets?.() || []
+    let selectedTarget = getQuoteTarget?.() || targets[0] || null
+    if (selectedTarget && selectedTarget.canStage !== false && targets.length > 0) {
+      const matched = targets.find((x) => x.threadKey && x.threadKey === selectedTarget.threadKey)
+      if (matched) selectedTarget = matched
+    }
+
+    const unavailableMessage = (reason) => {
+      if (reason === 'deleted') return t('t3.targetUnavailableDeleted')
+      if (reason === 'read-only') return t('t3.targetUnavailableReadOnly')
+      return t('t3.targetUnavailableClosed')
+    }
+
+    let targetBtn = null
+    let syncTargetBtn = () => {}
+    if (selectedTarget?.isSideChat || targets.length > 1) {
+      const formatTarget = (tgt) => {
+        if (!tgt?.isSideChat) return { text: `↳ ${t('t3.targetMainChat')}`, full: t('t3.targetMainChat') }
+        if (tgt.canStage === false) {
+          const reasonLabel =
+            tgt.unavailableReason === 'deleted'
+              ? t('t3.targetDeleted')
+              : tgt.unavailableReason === 'read-only'
+                ? t('t3.targetReadOnly')
+                : t('t3.targetClosed')
+          return { text: `⚠ ${reasonLabel}`, full: reasonLabel }
+        }
+        const raw = (tgt.title || '').trim()
+        const clipped = raw.length > 18 ? `${raw.slice(0, 18)}…` : raw
+        const full = raw ? `${t('t3.targetSideChat')} · ${raw}` : t('t3.targetSideChat')
+        return { text: `↳ ${clipped ? `${t('t3.targetSideChat')} · ${clipped}` : t('t3.targetSideChat')}`, full }
+      }
+      targetBtn = el('button', {
+        type: 'button',
+        class: 'rht-qp-target',
+        onclick: () => {
+          if (addBtn.disabled) return
+          targets = getAvailableTargets?.() || []
+          if (!targets.length) return
+          if (selectedTarget?.canStage === false) {
+            selectedTarget = targets[0]
+          } else if (targets.length >= 2) {
+            const curIdx = targets.findIndex((x) => x.threadKey && x.threadKey === selectedTarget?.threadKey)
+            selectedTarget = targets[(curIdx + 1) % targets.length]
+          } else {
+            return
+          }
+          setQuoteTarget?.(selectedTarget.ref)
+          errorEl.hidden = true
+          syncTargetBtn()
+          if (box.isConnected) place()
+        },
+      })
+      syncTargetBtn = () => {
+        const { text: labelText, full } = formatTarget(selectedTarget)
+        const unavailable = selectedTarget?.canStage === false
+        targetBtn.textContent = labelText
+        targetBtn.classList.toggle('side', !!selectedTarget?.isSideChat && !unavailable)
+        targetBtn.classList.toggle('warn', unavailable)
+        const canCycle = unavailable ? targets.length > 0 : targets.length > 1
+        targetBtn.disabled = !canCycle
+        targetBtn.title = canCycle ? `${full} · ${t('t3.targetSwitchHint')}` : full
+      }
+      syncTargetBtn()
+    }
+
     const locLabel = `${state.name}${lines ? `:${lines}` : ''}${selector ? ` · ${selector}` : ''}`
     const box = el(
       'div',
@@ -1490,7 +1565,7 @@ export function createEditorPanel({
       el(
         'div',
         { class: 'rht-qp-head' },
-        el('strong', {}, t('ai.edit')),
+        el('div', { class: 'rht-qp-head-left' }, el('strong', {}, t('ai.edit')), targetBtn),
         el(
           'button',
           {
@@ -1565,13 +1640,42 @@ export function createEditorPanel({
     input.focus({ preventScroll: true })
 
     function showError(msg) {
+      if (!box.isConnected || !overlayRoot.isConnected) {
+        toast(msg, 'err')
+        return
+      }
       errorEl.textContent = msg
       errorEl.hidden = false
-      if (box.isConnected) place()
+      place()
+    }
+
+    if (selectedTarget?.canStage === false) {
+      showError(unavailableMessage(selectedTarget.unavailableReason))
+    }
+
+    function revalidateTarget(candidate) {
+      targets = getAvailableTargets?.() || []
+      if (!candidate) return null
+      if (!candidate.isSideChat) {
+        const liveMain = targets.find((x) => !x.isSideChat && (!candidate.threadKey || x.threadKey === candidate.threadKey))
+        return liveMain || candidate
+      }
+      const liveMatch = targets.find((x) => x.threadKey && x.threadKey === candidate.threadKey)
+      if (liveMatch) return liveMatch
+      const cur = getQuoteTarget?.()
+      if (cur && cur.threadKey === candidate.threadKey) return cur
+      return { ...candidate, canStage: false, unavailableReason: 'closed', draftTarget: null }
     }
 
     async function submit(mode) {
       if (addBtn.disabled) return
+      const intendedTarget = revalidateTarget(selectedTarget)
+      selectedTarget = intendedTarget
+      syncTargetBtn()
+      if (intendedTarget?.canStage === false) {
+        showError(unavailableMessage(intendedTarget.unavailableReason))
+        return
+      }
       const prompt = input.value.trim()
       if (mode === 'send' && !prompt) {
         showError(t('quote.needInstruction'))
@@ -1579,6 +1683,7 @@ export function createEditorPanel({
         return
       }
       addBtn.disabled = sendBtn.disabled = true
+      if (targetBtn) targetBtn.disabled = true
       box.setAttribute('aria-busy', 'true')
       errorEl.hidden = true
       try {
@@ -1593,25 +1698,48 @@ export function createEditorPanel({
         if (state.pendingDisk || hasLocalEdits()) {
           return showError(t('quote.resolveFirst'))
         }
+        const liveTarget = revalidateTarget(intendedTarget)
+        if (liveTarget?.canStage === false) {
+          selectedTarget = liveTarget
+          syncTargetBtn()
+          showError(unavailableMessage(liveTarget.unavailableReason))
+          return
+        }
         const res = await composer.stageQuote({
           absPath: state.path,
           rel: state.rel,
+          sourceRoot: forRoot,
           text,
           prompt,
           heading,
           selector,
           lines,
           mode,
+          targetThread: liveTarget || undefined,
         })
-        if (res.mode === 'send') toast(t('t3.sentToThread'), 'ok')
-        else if (res.mode === 'staged-existing-draft') toast(t('t3.sendWithDraftConfirm'), '', 4200)
-        else if (res.mode === 'staged-no-form') toast(t('t3.sendNoComposer'), '', 4200)
-        else toast(t('t3.addedToComposer'), 'ok')
-        if (quoteUi?.box === box) closeQuotePopover(true)
+        if (res.mode === 'target-unavailable') {
+          selectedTarget = revalidateTarget(intendedTarget)
+          syncTargetBtn()
+          showError(unavailableMessage(res.reason))
+          return
+        }
+        if (res.mode === 'removed-before-send') {
+          toast(t('t3.sendCancelledRemoved'), '', 4200)
+        } else if (res.mode === 'send') {
+          toast(res.isSideChat ? t('t3.sentToSideChat') : t('t3.sentToThread'), 'ok')
+        } else if (res.mode === 'staged-existing-draft') {
+          toast(res.isSideChat ? t('t3.sendSideChatWithDraft') : t('t3.sendWithDraftConfirm'), '', 4200)
+        } else if (res.mode === 'staged-no-form') {
+          toast(res.isSideChat ? t('t3.sendSideChatNoComposer') : t('t3.sendNoComposer'), '', 4200)
+        } else {
+          toast(res.isSideChat ? t('t3.addedToSideChat') : t('t3.addedToComposer'), 'ok')
+        }
+        if (quoteUi?.box === box) closeQuotePopover(!(res.isSideChat && res.mode === 'send'))
       } catch (err) {
         showError(t('quote.failed', { msg: err?.message || String(err) }))
       } finally {
         addBtn.disabled = sendBtn.disabled = false
+        syncTargetBtn()
         box.removeAttribute('aria-busy')
       }
     }
@@ -1701,7 +1829,7 @@ export function createEditorPanel({
     openModal(t('banner.diffTitle'), pre)
   }
 
-  async function openPicker(rootOverride) {
+  async function openPicker(rootOverride, opts = {}) {
     const rootDir = rootOverride || state.root
     if (!rootDir) return
     const input = el('input', {
@@ -1727,7 +1855,7 @@ export function createEditorPanel({
           targetRel = created.rel
         }
         close()
-        onSwitchFile?.(targetRel)
+        onSwitchFile?.(targetRel, { ...opts, rootDir })
       } catch (err) {
         errEl.textContent = err?.message || String(err)
         errEl.hidden = false
@@ -2179,6 +2307,9 @@ export function createEditorPanel({
     state,
     openFile,
     openPicker,
+    openQuotePopover,
+    openQuoteWith,
+    closeQuotePopover,
     locate,
     flushSave,
     clearWatch,

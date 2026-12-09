@@ -138,15 +138,12 @@ export function matchPendingRange(pending, relOrAbs) {
 
 export function createTimelineBridge(
   host,
-  { getThread, isActive = () => true, onOpenAndLocate, onAutoFollowChange, isAutoFlashEnabled, t },
+  { getT3, getThread, isActive = () => true, onOpenAndLocate, onAutoFollowChange, isAutoFlashEnabled, t },
 ) {
   let pendingRange = null // { pathHint, lines, at }
-  let seenCompleted = new Set()
-  let seenTools = new Set()
-  let lastThreadKey = null
-  let unsubThread = null
+  // threadKey -> { ref, unsub, items: Map, seenCompleted: Set, seenTools: Set }
+  const subscriptions = new Map()
   let observer = null
-  let currentItems = new Map()
   let scanTimer = null
   let alive = true
 
@@ -176,23 +173,37 @@ export function createTimelineBridge(
   }
   window.addEventListener('click', onLinkClick, true)
 
-  // 2. Inject "RightHTML" / "Locate edit" buttons onto HTML file_change rows in the timeline
+  // 2. Inject "RightHTML" / "Locate edit" buttons onto HTML file_change rows in both main and side-chat timelines
   function clearInjectedButtons() {
     if (typeof document === 'undefined') return
     for (const btn of document.querySelectorAll('.rht-timeline-btn')) btn.remove()
   }
 
+  function hasAnyItems() {
+    for (const sub of subscriptions.values()) {
+      if (sub.items.size > 0) return true
+    }
+    return false
+  }
+
   function injectButtons() {
     if (!alive || typeof document === 'undefined') return
-    if (!isActive() || currentItems.size === 0) {
+    const mainThread = isActive() ? getThread() : null
+    if (!mainThread || !hasAnyItems()) {
       clearInjectedButtons()
       return
     }
     const rows = document.querySelectorAll('[data-work-entry-id][data-v2-item-type="file_change"]')
     for (const row of rows) {
-      if (row.closest('[data-side-chat-pane]')) continue
+      const sidePane = row.closest('[data-side-chat-pane]')
+      const sideThreadId = sidePane?.getAttribute('data-side-chat-pane') || null
+      const subKey =
+        sideThreadId && mainThread.environmentId && sideThreadId !== mainThread.threadId
+          ? `${mainThread.environmentId}:${sideThreadId}`
+          : mainThread.threadKey
+      const sub = subKey ? subscriptions.get(subKey) : null
       const entryId = row.getAttribute('data-work-entry-id')
-      const info = entryId ? currentItems.get(entryId) : null
+      const info = entryId && sub ? sub.items.get(entryId) : null
       if (!info) continue
       let btn = row.querySelector('.rht-timeline-btn')
       if (!btn) {
@@ -206,10 +217,11 @@ export function createTimelineBridge(
       if (btn.textContent !== nextLabel) btn.textContent = nextLabel
       const nextTitle = `${t('t3.openRightHtml')}: ${info.fileName}`
       if (btn.title !== nextTitle) btn.title = nextTitle
+      const targetThreadRef = sub.ref
       btn.onclick = (ev) => {
         ev.preventDefault()
         ev.stopPropagation()
-        onOpenAndLocate?.({ fileName: info.fileName, text: info.newStr || '' })
+        onOpenAndLocate?.({ fileName: info.fileName, text: info.newStr || '', targetThreadRef })
       }
     }
   }
@@ -219,35 +231,32 @@ export function createTimelineBridge(
     scanTimer = setTimeout(injectButtons, 120)
   }
 
-  function syncThreadSubscription() {
-    if (!alive) return
-    const thread = isActive() ? getThread() : null
-    const key = thread?.threadKey || null
-    if (key === lastThreadKey) return
-    lastThreadKey = key
-    unsubThread?.()
-    unsubThread = null
-    seenCompleted = new Set()
-    seenTools = new Set()
-    currentItems = new Map()
-    clearInjectedButtons()
+  function unsubscribeKey(key) {
+    const sub = subscriptions.get(key)
+    if (!sub) return
+    sub.unsub?.()
+    subscriptions.delete(key)
+  }
 
-    if (!thread?.ref || !host.t3?.atoms?.threadState) return
+  function subscribeThread(key, ref) {
+    if (!ref || !host.t3?.atoms?.threadState) return
+    const entry = { ref, unsub: null, items: new Map(), seenCompleted: new Set(), seenTools: new Set() }
+    subscriptions.set(key, entry)
     try {
-      const atom = host.t3.atoms.threadState(thread.ref.environmentId, thread.ref.threadId)
+      const atom = host.t3.atoms.threadState(ref.environmentId, ref.threadId)
       const readAndSync = (initial) => {
-        if (!alive || !isActive()) return
+        if (!alive || !isActive() || subscriptions.get(key) !== entry) return
         try {
           const val = host.t3.get(atom)
           const items = extractFileChangesFromThreadState(val)
-          currentItems = items
+          entry.items = items
           for (const [id, item] of items) {
             if (item.status === 'completed' || item.status === 'succeeded' || !item.status) {
-              if (!seenCompleted.has(id)) {
-                seenCompleted.add(id)
+              if (!entry.seenCompleted.has(id)) {
+                entry.seenCompleted.add(id)
                 if (!initial && isAutoFlashEnabled?.()) {
                   for (const f of item.files) {
-                    if (f.newStr) onAutoFollowChange?.({ fileName: f.fileName, newStr: f.newStr })
+                    if (f.newStr) onAutoFollowChange?.({ fileName: f.fileName, newStr: f.newStr, threadRef: ref })
                   }
                 }
               }
@@ -256,14 +265,15 @@ export function createTimelineBridge(
           const tools = extractHtmlToolCallsFromThreadState(val)
           for (const [id, tool] of tools) {
             if (tool.status === 'completed' || tool.status === 'succeeded' || !tool.status) {
-              if (!seenTools.has(id)) {
-                seenTools.add(id)
+              if (!entry.seenTools.has(id)) {
+                entry.seenTools.add(id)
                 if (!initial && (tool.path || tool.text || tool.lines || tool.selector)) {
                   onOpenAndLocate?.({
                     fileName: tool.path,
                     text: tool.text,
                     lines: tool.lines,
                     selector: tool.selector,
+                    targetThreadRef: ref,
                   })
                 }
               }
@@ -273,13 +283,54 @@ export function createTimelineBridge(
         } catch {}
       }
       readAndSync(true)
-      unsubThread = host.t3.subscribe(atom, () => readAndSync(false))
-    } catch {}
+      entry.unsub = host.t3.subscribe(atom, () => readAndSync(false))
+    } catch {
+      subscriptions.delete(key)
+    }
+  }
+
+  function syncThreadSubscription() {
+    if (!alive) return
+    const thread = isActive() ? getThread() : null
+    const desired = new Map()
+    if (thread?.ref && thread.threadKey) {
+      desired.set(thread.threadKey, thread.ref)
+      const panelState = getT3?.()?.rightPanelStore?.getState?.().byThreadKey?.[thread.threadKey]
+      if (Array.isArray(panelState?.surfaces) && thread.environmentId) {
+        for (const s of panelState.surfaces) {
+          if (s.kind !== 'thread' || typeof s.threadId !== 'string' || !s.threadId) continue
+          if (s.threadId === thread.threadId) continue
+          desired.set(`${thread.environmentId}:${s.threadId}`, {
+            environmentId: thread.environmentId,
+            threadId: s.threadId,
+          })
+        }
+      }
+    }
+
+    let changed = false
+    for (const key of [...subscriptions.keys()]) {
+      if (!desired.has(key)) {
+        unsubscribeKey(key)
+        changed = true
+      }
+    }
+    for (const [key, ref] of desired) {
+      if (!subscriptions.has(key)) {
+        subscribeThread(key, ref)
+        changed = true
+      }
+    }
+    if (desired.size === 0) {
+      clearInjectedButtons()
+    } else if (changed) {
+      scheduleInject()
+    }
   }
 
   if (typeof MutationObserver !== 'undefined') {
     observer = new MutationObserver((records) => {
-      if (!isActive() || currentItems.size === 0) return
+      if (!isActive() || !hasAnyItems()) return
       for (const r of records) {
         const target = r.target
         if (target instanceof Element) {
@@ -296,8 +347,7 @@ export function createTimelineBridge(
     alive = false
     clearTimeout(scanTimer)
     window.removeEventListener('click', onLinkClick, true)
-    unsubThread?.()
-    unsubThread = null
+    for (const key of [...subscriptions.keys()]) unsubscribeKey(key)
     observer?.disconnect()
     observer = null
     clearInjectedButtons()

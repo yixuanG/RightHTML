@@ -10,6 +10,40 @@ export function parseThreadKey(threadKey) {
   return { environmentId, threadId }
 }
 
+export function makeThreadKey(ref) {
+  if (!ref || typeof ref !== 'object' || !ref.environmentId || !ref.threadId) return null
+  return `${ref.environmentId}:${ref.threadId}`
+}
+
+export function getThreadShell(host, ref) {
+  if (!ref?.environmentId || !ref?.threadId) return null
+  try {
+    if (host?.t3?.atoms?.threads?.threadShellAtom && typeof host.t3.get === 'function') {
+      return host.t3.get(host.t3.atoms.threads.threadShellAtom(ref)) ?? null
+    }
+  } catch {}
+  return null
+}
+
+// Provider-created subagents render read-only in T3's right panel (no composer),
+// and deleted threads cannot receive drafts. Side chats, normal threads, and
+// non-provider subagents all mount a live composer.
+export function isComposableSideThread(host, ref) {
+  if (!ref?.environmentId || !ref?.threadId) return false
+  const shell = getThreadShell(host, ref)
+  if (!shell) return true
+  if (shell.deletedAt != null) return false
+  if (shell.lineage?.relationshipToParent === 'subagent' && shell.creationSource === 'provider') {
+    return false
+  }
+  return true
+}
+
+export function getThreadTitle(host, ref) {
+  const shell = getThreadShell(host, ref)
+  return typeof shell?.title === 'string' ? shell.title.trim() : ''
+}
+
 export function resolveThreadContext(host, t3, chatState) {
   const threadKey = typeof chatState?.threadKey === 'string' ? chatState.threadKey : null
   const parsed = parseThreadKey(threadKey)
@@ -32,13 +66,8 @@ export function resolveThreadContext(host, t3, chatState) {
     }
   } catch {}
 
-  // 2. Thread shell -> worktreePath + projectId
-  let shell = null
-  try {
-    if (ref && host.t3?.atoms?.threads?.threadShellAtom) {
-      shell = host.t3.get(host.t3.atoms.threads.threadShellAtom(ref))
-    }
-  } catch {}
+  // 2. Thread shell -> worktreePath + projectId + title
+  const shell = getThreadShell(host, ref)
 
   // 3. Draft session fallback for brand-new (unsubmitted) threads
   let draftSession = null
@@ -66,8 +95,9 @@ export function resolveThreadContext(host, t3, chatState) {
     }
   } catch {}
 
-  const cwd = worktreePath || workspaceRoot || null
+  const cwd = worktreePath || workspaceRoot || chatState?.fallbackCwd || null
   const draftTarget = ref || draftId || null
+  const title = typeof shell?.title === 'string' ? shell.title.trim() : ''
 
   return {
     threadKey,
@@ -81,6 +111,7 @@ export function resolveThreadContext(host, t3, chatState) {
     worktreePath,
     isLocal,
     envLabel,
+    title,
   }
 }
 

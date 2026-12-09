@@ -1,6 +1,7 @@
 // Composer integration: 1:1 Claude Code quote-to-chat experience via T3 Code's
 // native Composer Draft Store (review-comment chips) + AbovePrompt Ⓗ chip bar
 // with hover preview, Locate, and Remove. Coexists cleanly with RightMD's chip bar.
+import { getThreadShell, makeThreadKey, toRelativePath } from './thread.js'
 
 const MAX_FILE_PATH_CHARS = 2048
 const MAX_SECTION_TITLE_CHARS = 180
@@ -122,6 +123,49 @@ export function findMainComposerForm(host) {
   return [...document.querySelectorAll('form[data-chat-composer-form="true"]')].find((el) => !el.closest('[data-side-chat-pane]')) ?? null
 }
 
+export function findSideChatPane(threadId) {
+  if (!threadId || typeof document === 'undefined') return null
+  for (const el of document.querySelectorAll('[data-side-chat-pane]')) {
+    if (el.getAttribute('data-side-chat-pane') === threadId) return el
+  }
+  return null
+}
+
+export function findMountedSideChatPanes() {
+  if (typeof document === 'undefined') return []
+  const out = []
+  for (const el of document.querySelectorAll('[data-side-chat-pane]')) {
+    const threadId = el.getAttribute('data-side-chat-pane')
+    if (threadId) out.push({ threadId, pane: el })
+  }
+  return out
+}
+
+export function findSideChatComposerHost(threadId) {
+  const pane = findSideChatPane(threadId)
+  if (!pane) return null
+  return pane.querySelector('[data-slot="composer-host"]')
+}
+
+export function findSideChatComposerEditor(threadId) {
+  const composerHost = findSideChatComposerHost(threadId)
+  if (!composerHost) return null
+  return composerHost.querySelector('[data-testid="composer-editor"]')
+}
+
+export function findSideChatComposerForm(threadId) {
+  const pane = findSideChatPane(threadId)
+  if (!pane) return null
+  const composerHost = pane.querySelector('[data-slot="composer-host"]')
+  if (composerHost) {
+    const inside =
+      composerHost.querySelector('form[data-chat-composer-form="true"]') ||
+      composerHost.closest('form[data-chat-composer-form="true"]')
+    if (inside && (!pane.contains || pane.contains(inside))) return inside
+  }
+  return pane.querySelector('form[data-chat-composer-form="true"]')
+}
+
 // Coexistence helper: RightMD requires its bar to sit immediately before composerHost.
 // RightHTML sits immediately before any contiguous run of chip bars preceding composerHost
 // so the two extensions never swap positions or cause DOM churn.
@@ -146,8 +190,8 @@ export function findChipBarAnchor(composerHost) {
   return anchor
 }
 
-export function createComposerBridge(host, { getT3, getThread, onLocate, isActive = () => true, t }) {
-  // Maps review-comment id -> { absPath, rel, lines, text, heading, selector }
+export function createComposerBridge(host, { getT3, getThread, getQuoteTarget, onLocate, isActive = () => true, t }) {
+  // Maps review-comment id -> { absPath, rel, lines, text, heading, selector, targetRef }
   const registry = new Map()
 
   function getDraftStore() {
@@ -173,10 +217,13 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
     const nonRightHtmlContexts =
       (draft.images?.length || 0) +
       (draft.files?.length || 0) +
+      (draft.persistedAttachments?.length || 0) +
+      (draft.nonPersistedImageIds?.length || 0) +
       (draft.terminalContexts?.length || 0) +
       (draft.previewAnnotations?.length || 0) +
       (draft.threadContexts?.length || 0) +
       (draft.environmentContexts?.length || 0) +
+      (draft.replyTo ? 1 : 0) +
       (draft.reviewComments?.filter((c) => !String(c.id).startsWith('righthtml-')).length || 0)
     return cleanPrompt.length > 0 || nonRightHtmlContexts > 0
   }
@@ -208,18 +255,133 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
     store.getState().setPrompt(draftTarget, `${current}${sep}${trimmed} `)
   }
 
-  async function stageQuote({ absPath, rel, text, prompt, heading, selector, lines, mode = 'insert' }) {
-    const store = getDraftStore()
-    const thread = getThread()
-    if (!store) throw new Error('T3 composer store unavailable')
-    if (!thread?.draftTarget) throw new Error('No active thread')
+  function waitTwoFramesAndTick() {
+    return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))))
+  }
 
-    const draftTarget = thread.draftTarget
+  function snapshotSendableDraft(draft) {
+    if (!draft) return ''
+    try {
+      return JSON.stringify({
+        prompt: String(draft.prompt || '').trim(),
+        reviewComments: (draft.reviewComments || []).map((c) => `${c.id}:${c.filePath}:${c.rangeLabel}:${c.diff || ''}`),
+        images: (draft.images || []).map((x) => x?.id || x?.name || String(x)),
+        files: (draft.files || []).map((x) => x?.id || x?.path || x?.name || String(x)),
+        nonPersistedImageIds: draft.nonPersistedImageIds || [],
+        persistedAttachments: (draft.persistedAttachments || []).map((x) => x?.id || x?.name || String(x)),
+        terminalContexts: (draft.terminalContexts || []).map((x) => x?.id || x?.contextId || String(x)),
+        previewAnnotations: (draft.previewAnnotations || []).map((x) => x?.id || x?.contextId || String(x)),
+        threadContexts: (draft.threadContexts || []).map((x) => x?.id || x?.contextId || String(x)),
+        environmentContexts: (draft.environmentContexts || []).map((x) => x?.id || x?.contextId || String(x)),
+        replyTo: draft.replyTo ?? null,
+      })
+    } catch {
+      return String(Date.now())
+    }
+  }
+
+  function draftTargetKeyOf(dt) {
+    if (!dt) return null
+    return typeof dt === 'string' ? dt : makeThreadKey(dt)
+  }
+
+  async function waitForSideChatForm(target, isStillValid, timeoutMs = 1500) {
+    const findReady = () => {
+      const form = findSideChatComposerForm(target.threadId)
+      if (!form || typeof form.requestSubmit !== 'function') return null
+      if (form.isConnected === false) return null
+      const editor = findSideChatComposerEditor(target.threadId)
+      if (!editor || editor.isConnected === false) return null
+      return form
+    }
+
+    let form = findReady()
+    if (!form) {
+      const rightPanelStore = getT3()?.rightPanelStore
+      if (rightPanelStore && target.parentRef && target.sideSurfaceId) {
+        try {
+          rightPanelStore.getState().activateSurface?.(target.parentRef, target.sideSurfaceId)
+        } catch {}
+      }
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline && isStillValid()) {
+        await new Promise((r) => requestAnimationFrame(r))
+        form = findReady()
+        if (form) break
+      }
+    }
+    if (!form || !isStillValid()) return null
+    await waitTwoFramesAndTick()
+    if (!isStillValid()) return null
+    const latest = findReady()
+    return latest && latest.isConnected !== false ? latest : null
+  }
+
+  function getSideChatUnavailableReason(target) {
+    if (!target?.isSideChat) return null
+    const shell = getThreadShell(host, target.ref)
+    if (shell?.deletedAt != null) return 'deleted'
+    if (shell?.lineage?.relationshipToParent === 'subagent' && shell?.creationSource === 'provider') {
+      return 'read-only'
+    }
+    const rightPanelStore = getT3()?.rightPanelStore
+    const parentKey = target.parentThreadKey || makeThreadKey(target.parentRef) || getThread()?.threadKey || null
+    if (rightPanelStore && parentKey && target.threadId) {
+      const byThreadKey = rightPanelStore.getState?.()?.byThreadKey
+      if (byThreadKey && typeof byThreadKey === 'object') {
+        const ps = byThreadKey[parentKey]
+        const hasTab =
+          !!ps &&
+          Array.isArray(ps.surfaces) &&
+          ps.surfaces.some((s) => s.kind === 'thread' && s.threadId === target.threadId)
+        if (!hasTab) return 'closed'
+      }
+    }
+    return null
+  }
+
+  async function stageQuote({ absPath, rel, sourceRoot, text, prompt, heading, selector, lines, mode = 'insert', targetThread } = {}) {
+    const store = getDraftStore()
+    const target = targetThread || getQuoteTarget?.() || getThread()
+    if (!store) throw new Error('T3 composer store unavailable')
+    if (!target) throw new Error('No active thread')
+
+    const isSideChat = !!target.isSideChat
+    const targetTitle = target.title || ''
+    const preUnavail =
+      target.canStage === false || target.unavailableReason
+        ? target.unavailableReason || 'closed'
+        : getSideChatUnavailableReason(target)
+    if (preUnavail) {
+      return {
+        ok: false,
+        mode: 'target-unavailable',
+        reason: preUnavail,
+        isSideChat,
+        targetTitle,
+      }
+    }
+    if (!target.draftTarget) throw new Error('No active thread')
+
+    const draftTarget = target.draftTarget
     const existingDraft = getDraft(draftTarget)
     const hadOtherDraft = mode === 'send' && hasUnrelatedDraft(existingDraft)
 
-    const comment = buildReviewComment({ rel, text, heading, selector, lines })
-    registry.set(comment.id, { absPath, rel, lines, text, heading, selector, comment })
+    const sameRoot =
+      !sourceRoot || !target.cwd || sourceRoot.replace(/\/+$/, '') === target.cwd.replace(/\/+$/, '')
+    const chipRel = sameRoot ? (target.cwd && absPath ? toRelativePath(target.cwd, absPath) : rel) : absPath || rel
+    const comment = buildReviewComment({ rel: chipRel, text, heading, selector, lines })
+    registry.set(comment.id, {
+      absPath,
+      rel: chipRel,
+      sourceRoot: sourceRoot || '',
+      lines,
+      text,
+      heading,
+      selector,
+      comment,
+      targetRef: target.ref || null,
+    })
 
     store.getState().addReviewComment(draftTarget, comment, {
       appendReference: true,
@@ -231,33 +393,79 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
     }
 
     if (mode !== 'send') {
-      return { ok: true, mode: 'insert', id: comment.id }
+      return { ok: true, mode: 'insert', id: comment.id, isSideChat, targetTitle }
     }
 
     if (hadOtherDraft) {
-      return { ok: true, mode: 'staged-existing-draft', id: comment.id }
+      return { ok: true, mode: 'staged-existing-draft', id: comment.id, isSideChat, targetTitle }
     }
 
-    // Wait two frames + a macrotask tick so React's useLayoutEffect (TipTap sync)
-    // AND useEffect ref updates commit before form.requestSubmit().
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))))
-    const form = findMainComposerForm(host)
-    if (!form || typeof form.requestSubmit !== 'function') {
-      return { ok: true, mode: 'staged-no-form', id: comment.id }
+    const stagedSnapshot = snapshotSendableDraft(getDraft(draftTarget))
+    const stagedMain = getThread()
+    const expectedMainKey = isSideChat
+      ? target.parentThreadKey || stagedMain?.threadKey || makeThreadKey(stagedMain?.ref) || null
+      : target.threadKey || makeThreadKey(target.ref) || stagedMain?.threadKey || makeThreadKey(stagedMain?.ref) || null
+    const expectedDraftKey = draftTargetKeyOf(draftTarget)
+    const isTargetContextStillActive = () => {
+      if (!isActive()) return false
+      const curMain = getThread()
+      if (!curMain) return false
+      if (expectedMainKey) {
+        const curMainKey = curMain.threadKey || makeThreadKey(curMain.ref)
+        if (curMainKey && curMainKey !== expectedMainKey) return false
+      }
+      if (!isSideChat && expectedDraftKey) {
+        const curDraftKey = draftTargetKeyOf(curMain.draftTarget)
+        if (curDraftKey && curDraftKey !== expectedDraftKey) return false
+      }
+      if (isSideChat && getSideChatUnavailableReason(target)) return false
+      return true
+    }
+
+    let form = null
+    if (isSideChat) {
+      // Strictly submit the side chat's own form; NEVER fall back to the main composer form.
+      form = await waitForSideChatForm(target, isTargetContextStillActive)
+    } else {
+      const initialMainForm = findMainComposerForm(host)
+      // Wait two frames + a macrotask tick so React's useLayoutEffect (TipTap sync)
+      // AND useEffect ref updates commit before form.requestSubmit().
+      await waitTwoFramesAndTick()
+      if (isTargetContextStillActive()) {
+        const latestMainForm = findMainComposerForm(host)
+        const formReplaced = !!initialMainForm && latestMainForm !== initialMainForm
+        form = formReplaced ? null : latestMainForm
+      }
+    }
+
+    const latestDraft = getDraft(draftTarget)
+    const stillPresent = !!latestDraft?.reviewComments?.some((c) => c.id === comment.id)
+    if (!stillPresent) {
+      return { ok: false, mode: 'removed-before-send', id: comment.id, isSideChat, targetTitle }
+    }
+    const postWaitUnavail = isSideChat ? getSideChatUnavailableReason(target) : null
+    if (postWaitUnavail) {
+      return { ok: false, mode: 'target-unavailable', reason: postWaitUnavail, id: comment.id, isSideChat, targetTitle }
+    }
+    if (snapshotSendableDraft(latestDraft) !== stagedSnapshot) {
+      return { ok: true, mode: 'staged-existing-draft', id: comment.id, isSideChat, targetTitle }
+    }
+    if (!form || typeof form.requestSubmit !== 'function' || !isTargetContextStillActive()) {
+      return { ok: true, mode: 'staged-no-form', id: comment.id, isSideChat, targetTitle }
     }
     form.requestSubmit()
-    return { ok: true, mode: 'send', id: comment.id }
+    return { ok: true, mode: 'send', id: comment.id, isSideChat, targetTitle }
   }
 
-  function removeChip(commentId) {
+  function removeChip(commentId, explicitDraftTarget) {
     const store = getDraftStore()
-    const thread = getThread()
-    if (!store || !thread?.draftTarget) return
-    store.getState().removeReviewComment(thread.draftTarget, commentId)
+    const draftTarget = explicitDraftTarget || getThread()?.draftTarget
+    if (!store || !draftTarget) return
+    store.getState().removeReviewComment(draftTarget, commentId)
     registry.delete(commentId)
   }
 
-  function locateChip(comment) {
+  function locateChip(comment, explicitTargetRef) {
     const meta = registry.get(comment.id)
     const range =
       meta?.lines ||
@@ -269,9 +477,11 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
     onLocate?.({
       absPath: meta?.absPath || '',
       rel: meta?.rel || comment.filePath,
+      sourceRoot: meta?.sourceRoot || '',
       text: meta?.text || comment.diff || '',
       selector: meta?.selector || '',
       lines: range,
+      targetThreadRef: explicitTargetRef ?? meta?.targetRef ?? getThread()?.ref ?? null,
     })
   }
 
@@ -314,43 +524,59 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
   }
 
   // Click (or Alt-click to skip T3's details popover) strictly on RightHTML
-  // review-comment chips (righthtml-*) inside the composer or sent chat bubbles.
+  // review-comment chips (righthtml-*) inside either the main composer/messages
+  // or a side-chat pane's composer/messages.
   function attachChipClickListener() {
     const onClick = (e) => {
       if (!isActive()) return
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return
       const target = e.target
       if (!(target instanceof Element)) return
+      const mainThread = getThread()
+      if (!mainThread) return
 
       // 1. Inside composer editor: resolve TipTap composer-context-reference node
       const editorEl = target.closest('[data-testid="composer-editor"]')
-      if (editorEl && !editorEl.closest('[data-side-chat-pane]') && editorEl.editor?.view) {
+      if (editorEl && editorEl.editor?.view) {
+        const sidePane = editorEl.closest('[data-side-chat-pane]')
+        const sideThreadId = sidePane?.getAttribute('data-side-chat-pane') || null
+        const sideRef =
+          sideThreadId && mainThread.environmentId && sideThreadId !== mainThread.threadId
+            ? { environmentId: mainThread.environmentId, threadId: sideThreadId }
+            : null
+        const draftTarget = sideRef || mainThread.draftTarget
+        const locateTargetRef = sideRef || mainThread.ref || null
         const ctxId = resolveComposerChipContextId(editorEl, target)
         if (typeof ctxId === 'string' && ctxId.startsWith('review-comment_righthtml-')) {
           const id = ctxId.slice('review-comment_'.length)
-          const draft = getDraft(getThread()?.draftTarget)
+          const draft = getDraft(draftTarget)
           const c = draft?.reviewComments?.find((x) => x.id === id)
           if (c) {
             if (e.altKey) {
               e.preventDefault()
               e.stopImmediatePropagation()
             }
-            locateChip(c)
+            locateChip(c, locateTargetRef)
           }
         }
         return
       }
 
-      // 2. Inside sent message bubble: match only RightHTML context records
+      // 2. Inside sent message bubble: match only RightHTML context records from that thread
       const msgEl = target.closest('[data-message-id]')
       if (!msgEl) return
       const chip = target.closest('[data-context-chip], [data-composer-context-reference], button')
       if (!chip) return
       const msgId = msgEl.getAttribute('data-message-id')
-      const thread = getThread()
-      if (!msgId || !thread?.ref || !host.t3?.atoms?.threadState) return
+      const sidePane = msgEl.closest('[data-side-chat-pane]')
+      const sideThreadId = sidePane?.getAttribute('data-side-chat-pane') || null
+      const targetRef =
+        sideThreadId && mainThread.environmentId && sideThreadId !== mainThread.threadId
+          ? { environmentId: mainThread.environmentId, threadId: sideThreadId }
+          : mainThread.ref
+      if (!msgId || !targetRef || !host.t3?.atoms?.threadState) return
       try {
-        const res = host.t3.get(host.t3.atoms.threadState(thread.ref.environmentId, thread.ref.threadId))
+        const res = host.t3.get(host.t3.atoms.threadState(targetRef.environmentId, targetRef.threadId))
         const msgs = res?.value?.data?.value?.messages
         if (!Array.isArray(msgs)) return
         const msg = msgs.find((m) => m.id === msgId)
@@ -385,6 +611,7 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
                   ? `${hit.startIndex + 1}-${hit.endIndex + 1}`
                   : String(hit.startIndex + 1)
                 : undefined,
+            targetThreadRef: targetRef,
           })
         }
       } catch {}
@@ -393,50 +620,95 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
     return () => window.removeEventListener('click', onClick, true)
   }
 
-  // ---- AbovePrompt Chip Bar (1:1 Claude Code RightHTML Ⓗ hover card & actions) ----
+  // ---- AbovePrompt Chip Bar (supports main composer AND mounted side-chat composers) ----
   function createChipBarController({ isEnabled }) {
-    let barEl = null
-    let openCardId = null
-    let closeTimer = null
+    const slots = new Map() // 'main' | `side:${threadId}` -> { barEl, openCardId, closeTimer, lastSig }
     let unsubDraft = null
     let observer = null
     let rafId = null
-    let lastSig = ''
     let alive = true
 
-    function removeBar() {
-      barEl?.remove()
-      barEl = null
-      lastSig = ''
+    function removeSlot(key) {
+      const slot = slots.get(key)
+      if (!slot) return
+      clearTimeout(slot.closeTimer)
+      slot.barEl?.remove()
+      slots.delete(key)
+    }
+
+    function removeAllBars() {
+      for (const key of [...slots.keys()]) removeSlot(key)
+    }
+
+    function ensureSlot({ key, composerHost, draftTarget, locateTargetRef }, forceRender) {
+      if (!composerHost || !draftTarget) {
+        removeSlot(key)
+        return
+      }
+      const draft = getDraft(draftTarget)
+      const chips = (draft?.reviewComments ?? []).filter((c) => String(c.id).startsWith('righthtml-'))
+      if (!chips.length) {
+        removeSlot(key)
+        return
+      }
+
+      let slot = slots.get(key)
+      if (!slot) {
+        const barEl = document.createElement('div')
+        barEl.className = 'rht-chip-bar'
+        barEl.setAttribute('data-righthtml-chip-bar', 'true')
+        slot = { barEl, openCardId: null, closeTimer: null, lastSig: '' }
+        slots.set(key, slot)
+      }
+      const needsAttach = !isChipBarAttached(slot.barEl, composerHost)
+      if (needsAttach) {
+        const anchor = findChipBarAnchor(composerHost)
+        composerHost.parentElement?.insertBefore(slot.barEl, anchor)
+      }
+      const sig = `${chips.map((c) => `${c.id}:${c.filePath}:${c.rangeLabel}`).join('|')}||${slot.openCardId || ''}||${t('t3.chipLocate')}`
+      if (forceRender || needsAttach || sig !== slot.lastSig) {
+        slot.lastSig = sig
+        renderBar(slot, chips, draftTarget, locateTargetRef)
+      }
     }
 
     function ensureMounted(forceRender = false) {
-      if (!alive || !isEnabled()) return removeBar()
-      const composerHost = findMainComposerHost(host)
-      const thread = getThread()
-      if (!composerHost || !thread?.draftTarget) return removeBar()
-      const draft = getDraft(thread.draftTarget)
-      const chips = (draft?.reviewComments ?? []).filter((c) => String(c.id).startsWith('righthtml-'))
-      if (!chips.length) {
-        openCardId = null
-        return removeBar()
+      if (!alive || !isEnabled()) return removeAllBars()
+      const mainThread = getThread()
+      if (!mainThread) return removeAllBars()
+
+      const targets = []
+      const mainHost = findMainComposerHost(host)
+      if (mainHost && mainThread.draftTarget) {
+        targets.push({
+          key: 'main',
+          composerHost: mainHost,
+          draftTarget: mainThread.draftTarget,
+          locateTargetRef: mainThread.ref || null,
+        })
       }
 
-      if (!barEl) {
-        barEl = document.createElement('div')
-        barEl.className = 'rht-chip-bar'
-        barEl.setAttribute('data-righthtml-chip-bar', 'true')
-        lastSig = ''
+      if (mainThread.environmentId) {
+        for (const { threadId, pane } of findMountedSideChatPanes()) {
+          if (threadId === mainThread.threadId) continue
+          const sideHost = pane.querySelector('[data-slot="composer-host"]')
+          if (!sideHost) continue
+          const sideRef = { environmentId: mainThread.environmentId, threadId }
+          targets.push({
+            key: `side:${threadId}`,
+            composerHost: sideHost,
+            draftTarget: sideRef,
+            locateTargetRef: sideRef,
+          })
+        }
       }
-      const needsAttach = !isChipBarAttached(barEl, composerHost)
-      if (needsAttach) {
-        const anchor = findChipBarAnchor(composerHost)
-        composerHost.parentElement?.insertBefore(barEl, anchor)
+
+      const activeKeys = new Set(targets.map((x) => x.key))
+      for (const key of [...slots.keys()]) {
+        if (!activeKeys.has(key)) removeSlot(key)
       }
-      const sig = `${chips.map((c) => `${c.id}:${c.filePath}:${c.rangeLabel}`).join('|')}||${openCardId || ''}||${t('t3.chipLocate')}`
-      if (forceRender || needsAttach || sig !== lastSig) {
-        lastSig = sig
-        renderBar(chips)
+      for (const target of targets) {
+        ensureSlot(target, forceRender)
       }
     }
 
@@ -448,19 +720,20 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
       })
     }
 
-    function renderBar(chips) {
+    function renderBar(slot, chips, draftTarget, locateTargetRef) {
+      const { barEl } = slot
       if (!barEl) return
-      const active = chips.find((c) => c.id === openCardId) || null
+      const active = chips.find((c) => c.id === slot.openCardId) || null
       barEl.replaceChildren()
 
       if (active) {
         const card = document.createElement('div')
         card.className = 'rht-chip-card'
-        card.addEventListener('pointerenter', () => clearTimeout(closeTimer))
+        card.addEventListener('pointerenter', () => clearTimeout(slot.closeTimer))
         card.addEventListener('pointerleave', () => {
-          clearTimeout(closeTimer)
-          closeTimer = setTimeout(() => {
-            openCardId = null
+          clearTimeout(slot.closeTimer)
+          slot.closeTimer = setTimeout(() => {
+            slot.openCardId = null
             ensureMounted()
           }, 180)
         })
@@ -486,14 +759,14 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
         removeBtn.className = 'rht-chip-btn'
         removeBtn.textContent = `✕ ${t('t3.chipRemove')}`
         removeBtn.onclick = () => {
-          openCardId = null
-          removeChip(active.id)
+          slot.openCardId = null
+          removeChip(active.id, draftTarget)
         }
         const locateBtn = document.createElement('button')
         locateBtn.type = 'button'
         locateBtn.className = 'rht-chip-btn primary'
         locateBtn.textContent = `⌖ ${t('t3.chipLocate')}`
-        locateBtn.onclick = () => locateChip(active)
+        locateBtn.onclick = () => locateChip(active, locateTargetRef)
         actions.append(removeBtn, locateBtn)
 
         card.append(head, excerpt, actions)
@@ -505,25 +778,25 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
       chips.forEach((c, idx) => {
         const pill = document.createElement('button')
         pill.type = 'button'
-        pill.className = `rht-chip-pill${c.id === openCardId ? ' on' : ''}`
+        pill.className = `rht-chip-pill${c.id === slot.openCardId ? ' on' : ''}`
         const name = (c.filePath || '').split('/').pop() || c.filePath
         pill.title = `${c.filePath}${c.rangeLabel ? ` (${c.rangeLabel})` : ''}`
         pill.textContent = `Ⓗ ${idx + 1} · ${name}${c.rangeLabel ? ` ${c.rangeLabel}` : ''}`
         pill.addEventListener('pointerenter', () => {
-          clearTimeout(closeTimer)
-          if (openCardId !== c.id) {
-            openCardId = c.id
-            renderBar(chips)
+          clearTimeout(slot.closeTimer)
+          if (slot.openCardId !== c.id) {
+            slot.openCardId = c.id
+            renderBar(slot, chips, draftTarget, locateTargetRef)
           }
         })
         pill.addEventListener('pointerleave', () => {
-          clearTimeout(closeTimer)
-          closeTimer = setTimeout(() => {
-            openCardId = null
+          clearTimeout(slot.closeTimer)
+          slot.closeTimer = setTimeout(() => {
+            slot.openCardId = null
             ensureMounted()
           }, 220)
         })
-        pill.addEventListener('click', () => locateChip(c))
+        pill.addEventListener('click', () => locateChip(c, locateTargetRef))
         row.append(pill)
       })
       barEl.append(row)
@@ -556,14 +829,13 @@ export function createComposerBridge(host, { getT3, getThread, onLocate, isActiv
 
     function dispose() {
       alive = false
-      clearTimeout(closeTimer)
-      if (rafId != null) cancelAnimationFrame(rafId)
+      if (rafId != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
       rafId = null
       unsubDraft?.()
       unsubDraft = null
       observer?.disconnect()
       observer = null
-      removeBar()
+      removeAllBars()
     }
 
     return { start, refresh, dispose }

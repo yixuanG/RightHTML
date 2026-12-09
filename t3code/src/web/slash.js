@@ -1,6 +1,7 @@
-// Optional /html and /html-locate slash command interception in T3 Code's composer.
+// Optional /html and /html-locate slash command interception in T3 Code's composer
+// (supports both the main composer and mounted side-chat composers).
 // Strictly guarded against IME composition, Shift+Enter, and T3's open slash menu.
-import { findMainComposerEditor, findMainComposerForm } from './composer.js'
+import { findMainComposerEditor } from './composer.js'
 
 const FILE_ARG =
   /^(?:"([^"\n]+\.html?)"|(\S+\.html?))(?::(\d+(?:-\d+)?))?(?:\s+([\s\S]*))?$/i
@@ -35,37 +36,50 @@ export function parseSlashCommand(raw) {
 }
 
 export function attachSlashCommands(host, { isEnabled, getT3, getThread, onCommand }) {
-  function clearComposer(editorEl) {
+  function resolveEditorTarget(editorEl) {
+    const mainThread = getThread()
+    if (!mainThread || !editorEl) return null
+    const sidePane = editorEl.closest('[data-side-chat-pane]')
+    if (sidePane) {
+      const sideThreadId = sidePane.getAttribute('data-side-chat-pane')
+      if (!sideThreadId || !mainThread.environmentId || sideThreadId === mainThread.threadId) return null
+      const sideRef = { environmentId: mainThread.environmentId, threadId: sideThreadId }
+      return { draftTarget: sideRef, targetThreadRef: sideRef }
+    }
+    if (editorEl !== findMainComposerEditor(host)) return null
+    if (!mainThread.draftTarget) return null
+    return { draftTarget: mainThread.draftTarget, targetThreadRef: mainThread.ref }
+  }
+
+  function clearComposer(editorEl, draftTarget) {
     try {
       if (editorEl?.editor?.commands?.clearContent) {
         editorEl.editor.commands.clearContent(true)
       }
     } catch {}
     const store = getT3()?.draftStore
-    const target = getThread()?.draftTarget
-    if (store && target) {
+    if (store && draftTarget) {
       try {
-        store.getState().setPrompt(target, '')
+        store.getState().setPrompt(draftTarget, '')
       } catch {}
     }
   }
 
-  function currentPrompt(editorEl) {
+  function currentPrompt(editorEl, draftTarget) {
     const store = getT3()?.draftStore
-    const target = getThread()?.draftTarget
-    const fromStore = store && target ? store.getState().getComposerDraft(target)?.prompt : undefined
+    const fromStore = store && draftTarget ? store.getState().getComposerDraft(draftTarget)?.prompt : undefined
     if (typeof fromStore === 'string' && fromStore.trim()) return fromStore
     return editorEl?.textContent || ''
   }
 
-  function tryHandle(editorEl, e) {
-    if (!isEnabled()) return false
-    const cmd = parseSlashCommand(currentPrompt(editorEl))
+  function tryHandle(editorEl, resolved, e) {
+    if (!isEnabled() || !resolved) return false
+    const cmd = parseSlashCommand(currentPrompt(editorEl, resolved.draftTarget))
     if (!cmd) return false
     e.preventDefault()
     e.stopImmediatePropagation()
-    clearComposer(editorEl)
-    void onCommand(cmd)
+    clearComposer(editorEl, resolved.draftTarget)
+    void onCommand(cmd, { targetThreadRef: resolved.targetThreadRef })
     return true
   }
 
@@ -73,22 +87,26 @@ export function attachSlashCommands(host, { isEnabled, getT3, getThread, onComma
     if (!isEnabled()) return
     if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return
     if (e.isComposing || e.keyCode === 229) return
-    const editorEl = findMainComposerEditor(host)
-    if (!editorEl) return
     const target = e.target
-    if (!(target instanceof Node) || !editorEl.contains(target)) return
+    if (!(target instanceof Element)) return
+    const editorEl = target.closest('[data-testid="composer-editor"]')
+    if (!editorEl) return
     // Respect T3's open slash-command / mention popup
     if (editorEl.getAttribute('aria-activedescendant')) return
-    tryHandle(editorEl, e)
+    const resolved = resolveEditorTarget(editorEl)
+    if (!resolved) return
+    tryHandle(editorEl, resolved, e)
   }
 
   const onSubmit = (e) => {
     if (!isEnabled()) return
-    const form = findMainComposerForm(host)
-    if (!form || e.target !== form) return
-    const editorEl = findMainComposerEditor(host)
+    const form = e.target
+    if (!(form instanceof Element) || !form.matches('form[data-chat-composer-form="true"]')) return
+    const editorEl = form.querySelector('[data-testid="composer-editor"]')
     if (!editorEl) return
-    tryHandle(editorEl, e)
+    const resolved = resolveEditorTarget(editorEl)
+    if (!resolved) return
+    tryHandle(editorEl, resolved, e)
   }
 
   window.addEventListener('keydown', onKeyDown, true)
