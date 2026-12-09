@@ -67,6 +67,23 @@ describe('t3code build & t3code-extensions host contract', () => {
     assert.deepEqual(entries.web, ['web.js'])
     assert.deepEqual(entries.styles, ['styles.css'])
     assert.deepEqual(entries.server, ['server.mjs'])
+
+    // Verify repo-root plugin.json (used by T3 Code Extensions Community / GitHub installs)
+    const repoRoot = path.resolve(ROOT, '..')
+    const rootManifestText = fs.readFileSync(path.join(repoRoot, 'plugin.json'), 'utf8')
+    const rootManifest = JSON.parse(rootManifestText)
+    const rootFiles = { 'plugin.json': rootManifestText }
+    for (const rel of [
+      ...rootManifest.entries.web,
+      ...rootManifest.entries.styles,
+      rootManifest.entries.server,
+    ]) {
+      rootFiles[rel] = fs.readFileSync(path.join(repoRoot, rel), 'utf8')
+    }
+    const rootEntries = pure.t3xCheckManifest(rootManifest, rootFiles)
+    assert.deepEqual(rootEntries.web, ['t3code/dist/web.js'])
+    assert.deepEqual(rootEntries.styles, ['t3code/dist/styles.css'])
+    assert.deepEqual(rootEntries.server, ['t3code/dist/server.mjs'])
   })
 
   it('styles.css has zero global selector leakage, zero :root, and zero external url()', () => {

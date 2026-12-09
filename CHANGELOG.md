@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 — 2026-12-09
+
+- Native **T3 Code Extensions** plugin (`t3code/`, published to the T3 Extensions Community via root `plugin.json` and `t3code-extension` topic): docks RightHTML directly inside T3 Code's right panel with on-demand ephemeral loopback preview (no always-on port-4527/4529 gateway), Electron-hardened iframe sandbox, ShadowRoot CodeMirror 6 source mode, native `⌘L` composer review-comment chips, `Ⓗ` chip bar coexisting cleanly with RightMD, `/html` & `/html-locate` slash commands, and native T3 settings.
+- Single-click direct text editing: clicking any text-editable element immediately opens `contentEditable` with the caret placed at the click point (shared across the standalone web editor and T3 Code extension).
+
 ## 0.1.0 — 2026-12-04
 
 First release. RightHTML is forked from [RightMD](https://github.com/yixuanG/RightMD)

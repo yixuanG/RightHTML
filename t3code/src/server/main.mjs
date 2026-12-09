@@ -232,7 +232,7 @@ async function listHtmlFiles(rootDir) {
 }
 
 export function createServerCore({
-  version = '0.1.0',
+  version = '0.2.0',
   lang = () => 'en',
   log = () => {},
   runtimeCode = EMBEDDED_RUNTIME,

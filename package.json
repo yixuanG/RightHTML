@@ -1,6 +1,6 @@
 {
   "name": "righthtml",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "WYSIWYG HTML side editor for coding agents: click an element, edit text in place or quote it to the agent, see every edit live in the page",
   "license": "MIT",
   "author": "Yixuan Guo",

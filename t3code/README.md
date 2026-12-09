@@ -41,11 +41,9 @@ Outputs `t3code/dist/`:
 ## Install in T3 Code Extensions
 
 1. Open **T3 Code Extensions.app** → **Settings → Extensions**.
-2. **One-click URL install (recommended)**: Open **Install from URL** and paste:
-   ```text
-   https://yixuang.github.io/RightHTML/extension/plugin.json
-   ```
-   Or download [`righthtml-t3code.zip`](https://yixuang.github.io/RightHTML/extension/righthtml-t3code.zip) and click **Upload ZIP** (for local dev, click **Add local extension** and select `t3code/dist/`).
+2. **Community (recommended)**: Open **Browse → Community**, search **RightHTML**, and click **Install** (supports one-click update checks from GitHub Releases).
+   - Or open **Install from URL** and paste `https://github.com/yixuanG/RightHTML` (or `https://yixuang.github.io/RightHTML/extension/plugin.json`).
+   - Or download [`righthtml-t3code.zip`](https://yixuang.github.io/RightHTML/extension/righthtml-t3code.zip) and click **Upload ZIP** (for local dev, click **Add local extension** and select `t3code/dist/`).
 3. Approve the permission prompt (`UI`, `Background server`, `T3 data`).
 4. Open any `.html` or `.htm` file in T3's right panel (or press `⌘⌥⇧H` / type `/html`).
 

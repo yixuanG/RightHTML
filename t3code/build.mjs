@@ -126,6 +126,26 @@ async function copyManifest() {
   if (pkg.version) manifest.version = pkg.version
   const dst = path.join(DIST, 'plugin.json')
   await fsp.writeFile(dst, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+
+  // Also emit repo-root plugin.json pointing into t3code/dist/ so T3 Code Extensions
+  // Community (topic: t3code-extension) and GitHub URL installs work out of the box.
+  const rootManifest = {
+    ...manifest,
+    entries: {
+      ...(manifest.entries?.web
+        ? {
+            web: Array.isArray(manifest.entries.web)
+              ? manifest.entries.web.map((p) => `t3code/dist/${p}`)
+              : `t3code/dist/${manifest.entries.web}`,
+          }
+        : {}),
+      ...(manifest.entries?.styles
+        ? { styles: manifest.entries.styles.map((p) => `t3code/dist/${p}`) }
+        : {}),
+      ...(manifest.entries?.server ? { server: `t3code/dist/${manifest.entries.server}` } : {}),
+    },
+  }
+  await fsp.writeFile(path.join(ROOT, 'plugin.json'), `${JSON.stringify(rootManifest, null, 2)}\n`, 'utf8')
   return dst
 }
 
@@ -163,6 +183,15 @@ async function verifyBundle(manifestPath) {
   }
   if (total > LIMIT_TOTAL) {
     throw new Error(`Total extension size (${(total / 1048576).toFixed(2)} MB) exceeds t3x 20 MB limit`)
+  }
+  const rootManifest = JSON.parse(await fsp.readFile(path.join(ROOT, 'plugin.json'), 'utf8'))
+  const rootDeclared = [
+    ...(Array.isArray(rootManifest.entries?.web) ? rootManifest.entries.web : [rootManifest.entries?.web].filter(Boolean)),
+    ...(rootManifest.entries?.styles ?? []),
+    ...(rootManifest.entries?.server ? [rootManifest.entries.server] : []),
+  ]
+  for (const rel of rootDeclared) {
+    await fsp.stat(path.join(ROOT, rel))
   }
   return { manifest, sizes, total, declared }
 }
