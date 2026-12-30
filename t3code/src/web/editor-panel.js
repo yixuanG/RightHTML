@@ -223,7 +223,7 @@ export function createEditorPanel({
   let refusedAt = 0
   let hintedAt = 0
 
-  let draft = null // { loc, items }: what is typed in the page so far
+  let draft = null // { loc, items }, or { loc, changes } from a field of the properties panel: what is typed in the page so far
   let pageNote = null // { text, action: [label, run] }: why the page cannot be edited now
   // Text that could not be saved when its file was left (a conflict, a full disk), by
   // path. It is there again when the file is opened.
@@ -452,6 +452,7 @@ export function createEditorPanel({
 
   // `actions`: buttons, kept together when the bar wraps
   function renderBanner({ text, actions = [], kind = '' }) {
+    passFocus(bannerEl)
     bannerEl.className = kind ? `rht-banner ${kind}` : 'rht-banner'
     bannerEl.replaceChildren(el('span', {}, text), el('div', { class: 'rht-banner-acts' }, actions))
     bannerEl.hidden = false
@@ -466,7 +467,10 @@ export function createEditorPanel({
     messageBanner = false
     review?.close()
     if (noticeBanner) renderBanner(noticeBanner)
-    else bannerEl.hidden = true
+    else {
+      passFocus(bannerEl)
+      bannerEl.hidden = true
+    }
   }
 
   function setNoticeBanner(text, actions = [], kind = '') {
@@ -731,8 +735,15 @@ export function createEditorPanel({
   // ---- Undo and redo of finished edits (see web/src/editor.js) ----
   const TOAST_MS = 8000
 
+  // A control that has the focus is about to go: the keys go on in the page.
+  function passFocus(from) {
+    const at = document.activeElement
+    if (at && from?.contains(at)) frame?.focus({ preventScroll: true })
+  }
+
   function hideUndo() {
     clearTimeout(undoTimer)
+    passFocus(undoToast)
     undoToast?.remove()
     undoToast = null
   }
@@ -806,10 +817,12 @@ export function createEditorPanel({
   function takeDraft() {
     const d = draft
     draft = null
-    if (activeEdit === null || !d || d.loc !== activeEdit) return
+    if (!d) return
+    if (d.changes ? activeEdit !== null : d.loc !== activeEdit) return
     activeEdit = null
     state.pageDraft = false
-    commitVisualEdit(d.loc, d.items)
+    if (d.changes) writeElement(d)
+    else commitVisualEdit(d.loc, d.items)
     settleDisk()
   }
 
@@ -891,6 +904,10 @@ export function createEditorPanel({
     if (state.readOnly) return toast(t('file.readOnly'), 'err'), reply()
     if (!canReadPreview() || state.mode !== 'edit' || state.sourceOpen) return toast(t('preview.stale'), 'err'), reply()
     if (!unlocked()) return askConsent(m.loc, { run: () => editElement(m), refuse: reply })
+    reply({ ok: writeElement(m) })
+  }
+  // Returns whether it was possible (a change of nothing is).
+  function writeElement(m) {
     const before = state.text
     const { index } = indexFor(before)
     const node = index.byLoc.get(m.loc)?.node
@@ -899,7 +916,7 @@ export function createEditorPanel({
       done = (m.action ? planElementEdit : planBlockEdit)(before, index, m, { root: state.previewRoot })
     } catch (err) {
       toast(err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err), 'err')
-      return reply()
+      return false
     }
     if (done) {
       const { patch, revert } = done
@@ -909,7 +926,7 @@ export function createEditorPanel({
       scheduleDirtyCheck()
       settleDisk()
     }
-    reply({ ok: true })
+    return true
   }
   const elementInfo = (loc) => blockInfo(indexFor().index, loc, { locked: !unlocked(), readOnly: !!state.readOnly })
 
@@ -1013,7 +1030,7 @@ export function createEditorPanel({
           if (!quiet) toast(t('file.readOnly'), 'err')
           refuse('readOnly')
         } else if (!info?.editable) {
-          if (!quiet) toast(t('edit.notText'))
+          if (!quiet || m.words === true) toast(t('edit.notText'))
           refuse('notText')
         } else if (!unlocked()) {
           if (!quiet || (m.via === 'click' && !declined.has(state.path))) askConsent(loc)
@@ -1050,6 +1067,8 @@ export function createEditorPanel({
         // typing in a field of the properties panel, not written yet
         if (bound && activeEdit === null) {
           state.pageDraft = m.on === true
+          const d = m.on && m.draft?.trusted === true && unlocked() && !state.readOnly ? m.draft : null
+          draft = d && Number.isInteger(d.loc) && d.changes ? { loc: d.loc, changes: d.changes } : null
           if (state.pageDraft) setDirty(true)
           else scheduleDirtyCheck(), settleDisk()
         }
@@ -1206,7 +1225,10 @@ export function createEditorPanel({
       previewNeedsRefresh = true
       return
     }
-    void refreshPreview({ keepScroll: true })
+    // The page went away with whatever was being typed in it: that is written first.
+    takeDraft()
+    if (hasLocalEdits() && !state.pendingDisk) reloadSaved()
+    else void refreshPreview({ keepScroll: true })
   }
 
   // ---- CodeMirror 6 Source View (mounted in ShadowRoot -> zero <head> <style> leak) ----
@@ -1987,7 +2009,8 @@ export function createEditorPanel({
       if (modalClose === close) modalClose = null
       backdrop.remove()
       window.removeEventListener('keydown', onKey, true)
-      trigger?.focus?.({ preventScroll: true })
+      const back = trigger?.isConnected && trigger.getClientRects().length ? trigger : trigger && frame
+      back?.focus({ preventScroll: true })
       onclose?.()
     }
     const dialog = el(

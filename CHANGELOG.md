@@ -14,12 +14,15 @@ Editing a page now covers what people do to one: change words, format them, rest
 - Fixed `Shift+Enter`: the line break was written as a line feed, which the page collapses to a space once the edit is over. It is a `<br>` now. `⌥Enter` does the same, as in RightMD. Pasted lines keep their breaks too.
 - Fixed opening a paragraph whose source is indented: it no longer grows while it is edited.
 - Fixed entity spellings (`&mdash;`, `&hellip;`) being lost after a line break added in the middle of a text.
+- `<pre>` blocks that start on a new line can be edited, and keep that line break and every spelling in them.
+- A click on words that cannot be edited in place says why, instead of nothing.
+- After each edit the new source is parsed and compared with what was meant: a change the browser would read differently (a link inside a link, a row the parser moves out of its table) is refused, not written.
 
 **Working next to an agent**
 
 - **Both sides are kept** when the file changes on disk in one place while you edit another. An edit being typed is left alone until it is finished. The merge can be looked at and undone.
 - **Conflicts** show the two versions side by side, with what each choice drops. Writing over the disk checks the version you saw: if the file changed again, the comparison is refreshed instead. Your choice can be undone, and your version copied.
-- **Nothing typed gets lost.** An edit still open when the T3 Code panel closes is saved; what could not be saved is there when the file is opened again. The web editor asks before its tab closes with unsaved text.
+- **Nothing typed gets lost.** An edit still open when the T3 Code panel closes or moves is saved, down to the last key, and so is a half-typed property; what could not be saved is there when the file is opened again. The web editor asks before its tab closes with unsaved text.
 
 **Interface**
 

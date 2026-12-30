@@ -321,6 +321,7 @@ function createMarks({ LOC, COPY, MARK, adopt }) {
     const texts = nodes.filter(isText)
     const missing = () => texts.filter((n) => !has(root, n, def))
     if (name === 'link') {
+      if (on && root.closest('a')) return at // inside a link already: links do not nest
       const links = new Set(texts.map((n) => carrier(root, n, def)))
       const [link] = links
       if (on && links.size === 1 && link) {

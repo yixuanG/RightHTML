@@ -10,6 +10,7 @@ import {
   EditError,
   indexElements,
   instrumentedStartTag,
+  instrumentRange,
   invertShifts,
   setStyle,
   shiftLoc,
@@ -236,6 +237,38 @@ const LIST = `<main>
 </main>
 `
 const act = (src, needle, action) => editElement(src, { loc: src.indexOf(needle), action })
+
+test('a line break after <pre>, which the parser drops, stays, and is added where it is needed', () => {
+  // typing changes the one place, and keeps every spelling around it
+  assert.equal(edit('<pre>\n\nfirst &lt;b&gt; &#169;</pre>', [text('\nfirst <b> \u00a9Z')]), '<pre>\n\nfirst &lt;b&gt; &#169;Z</pre>')
+  assert.equal(edit('<pre>\n  in &gt; out\n</pre>', [text('  in > Out\n')]), '<pre>\n  in &gt; Out\n</pre>')
+  assert.equal(edit('<pre>\r\nab</pre>', [text('abc')]), '<pre>\r\nabc</pre>')
+  assert.equal(edit('<pre>\n\n&gt; a</pre>', [text('\n> '), strong(text('a'))]), '<pre>\n\n&gt; <strong>a</strong></pre>')
+  // content that now begins with a line break
+  assert.equal(edit('<pre>ab</pre>', [text('\nab')]), '<pre>\n\nab</pre>')
+  assert.equal(edit('<pre>\nab</pre>', [text('\nab')]), '<pre>\n\nab</pre>')
+  // put into the page as innerHTML, that line break would show
+  const src = '<pre>\n\nab</pre>'
+  assert.equal(instrumentRange(src, 5, src.length - 6), '\nab')
+})
+
+test('content that would not stay where it is put is refused', () => {
+  const link = (...children) => ({ kind: 'new', tag: 'a', href: 'https://x.y/', children })
+  const card = '<a href=/one><p>Card text</p></a><p>z</p>'
+  assert.throws(() => edit(card, [link(text('Card')), text(' text')], 13), EditError)
+  assert.throws(() => edit('<a href=/one>Read on</a>', [link(text('Read')), text(' on')]), EditError)
+  assert.equal(edit('<p>Read on</p>', [link(text('Read')), text(' on')]), '<p><a href="https://x.y/">Read</a> on</p>')
+})
+
+test('a table does not take along what the parser shows outside of it', () => {
+  const odd = '<div><p>a</p>\n<table>stray<tr><td>x</td></tr></table>\n<p>b</p></div>'
+  const at = odd.indexOf('<table')
+  for (const action of ['remove', 'copy', 'up', 'down']) assert.throws(() => editElement(odd, { loc: at, action }), EditError, action)
+  assert.throws(() => editElement(odd, { loc: odd.indexOf('<p>b'), action: 'up' }), EditError)
+  const fine = odd.replace('stray', '\n ')
+  assert.equal(editElement(fine, { loc: at, action: 'remove' }).source, '<div><p>a</p>\n<p>b</p></div>')
+  assert.equal(editElement(odd, { loc: odd.indexOf('<p>a'), action: 'remove' }).source.includes('stray'), true)
+})
 
 test('removing an element takes its lines, and nothing else', () => {
   assert.equal(act(LIST, '<section class', 'remove').source, LIST.replace(/  <section class="card">[^]*?<\/section>\n/, ''))

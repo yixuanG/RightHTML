@@ -108,8 +108,8 @@ running its scripts. They are treated as untrusted:
   a disk write only when it came on the loaded document's channel and the page
   may write: its scripts are blocked, or you chose **Allow editing**. This
   covers every path from a message to a save:
-  - a visual edit commit (or the draft of one, used when the page went away in the
-    middle of it), an element removed, duplicated or moved, or a change of an
+  - a visual edit commit or a change in the properties panel (or the draft of either,
+    used when the page went away in the middle of it), an element removed, duplicated or moved, or a change of an
     element's tag, attributes or style from the properties panel (which can write a short list of attributes and style
     properties only: no event handlers, no `javascript:` addresses, no `url()`);
   - `⌘S` pressed in the page (the runtime forwards it). In a page whose scripts

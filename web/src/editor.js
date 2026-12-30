@@ -379,7 +379,7 @@ export function createEditor(ctx) {
   // While text is typed, the page sends its draft along now and then. The page is asked
   // to end the edit before a save, a switch or a conflict view; if it does not answer,
   // or is gone, the draft is taken instead.
-  let draft = null // { loc, items }
+  let draft = null // { loc, items }, or { loc, changes } from a field of the properties panel
   const typing = () => !!app.pageDraft
   async function finish() {
     if (!typing()) return void endUntypedEdit()
@@ -389,10 +389,12 @@ export function createEditor(ctx) {
   function takeDraft() {
     const d = draft
     draft = null
-    if (activeEdit === null || !d || d.loc !== activeEdit) return
+    if (!d) return
+    if (d.changes ? activeEdit !== null : d.loc !== activeEdit) return
     activeEdit = null
     app.pageDraft = false
-    commit(d.loc, d.items)
+    if (d.changes) writeElement(d)
+    else commit(d.loc, d.items)
     ctx.files.settleDisk()
   }
   // The edit is over (written, dropped or refused): what waited for it goes on.
@@ -530,6 +532,10 @@ export function createEditor(ctx) {
     if (app.readOnly) return toast(t('file.readOnly'), 'err'), reply()
     if (!canReadPreview() || app.mode !== 'edit' || ctx.source.shown()) return toast(t('preview.stale'), 'err'), reply()
     if (!unlocked()) return askConsent(m.loc, { run: () => editElement(m), refuse: reply })
+    reply({ ok: writeElement(m) })
+  }
+  // Returns whether it was possible (a change of nothing is).
+  function writeElement(m) {
     const before = app.text
     const { index } = indexFor(before)
     const node = index.byLoc.get(m.loc)?.node
@@ -538,7 +544,7 @@ export function createEditor(ctx) {
       done = (m.action ? planElementEdit : planBlockEdit)(before, index, m, { root: app.previewRoot })
     } catch (err) {
       toast(err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err), 'err')
-      return reply()
+      return false
     }
     if (done) {
       const { patch, revert } = done
@@ -548,7 +554,7 @@ export function createEditor(ctx) {
       ctx.files.scheduleDirtyCheck()
       ctx.files.settleDisk()
     }
-    reply({ ok: true })
+    return true
   }
   const elementInfo = (loc) => blockInfo(indexFor().index, loc, { locked: !unlocked(), readOnly: !!app.readOnly })
 
@@ -669,7 +675,7 @@ export function createEditor(ctx) {
           if (!quiet) toast(t('file.readOnly'), 'err')
           refuse('readOnly')
         } else if (!info?.editable) {
-          if (!quiet) toast(t('edit.notText'))
+          if (!quiet || m.words === true) toast(t('edit.notText'))
           refuse('notText')
         } else if (!unlocked()) {
           if (!quiet || (m.via === 'click' && !declined.has(app.path))) askConsent(loc)
@@ -706,6 +712,8 @@ export function createEditor(ctx) {
         // typing in a field of the properties panel, not written yet
         if (bound && activeEdit === null) {
           app.pageDraft = m.on === true
+          const d = m.on && m.draft?.trusted === true && unlocked() && !app.readOnly ? m.draft : null
+          draft = d && Number.isInteger(d.loc) && d.changes ? { loc: d.loc, changes: d.changes } : null
           if (app.pageDraft) setDirty(true)
           else ctx.files.scheduleDirtyCheck(), ctx.files.settleDisk()
         }

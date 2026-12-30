@@ -198,6 +198,9 @@ function createFormatUi(rt) {
   // The link field takes the bar's place; the text selection waits.
   function editLink() {
     if (!rt.canFormat()) return rt.toggle('link')
+    // all of this text is in one link: its address is changed on the link itself
+    const outer = rt.outerLink()
+    if (outer) return void openPanel(outer, { field: 'href' })
     const hold = rt.hold()
     if (!hold) return
     const { href } = rt.formatState()
@@ -291,7 +294,7 @@ function createFormatUi(rt) {
   // fields the person typed in and has not left yet; `write`: the last change, to wait for.
   let panel = null
   let opening = 0
-  async function openPanel(target = rt.selected()) {
+  async function openPanel(target = rt.selected(), { field = null } = {}) {
     if (!target) return
     hideHint()
     const seq = ++opening
@@ -299,7 +302,8 @@ function createFormatUi(rt) {
     // An open text edit is written first, and goes on when the panel closes.
     const info = await rt.blockInfo(target, { suspend: fresh })
     if (seq !== opening) return
-    target = rt.selected() || target
+    if (field) rt.select(target)
+    else target = rt.selected() || target
     if (!target.isConnected) return closePanel()
     if (fresh) {
       const el = h('div', { class: 'pop panel', role: 'dialog', 'aria-label': t('fmt.props'), tabindex: '-1' })
@@ -316,7 +320,9 @@ function createFormatUi(rt) {
     } else Object.assign(panel, { target, info })
     render()
     paint()
-    if (fresh) panel.el.focus({ preventScroll: true })
+    const input = field && panel.el.querySelector(`[data-name="${field}"]`)
+    if (input) input.focus(), input.select()
+    else if (fresh) panel.el.focus({ preventScroll: true })
   }
   function closePanel({ resume = true } = {}) {
     opening++
@@ -332,8 +338,10 @@ function createFormatUi(rt) {
     rt.panelClosed(resume)
     paint()
   }
+  let dry = null // set while a field only says what it would write
   function change(changes, { loc = panel?.info?.loc, touched = [] } = {}) {
     if (!panel || loc == null) return
+    if (dry) return void (dry.draft = { loc, changes })
     flushField() // a click on a control leaves the focus where it was: write that field first
     for (const name of touched) panel.touched.add(name)
     panel.write = write(panel, loc, changes)
@@ -360,9 +368,20 @@ function createFormatUi(rt) {
     input.addEventListener('input', (e) => {
       if (!e.isTrusted || !panel) return
       panel.typed.add(name)
-      rt.fieldTyped(true)
+      rt.fieldTyped(true, wouldWrite(input, commit))
     })
     input.addEventListener('blur', () => commitField(input, commit))
+  }
+  // The editor can be closed with a field half typed: this is what it saves then.
+  function wouldWrite(input, commit) {
+    if (!isDraft(input)) return null
+    dry = {}
+    try {
+      commit(input.value)
+      return dry.draft ?? null
+    } finally {
+      dry = null
+    }
   }
   function commitField(input, commit) {
     if (!isDraft(input) || !panel?.typed.has(input.dataset.name)) return
@@ -476,7 +495,7 @@ function createFormatUi(rt) {
     const input = h('input', { type: 'text', inputmode: 'decimal', value: `${value}${unit}`, 'data-was': `${value}${unit}`, 'data-name': prop, 'aria-label': label })
     const commit = (text) => {
       const typed = /^\s*([\d.]+)\s*(px|em|rem|%|pt|vw)?\s*$/i.exec(text)
-      if (!typed || !Number(typed[1])) return render()
+      if (!typed || !Number(typed[1])) return dry ? undefined : render()
       void change({ style: { [prop]: `${Number(typed[1])}${(typed[2] || unit).toLowerCase()}`, ...more } }, { touched: [prop] })
     }
     input.addEventListener('keydown', (e) => {

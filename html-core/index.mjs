@@ -68,6 +68,7 @@ export function indexElements(source, doc = parseSource(source)) {
         // content range; void and unclosed elements have no end tag
         innerStart: loc.startTag.endOffset,
         innerEnd: loc.endTag ? loc.endTag.startOffset : null,
+        lead: leadOf(source, node.tagName, loc.startTag.endOffset).length,
         parent: parent?.loc ?? null,
         depth,
       }
@@ -78,8 +79,12 @@ export function indexElements(source, doc = parseSource(source)) {
     const kids = node.childNodes || []
     for (let i = kids.length - 1; i >= 0; i--) if (kids[i].tagName) stack.push([kids[i], entry, depth + 1])
   }
-  return { doc, byLoc, list, copies }
+  return { source, doc, byLoc, list, copies }
 }
+
+// The line break the parser drops right after these start tags ('' when there is none).
+const DROPS_BREAK = new Set(['pre', 'listing'])
+const leadOf = (source, tag, at) => (DROPS_BREAK.has(tag) ? /^(?:\r\n|\r|\n)/.exec(source.slice(at, at + 2))?.[0] ?? '' : '')
 
 // True when the element's children sit in the source exactly as the parser
 // placed them: in order and covering the whole content range. The parser moves
@@ -87,8 +92,11 @@ export function indexElements(source, doc = parseSource(source)) {
 // implied wrappers); such elements are quoted, never rewritten from items.
 export function isContiguous(entry) {
   if (entry.innerEnd == null) return false
+  const kids = childrenOf(entry.node)
   let at = entry.innerStart
-  for (const n of childrenOf(entry.node)) {
+  // the line break after <pre> is in no child, or is where the first one starts
+  if (entry.lead && kids[0]?.sourceCodeLocation?.startOffset !== at) at += entry.lead
+  for (const n of kids) {
     const l = n.sourceCodeLocation
     if (!l || l.startOffset !== at) return false
     at = l.endOffset
@@ -194,6 +202,8 @@ export function hasScripts(source, doc = parseSource(source)) {
 // The instrumented text of source[from, to): what the preview should hold for a
 // piece of content after an edit (the edited element's new inner HTML).
 export function instrumentRange(source, from, to, index = indexElements(source), { root = '' } = {}) {
+  // set as innerHTML, the line break the parser drops after <pre> would show
+  from = Math.min(to, from + (index.list.find((e) => e.lead && e.innerStart === from)?.lead ?? 0))
   const inserts = []
   for (const e of index.list) {
     if (e.loc < from || e.tagEnd > to) continue
@@ -439,8 +449,10 @@ export function applyEdit(source, op, index = indexElements(source)) {
   if (op.type === 'inner' || op.type === 'content') {
     if (e.innerEnd == null || VOID.has(e.tag)) throw new EditError(`<${e.tag}> at ${e.loc} has no closed content`)
     if (op.type === 'content' && !isContiguous(e)) throw new EditError(`<${e.tag}> at ${e.loc} was rearranged by the parser; edit its source instead`)
-    const html = op.type === 'inner' ? op.html : serializeItems(source, index, e, op.items)
-    return source.slice(0, e.innerStart) + html + source.slice(e.innerEnd)
+    if (op.type === 'inner') return source.slice(0, e.innerStart) + op.html + source.slice(e.innerEnd)
+    const after = source.slice(0, e.innerStart) + keepLead(source, e, serializeItems(source, index, e, op.items)) + source.slice(e.innerEnd)
+    if (after !== source) staysInside(index, after, e)
+    return after
   }
   if (op.type === 'attr') {
     checkAttrName(op.name)
@@ -448,6 +460,65 @@ export function applyEdit(source, op, index = indexElements(source)) {
   }
   throw new EditError(`unknown edit type ${op.type}`)
 }
+
+// The line break after <pre> stays, and content that begins with a line break of its
+// own needs one more before it.
+function keepLead(source, e, html) {
+  if (!DROPS_BREAK.has(e.tag)) return html
+  return (leadOf(source, e.tag, e.innerStart) || leadOf(html, e.tag, 0)) + html
+}
+
+// New content must stay where it was put and change nothing around it: a link inside a
+// link, for one, ends the outer one.
+function staysInside(index, after, e) {
+  const next = indexElements(after)
+  const at = next.byLoc.get(e.loc)
+  const ok = at?.innerEnd === e.innerEnd + after.length - index.source.length && isContiguous(at) && sameOutline(outline(index.doc, { hide: e.node }), outline(next.doc, { hide: at.node })) && asWritten(at, next)
+  if (!ok) throw new EditError(`this content does not fit inside <${e.tag}> at ${e.loc}`)
+}
+// Nothing in it was added or rebuilt by the parser.
+function asWritten(entry, index) {
+  const stack = [...childrenOf(entry.node)]
+  while (stack.length) {
+    const n = stack.pop()
+    if (n.tagName && index.byLoc.get(n.sourceCodeLocation?.startTag?.startOffset)?.node !== n) return false
+    for (const c of childrenOf(n)) stack.push(c)
+  }
+  return true
+}
+
+// The page's tree as a flat list of tags and text (without spaces), as it is or as an
+// edit means it to be: `skip` one node, have one `twice`, `swap` two neighbors, or show
+// one `as` another tag. `hide` leaves out what is in a node. The parser moves and adds
+// things of its own where tags do not fit, so an edit's result is held against this.
+const IMPLIED = new Set(['html', 'head', 'body', 'tbody', 'colgroup'])
+function outline(doc, { hide, skip, twice, swap, as } = {}) {
+  const out = []
+  const stack = [doc]
+  while (stack.length) {
+    const n = stack.pop()
+    if (n === '>') out.push(n)
+    else if (n === skip) continue
+    else if (n.nodeName === '#text') {
+      const text = n.value.replace(/\s+/g, '')
+      if (text && out.at(-1)?.[0] === '"') out[out.length - 1] += text
+      else if (text) out.push(`"${text}`)
+    } else {
+      // <body>, <tbody> and the like, where nobody wrote them, come and go with what is in them
+      if (!IMPLIED.has(n.tagName) || n.sourceCodeLocation?.startTag) {
+        out.push(`<${n === as?.node ? as.tag : n.nodeName}`)
+        stack.push('>')
+      }
+      if (n === hide) continue
+      let kids = childrenOf(n)
+      if (twice?.parentNode === n) kids = kids.flatMap((c) => (c === twice ? [c, c] : [c]))
+      if (swap?.[0].parentNode === n) kids = kids.map((c) => (c === swap[0] ? swap[1] : c === swap[1] ? swap[0] : c))
+      for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i])
+    }
+  }
+  return out
+}
+const sameOutline = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
 
 function checkAttrName(name) {
   if (!/^[A-Za-z_:][-A-Za-z0-9_:.]*$/.test(name) || name.toLowerCase() === LOC_ATTR) throw new EditError('bad attribute name')
@@ -595,7 +666,10 @@ export function editElement(source, { loc, tag, action }, index = indexElements(
   const plan = { remove: planRemove, copy: planCopy, up: planMove, down: planMove }[action](source, e, index, action)
   const next = indexElements(plan.source)
   const want = plan.expect(index)
-  const ok = next.list.length === want.length && next.list.every((n, i) => n.loc === want[i].loc && n.tag === want[i].tag && n.parent === want[i].parent)
+  const ok =
+    next.list.length === want.length &&
+    next.list.every((n, i) => n.loc === want[i].loc && n.tag === want[i].tag && n.parent === want[i].parent) &&
+    sameOutline(outline(index.doc, plan.means), outline(next.doc))
   if (!ok) throw new EditError(`<${e.tag}> at ${e.loc} is held in place by the tags around it`)
   return { source: plan.source, map: plan.map, at: plan.at, from: plan.from ?? null, to: plan.to ?? null }
 }
@@ -625,6 +699,7 @@ function planRemove(source, e, index) {
     at: null,
     from: a,
     to: b,
+    means: { skip: e.node },
     expect: () => mapped(index.list.filter((x) => x.start < e.start || x.end > e.end), map),
   }
 }
@@ -644,6 +719,7 @@ function planCopy(source, e, index) {
     at: inCopy(e.loc),
     from: e.end,
     to: e.end + gap.length + text.length,
+    means: { twice: e.node },
     expect: () =>
       [...mapped(index.list, map), ...all.map((x) => ({ loc: inCopy(x.loc), tag: x.tag, parent: x === e ? e.parent : inCopy(x.parent) }))].sort((x, y) => x.loc - y.loc),
   }
@@ -660,6 +736,7 @@ function planMove(source, e, index, action) {
     source: source.slice(0, x.start) + source.slice(y.start, y.end) + gap + source.slice(x.start, x.end) + source.slice(y.end),
     map,
     at: mapLoc(e.loc, map),
+    means: { swap: [x.node, y.node] },
     expect: () => mapped(index.list, map),
   }
 }
@@ -796,7 +873,7 @@ function sameShape(index, after, shifts, entry, to) {
   const ok = next.list.length === index.list.length && next.list.every((n, i) => {
     const o = index.list[i]
     return n.loc === moved(o.loc) && n.parent === moved(o.parent) && n.tag === (o === entry ? to : o.tag)
-  })
+  }) && sameOutline(outline(index.doc, { as: { node: entry.node, tag: to } }), outline(next.doc))
   if (!ok) throw new EditError(`<${entry.tag}> cannot become <${to}> here`)
 }
 
@@ -871,6 +948,7 @@ function serializeInPlace(source, index, parentEntry, items) {
     return out
   }
   let texts = segmentTexts(0)
+  const from = contentStart(source, parentEntry.node)
   let out = ''
   for (const item of items) {
     if (item.kind === 'el') {
@@ -889,7 +967,7 @@ function serializeInPlace(source, index, parentEntry, items) {
     } else if (item.kind === 'text') {
       const orig = texts[textSeen++]
       if (orig) {
-        out += respell(source.slice(orig.sourceCodeLocation.startOffset, orig.sourceCodeLocation.endOffset), orig.value, item.value)
+        out += respell(source.slice(Math.max(orig.sourceCodeLocation.startOffset, from), orig.sourceCodeLocation.endOffset), orig.value, item.value)
       } else {
         out += escapeText(item.value)
       }
@@ -992,10 +1070,17 @@ function serializeRebuilt(source, index, parentEntry, items) {
 const UNIT = /&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;?)|\r\n|[\s\S]/g
 const normalizeNewlines = (text) => text.replace(/\r\n?/g, '\n')
 
+// Where a node's text begins in the source (see leadOf).
+function contentStart(source, node) {
+  const at = node.sourceCodeLocation?.startTag?.endOffset
+  return at == null ? 0 : at + leadOf(source, node.tagName, at).length
+}
+
 // The decoded text under a node, one entry per character as spelled in the source.
 const CHAR = new RegExp(UNIT.source, 'gu')
 function textUnits(source, node) {
   const out = []
+  const from = contentStart(source, node)
   const stack = [node]
   while (stack.length) {
     const n = stack.pop()
@@ -1006,7 +1091,7 @@ function textUnits(source, node) {
     }
     const loc = n.sourceCodeLocation
     const units = []
-    for (const raw of (loc ? source.slice(loc.startOffset, loc.endOffset) : '').match(CHAR) || []) {
+    for (const raw of (loc ? source.slice(Math.max(loc.startOffset, from), loc.endOffset) : '').match(CHAR) || []) {
       const text = raw[0] === '&' ? decodeHTML(raw) : normalizeNewlines(raw)
       // "&copyright" is &copy and letters; "&b" is no entity at all
       const [entity, after] = raw[0] === '&' ? splitEntity(raw, text) : [raw, '']

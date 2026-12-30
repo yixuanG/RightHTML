@@ -52,6 +52,19 @@ const PAGE = `<!doctype html>
 </body></html>
 `
 
+const MORE = `<!doctype html>
+<html><head><meta charset="utf-8"><title>More</title></head>
+<body style="margin:40px;font:16px/1.6 sans-serif">
+<a class="card" id="card" href="/one.html"><h3>Card title</h3><p id="cd">Card text here</p></a>
+<p id="pic">Words with <img alt="" src="/a.svg" width="20" height="20"> a picture</p>
+<pre id="code">
+
+first &lt;b&gt; &#169;
+  second</pre>
+<p id="end" class="old">Last words</p>
+</body></html>
+`
+
 const SCRIPTED = `<!doctype html>
 <html><head><meta charset="utf-8"><title>Scripted</title></head>
 <body style="margin:40px"><p id="s">Scripted words here</p><p id="t">Second line</p><div id="gen"></div>
@@ -597,6 +610,75 @@ try {
     await saved(now, 'to be written after all')
     await waitFor(() => evalPage(`document.querySelector('#p7').textContent.includes('business')`), 'page after the choice')
     await sleep(300)
+  }
+
+  // ---------- links around the text, words that cannot be edited, code ----------
+  const more = path.join(ROOT, 'more.html')
+  let then = MORE
+  const wrote = async (from, to, what) => {
+    then = then.replace(from, to)
+    const ok = await waitFor(async () => (await fs.readFile(more, 'utf8')) === then, what, 5000).catch(() => false)
+    check(ok, what)
+    if (!ok) console.log(await fs.readFile(more, 'utf8'))
+  }
+  await fs.writeFile(more, MORE)
+  await s.show(more)
+  await click(await spotOf('#cd', 'Card'))
+  await editable('#cd')
+  await click(await spotOf('#cd', 'text'), 2)
+  await key('k', MOD)
+  check(await waitFor(() => evalPage(`(() => { const f = ${UI}.activeElement; return f?.dataset.name === 'href' && f.value === '/one.html' })()`), 'link in the panel', 3000).catch(() => false), '⌘K inside a card that is a link shows that link’s address')
+  await type('/two.html')
+  await key('Enter')
+  await wrote('/one.html', '/two.html', 'and changes it, with no link put inside a link')
+  await key('Escape')
+  await key('Escape')
+  await click(await spotOf('#pic', 'Words'))
+  const told = await waitFor(() => evalTop(`/complex structure|复杂结构/.test(document.querySelector('${T3 ? '.rht-toasts' : '#toasts'}').textContent)`), 'message', 3000).catch(() => false)
+  check(told, 'a click on words that cannot be edited in place says so')
+  await key('Backspace')
+  await sleep(500)
+  check((await fs.readFile(more, 'utf8')) === then, 'and Backspace after it deletes nothing')
+  await click(await spotOf('#code', 'second', true))
+  await editable('#code')
+  await type('!')
+  await key('Enter')
+  await wrote('  second</pre>', '  second!</pre>', 'typing in code keeps its first line break and its spellings')
+  check(await evalPage(`document.querySelector('#code').textContent === '\\nfirst <b> \u00a9\\n  second!'`), 'in the page as well')
+  if (T3) {
+    const gone = `(() => { const p = window.__panel; p.el.remove(); p.clearWatch() })()`
+    const again = async () => {
+      await evalTop(`document.body.append(window.__panel.el)`)
+      await evalTop(`window.__panel.openFile(${JSON.stringify(ROOT)}, ${JSON.stringify(more)})`)
+      await waitFor(() => evalPage(`document.readyState === 'complete' && !!document.querySelector('#end')`), 'opened again')
+      await sleep(400)
+    }
+    await click(await spotOf('#end', 'words', true))
+    await editable('#end')
+    await type(' typed')
+    await type(' to the last')
+    await sleep(60) // the quickest a hand gets from the key to closing it
+    await evalTop(gone)
+    await wrote('Last words<', 'Last words typed to the last<', 'closing the panel right after a key keeps that key')
+    await again()
+    await click(await spotOf('#end', 'last', true))
+    await editable('#end')
+    await type(' moment')
+    await evalTop(`(() => { const p = window.__panel; const { el } = p; el.remove(); document.body.append(el); p.onHostReattached() })()`)
+    await wrote('to the last<', 'to the last moment<', 'moving the panel in the middle of an edit keeps what was typed')
+    await waitFor(() => evalPage(`/moment$/.test(document.querySelector('#end')?.textContent)`), 'the page after the move', 5000)
+    await sleep(400)
+    await click(await spotOf('#end', 'words'))
+    await editable('#end')
+    await press('.chip')
+    await press('.panel summary')
+    await press('.panel [data-name="class"]')
+    await key('End')
+    await type(' new')
+    await sleep(100)
+    await evalTop(gone)
+    await wrote('class="old"', 'class="old new"', 'closing the panel with a field half typed writes it')
+    await again()
   }
 
   // ---------- a page with scripts asks first ----------

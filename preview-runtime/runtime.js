@@ -424,11 +424,25 @@
     repaint()
   }
 
+  let told = null
+  function onWords(el, x, y, caret) {
+    const node = caret?.node
+    if (node?.nodeType !== 3 || !node.data.trim() || !el.contains(node)) return false
+    const r = document.createRange()
+    r.selectNodeContents(node)
+    return [...r.getClientRects()].some((b) => x >= b.left - 1 && x <= b.right + 1 && y >= b.top - 1 && y <= b.bottom + 1)
+  }
+
   function handleElementClick(el, { x, y, caret, trusted, detail = 1 } = {}) {
     if (!el || el === document.documentElement || el === document.body) return select(null)
     select(el)
     if (trusted === true && detail === 1 && !el.closest?.('button, summary, label')) {
-      requestEdit(el, true, { via: 'click', x, y, caret })
+      // a click on words means the words: where they cannot be edited the editor says so
+      // (once), and Backspace does not take the element
+      const words = onWords(el, x, y, caret)
+      if (words) armed = false
+      requestEdit(el, true, { via: 'click', x, y, caret, words: words && told !== el })
+      if (words) told = el
     }
   }
 
@@ -597,7 +611,7 @@
   // `via`: 'explicit' (double-click, Enter), 'click', 'select' (text dragged over),
   // 'format' (a format pressed on it) or 'resume' (the panel closed). `span` or `range`:
   // what to select in it. `run`: what to do once it is open. Returns whether it asked.
-  function requestEdit(el, trusted, { via = 'explicit', x = null, y = null, caret = null, range = null, span = null, run = null } = {}) {
+  function requestEdit(el, trusted, { via = 'explicit', x = null, y = null, caret = null, range = null, span = null, run = null, words = false } = {}) {
     if (!el) return false
     const loc = locOf(el)
     if (loc == null) {
@@ -628,6 +642,7 @@
       element: describe(el),
       trusted: trusted === true,
       via,
+      words,
     })
     return true
   }
@@ -823,18 +838,28 @@
     editing.dirty = true
     post('edit-dirty', { loc: editing.loc })
   }
-  // What is typed so far follows every moment or so: the editor can be closed with the
-  // page still in the middle of an edit, and then this is all it has.
+  // What is typed so far goes along with every change: the editor can be closed with the
+  // page still in the middle of an edit, and then this is all it has. Long texts, which
+  // take longer to read, follow less often.
   let mirror = 0
+  let mirrorFree = 0 // from when on the next one may go
   function mirrorDraft() {
-    clearTimeout(mirror)
-    mirror = setTimeout(() => {
-      if (!editing || composing) return
-      const copy = editing.el.cloneNode(true)
-      dropFiller(copy)
-      settleSpaces(copy, editing.before, keepsBreaks(editing.el))
-      post('edit-draft', { loc: editing.loc, items: itemsOf(copy, editing), trusted: editing.began && editing.typed })
-    }, 250)
+    if (mirror) return
+    const wait = mirrorFree - performance.now()
+    if (wait > 0) mirror = setTimeout(sendDraft, wait)
+    else sendDraft()
+  }
+  function sendDraft() {
+    mirror = 0
+    if (!editing || composing) return
+    const began = performance.now()
+    const copy = editing.el.cloneNode(true)
+    dropFiller(copy)
+    settleSpaces(copy, editing.before, keepsBreaks(editing.el))
+    post('edit-draft', { loc: editing.loc, items: itemsOf(copy, editing), trusted: editing.began && editing.typed })
+    const now = performance.now()
+    const took = now - began
+    mirrorFree = took > 4 ? now + Math.min(400, took * 8) : 0
   }
   function changed() {
     if (!editing) return
@@ -943,8 +968,10 @@
     run?.()
     refreshBar()
   }
+  // The link the edited element is, or is in (a card, a menu entry).
+  const outerLink = () => editing?.el.closest('a') ?? null
   function setLink(value) {
-    if (!editing) return
+    if (!editing || outerLink()) return
     let href = value
     if (href != null) {
       href = href.trim()
@@ -1339,8 +1366,10 @@
     canFormat: () => !!editing && !!marks.getSpan(editing.el),
     formatState() {
       const s = marks.state(editing.el, marks.getSpan(editing.el))
-      return { ...s, href: authored(s.href) }
+      const outer = outerLink()
+      return outer ? { ...s, link: 'on', href: authored(outer.getAttribute('href')) } : { ...s, href: authored(s.href) }
     },
+    outerLink,
     pendingMarks: () => (editing?.pending ? [...editing.pending.marks].filter(([, on]) => on).map(([name]) => name) : []),
     toggle: toggleMark,
     hold: holdSelection,
@@ -1348,7 +1377,7 @@
     setLink,
     backToText: () => (editing ? editing.el.focus({ preventScroll: true }) : null),
     linkTyped: draft, // an address being typed for the open edit
-    fieldTyped: (on) => post('field-dirty', { on }),
+    fieldTyped: (on, draft = null) => post('field-dirty', { on, draft: draft && { ...draft, trusted: true } }),
     blockInfo,
     editBlock,
     act,

@@ -114,11 +114,16 @@ scripts" below); once edits are taken, two checks sit on this flow:
   `patch`/`revert` message otherwise) or reloads it after saving when the page is
   not in step, and saves through the usual conflict-checked `PUT`.
 - **Drafts.** The first real input posts `edit-dirty`; while typing goes on, the
-  content so far follows as `edit-draft` (same items and flags as a commit). Before
+  content so far follows as `edit-draft` (same items and flags as a commit), and a
+  field of the properties panel says what it would write in `field-dirty`. Before
   a save, a file switch, source mode or a conflict view the shell asks the page to
   `finish` what is open. If it cannot (the T3 Code panel was closed, the page left),
-  the draft is committed instead. `Esc` keeps the dropped content in the runtime;
+  the draft is written instead. `Esc` keeps the dropped content in the runtime;
   **Restore** (`restore-edit`) opens the edit again with it, unwritten.
+- **Held against the parser.** Before a content edit, a new tag or an element action
+  is returned, html-core parses the result and compares the whole tree (`outline`)
+  with the old one changed as meant. Where the parser reads it differently (a link in
+  a link, text it moves out of a table) the edit is refused.
 
 Plain `contenteditable`, not `plaintext-only`: that one forces `white-space:
 pre-wrap`, so `Shift+Enter` made a line feed the page later collapses. What plain
@@ -217,7 +222,7 @@ URLs, `srcdoc`, plugins, SVG animations of links). It does this on every
   pause editing just like other document navigations.
 - **Write gate**: no message leads to a disk write unless it is `bound` and
   `unlocked()` (scripts blocked, or the path allowed). `edit-request`,
-  `edit-dirty`, `edit-draft`, `edit-cancel`, `edit-commit`, `block-edit`,
+  `edit-dirty`, `edit-draft`, `field-dirty`, `edit-cancel`, `edit-commit`, `block-edit`,
   `element-edit`, `key` and an unprompted `quote` count only when bound (an unbound request or commit is refused as forged).
   A forwarded `⌘S` on a locked page shows a hint to press it outside the page
   (`saveFromPage`). A realign does not save first on a locked page
