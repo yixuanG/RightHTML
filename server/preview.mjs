@@ -32,14 +32,12 @@ import crypto from 'node:crypto'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { instrument, rebaseCss } from '../html-core/index.mjs'
+import { readRuntime } from '../preview-runtime/bundle.mjs'
 import { DOC_EXT, HOST, MAX_BYTES, PORT, PREVIEW_PORT } from './config.mjs'
 import { readFile } from './files.mjs'
 import { getRoot } from './store.mjs'
-
-const RUNTIME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../preview-runtime/runtime.js')
 
 export const preview = {
   cap: crypto.randomBytes(18).toString('base64url'),
@@ -199,7 +197,7 @@ export async function handlePreview(req, res) {
   // ['', cap, kind, ...rest]
   if (parts[1] !== preview.cap) return reply(res, 404, 'not found')
   if (parts[2] === '__rh' && parts[3] === 'runtime.js') {
-    const js = await fsp.readFile(RUNTIME).catch(() => null)
+    const js = await readRuntime().catch(() => null)
     if (!js) return reply(res, 503, 'runtime missing')
     return reply(res, 200, js, { 'content-type': MIME['.js'] })
   }

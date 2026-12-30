@@ -3,7 +3,7 @@
 //   - web.js              (single IIFE bundle <= 5 MB, no dynamic chunks, CSP-safe)
 //   - styles.css          (100% .rht-* scoped CSS, zero external url(), zero leakage)
 //   - server.mjs          (single standalone Node ESM bundle with html-core, parse5,
-//                          entities, and preview-runtime/runtime.js embedded)
+//                          entities, and the preview runtime embedded)
 //   - righthtml-t3code.zip (ready to upload into T3 Code Extensions -> Settings -> Extensions)
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -12,11 +12,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build as viteBuild } from 'vite'
 
+import { readRuntime } from '../preview-runtime/bundle.mjs'
+
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
 const SRC_WEB = path.join(HERE, 'src', 'web')
 const SRC_SERVER = path.join(HERE, 'src', 'server', 'main.mjs')
-const RUNTIME_JS = path.join(ROOT, 'preview-runtime', 'runtime.js')
 const DIST = path.join(HERE, 'dist')
 const TMP_CSS = path.join(HERE, '.tmp-css-dist')
 const TMP_SRV = path.join(HERE, '.tmp-srv-dist')
@@ -84,7 +85,7 @@ async function buildStylesCss() {
 
 async function buildServerMjs() {
   await fsp.rm(TMP_SRV, { recursive: true, force: true })
-  const runtimeCode = await fsp.readFile(RUNTIME_JS, 'utf8')
+  const runtimeCode = await readRuntime()
   await viteBuild({
     configFile: false,
     root: HERE,

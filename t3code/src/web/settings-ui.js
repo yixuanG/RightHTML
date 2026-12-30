@@ -3,6 +3,8 @@
 // Passes controls via Row's `control` prop so they render inline right-aligned
 // matching native T3 Code settings rows.
 
+import { shortcuts } from '../../../web/src/shortcuts.js'
+
 export const DEFAULT_PREFS = {
   theme: 'system', // 'system' | 'light' | 'dark'
   scheme: 't3', // 't3' | 'neutral' | 'claude' | 'codex'
@@ -148,7 +150,14 @@ export function createSettingsComponent(host, { getDiagnostics, transport, t }) 
       ),
       h(
         ui.Section,
-        { title: t('t3.settings.diag'), description: t('t3.settings.shortcuts') },
+        { title: t('settings.shortcuts') },
+        [...shortcuts(t), { keys: /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘⌥⇧H' : 'Ctrl+Alt+Shift+H', text: t('t3.settings.globalOpen') }].map(({ keys, text }) =>
+          h(ui.Row, { key: text, title: text, control: h('kbd', { className: 'font-mono text-xs text-muted-foreground whitespace-nowrap' }, keys) }),
+        ),
+      ),
+      h(
+        ui.Section,
+        { title: t('t3.settings.diag') },
         h(ui.Row, {
           title: serverState.loading
             ? '…'

@@ -1,6 +1,6 @@
 {
   "name": "righthtml",
-  "version": "0.2.1",
+  "version": "1.0.0",
   "description": "WYSIWYG HTML side editor for coding agents: click an element, edit text in place or quote it to the agent, see every edit live in the page",
   "license": "MIT",
   "author": "Yixuan Guo",
@@ -23,7 +23,7 @@
     "adapters",
     "bin",
     "scripts",
-    "!scripts/smoke.mjs",
+    "!scripts/smoke*.mjs",
     "!scripts/site-shots.mjs",
     "web/dist",
     "mod",
@@ -67,7 +67,7 @@
     "mcp": "node adapters/mcp/server.mjs",
     "test": "node --test server/*.test.mjs test/*.test.mjs",
     "test:t3": "node --test t3code/test/*.test.mjs",
-    "smoke": "node scripts/smoke.mjs",
+    "smoke": "node scripts/smoke.mjs && node scripts/smoke-format.mjs && node scripts/smoke-format.mjs t3",
     "check": "npm run build && npm run build:t3 && npm test && npm run test:t3",
     "demo": "node demo/build.mjs",
     "prepack": "npm run build"

@@ -32,7 +32,6 @@
         if (s !== 'neutral' && s !== 'claude' && s !== 'codex')
           s = h.indexOf('claude') === 0 ? 'claude' : h.indexOf('codex') === 0 ? 'codex' : 'neutral'
         d.dataset.size = p.size === 'small' || p.size === 'large' ? p.size : 'medium'
-        d.dataset.width = p.width === 'wide' || p.width === 'full' ? p.width : 'standard'
         d.dataset.scheme = s
         d.dataset.theme =
           p.theme === 'light' || p.theme === 'dark' ? p.theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'

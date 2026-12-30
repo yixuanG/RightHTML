@@ -11,42 +11,14 @@
 // frame's place knowing the load id cannot write (writes need the loaded
 // document's own channel).
 //   node scripts/smoke.mjs        (CHROME_PATH=... to pick the browser)
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-import { BRIDGE_ENV, BRIDGE_ENV_PREFIX, PRODUCT_SLUG } from '../server/product.mjs'
+import { checker, MOD, openSession, sleep } from './smoke-harness.mjs'
 
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const CHROME =
-  process.env.CHROME_PATH ||
-  [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-  ].find((p) => existsSync(p))
+const { check, report } = checker('smoke')
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const PORT = 4630 + Math.floor(Math.random() * 60)
-const TOKEN = 'smoke-' + Math.random().toString(36).slice(2)
-const ROOT = await fs.realpath(os.tmpdir()).then((t) => path.join(t, `${PRODUCT_SLUG}-smoke-${process.pid}`))
-const PROFILE = path.join(os.tmpdir(), `${PRODUCT_SLUG}-chrome-${process.pid}`)
-const failures = []
-const check = (ok, what) => {
-  console.log(`${ok ? '✔' : '✖'} ${what}`)
-  if (!ok) failures.push(what)
-}
-
-if (!CHROME) {
-  console.error('smoke: Chrome not found. Set CHROME_PATH to the executable.')
-  process.exit(1)
-}
-
-const PAGE = `<!doctype html>
+const page = (PORT) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -129,180 +101,12 @@ const EDGE_CHILD = `<!doctype html>
 </body></html>
 `
 
-function connect(wsUrl) {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(wsUrl)
-    ws.onopen = () => resolve(ws)
-    ws.onerror = reject
-  })
-}
-
 async function main() {
-  await fs.rm(ROOT, { recursive: true, force: true })
-  await fs.mkdir(ROOT, { recursive: true })
+  const session = await openSession({ files: ({ PORT }) => ({ 'page.html': page(PORT) }), open: 'page.html' })
+  const { PORT, TOKEN, ROOT, send, evalTop, evalPage, waitFor, pointOf, mouse, click, key, errors, cleanup } = session
+  const PAGE = page(PORT)
   const file = path.join(ROOT, 'page.html')
-  await fs.writeFile(file, PAGE)
-
-  const server = spawn(process.execPath, [path.join(REPO, 'server/index.mjs')], {
-    cwd: REPO,
-    env: { ...process.env, HOME: ROOT, [BRIDGE_ENV.port]: String(PORT), [BRIDGE_ENV.root]: ROOT, [BRIDGE_ENV.token]: TOKEN },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  const chrome = spawn(
-    CHROME,
-    ['--headless=new', `--remote-debugging-port=${PORT + 1}`, `--user-data-dir=${PROFILE}`, '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--disable-gpu', '--window-size=1200,900', 'about:blank'],
-    { stdio: 'ignore' },
-  )
-  const cleanup = async () => {
-    chrome.kill()
-    server.kill()
-    await sleep(150)
-    await fs.rm(PROFILE, { recursive: true, force: true }).catch(() => {})
-    await fs.rm(ROOT, { recursive: true, force: true }).catch(() => {})
-  }
-
   try {
-    await new Promise((resolve, reject) => {
-      server.stdout.on('data', (d) => String(d).includes(`${BRIDGE_ENV_PREFIX}_READY`) && resolve())
-      server.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`))
-      server.on('exit', (code) => reject(new Error(`server exited ${code}`)))
-    })
-
-    let ws
-    for (let i = 0; i < 50 && !ws; i++) {
-      await sleep(200)
-      const targets = await fetch(`http://127.0.0.1:${PORT + 1}/json`).then((r) => r.json()).catch(() => [])
-      const page = targets.find((t) => t.type === 'page')
-      if (page) ws = await connect(page.webSocketDebuggerUrl).catch(() => null)
-    }
-    if (!ws) throw new Error('no DevTools target')
-
-    let id = 0
-    const pending = new Map()
-    const errors = []
-    const frameSessions = [] // out-of-process iframes
-    const deadContexts = new Set() // 'session:context' that never answered
-    const contexts = new Map() // sessionId|'' -> [{id, frameId, origin}]
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(m.data)
-      if (msg.id && pending.has(msg.id)) {
-        const { resolve, reject } = pending.get(msg.id)
-        pending.delete(msg.id)
-        msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result)
-        return
-      }
-      const sid = msg.sessionId || ''
-      if (msg.method === 'Target.attachedToTarget' && msg.params.targetInfo.type === 'iframe') {
-        frameSessions.push(msg.params.sessionId)
-        void send('Runtime.enable', {}, msg.params.sessionId).catch(() => {})
-      } else if (msg.method === 'Target.detachedFromTarget') {
-        // a removed frame's target: calls still pending on it never get an answer
-        const gone = msg.params.sessionId
-        frameSessions.splice(0, frameSessions.length, ...frameSessions.filter((s) => s !== gone))
-        contexts.delete(gone)
-        for (const [n, p] of pending) {
-          if (p.sessionId !== gone) continue
-          pending.delete(n)
-          p.reject(new Error('target detached'))
-        }
-      } else if (msg.method === 'Runtime.executionContextCreated') {
-        const c = msg.params.context
-        if (!contexts.has(sid)) contexts.set(sid, [])
-        contexts.get(sid).push({ id: c.id, frameId: c.auxData?.frameId, isDefault: c.auxData?.isDefault, origin: c.origin })
-      } else if (msg.method === 'Runtime.exceptionThrown') {
-        errors.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text)
-      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
-        errors.push(msg.params.args.map((a) => a.value ?? a.description).join(' '))
-      }
-    }
-    const send = (method, params = {}, sessionId) =>
-      new Promise((resolve, reject) => {
-        const n = ++id
-        pending.set(n, { resolve, reject, sessionId })
-        ws.send(JSON.stringify({ id: n, method, params, ...(sessionId ? { sessionId } : {}) }))
-      })
-    const evalTop = async (expr) => {
-      const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
-      return r.result.value
-    }
-    // Evaluate inside the preview page, wherever Chrome put it: the document that
-    // runs the editor runtime (child frames and pages navigated to do not).
-    const evalPage = async (expr) => {
-      const wrapped = `(async () => window.__rhRuntime ? { v: await (${expr}) } : { skip: true })()`
-      const tryCtx = async (ctx, sid) => {
-        if (deadContexts.has(`${sid}:${ctx.id}`)) return null
-        // a frame torn down mid-call can leave the call unanswered: skip that context from then on
-        let answered = false
-        const late = sleep(2000).then(() => {
-          if (!answered) deadContexts.add(`${sid}:${ctx.id}`)
-          return null
-        })
-        const call = send('Runtime.evaluate', { expression: wrapped, awaitPromise: true, returnByValue: true, contextId: ctx.id }, sid)
-          .catch(() => null)
-          .finally(() => (answered = true))
-        const r = await Promise.race([call, late])
-        if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
-        return r && !r.result.value?.skip ? r.result.value : null
-      }
-      // newest first; a session can hold several frames (a page and its srcdoc child)
-      for (const sid of [...frameSessions].reverse()) {
-        for (const ctx of (contexts.get(sid) || []).filter((c) => c.isDefault).reverse()) {
-          const got = await tryCtx(ctx, sid).catch(() => null)
-          if (got) return got.v
-        }
-      }
-      const tree = await send('Page.getFrameTree')
-      const frames = []
-      const walk = (t) => (t.childFrames || []).forEach((c) => (frames.push(c.frame), walk(c)))
-      walk(tree.frameTree)
-      for (const fr of frames) {
-        const ctx = (contexts.get('') || []).filter((c) => c.frameId === fr.id && c.isDefault).pop()
-        const got = ctx && (await tryCtx(ctx))
-        if (got) return got.v
-      }
-      throw new Error('no preview context')
-    }
-    const waitFor = async (fn, what, ms = 8000) => {
-      const end = Date.now() + ms
-      for (;;) {
-        try {
-          const v = await fn()
-          if (v) return v
-        } catch {}
-        if (Date.now() > end) throw new Error(`timed out: ${what}`)
-        await sleep(100)
-      }
-    }
-    // Page coordinates of an element inside the preview, in the top window.
-    const pointOf = async (selector) => {
-      const frame = await evalTop(`(() => { const r = document.querySelector('#page').getBoundingClientRect(); return { x: r.left, y: r.top } })()`)
-      const r = await evalPage(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({block:'center'}); const r = e.getBoundingClientRect(); return { x: r.left + Math.min(20, r.width / 2), y: r.top + r.height / 2 } })()`)
-      return { x: frame.x + r.x, y: frame.y + r.y }
-    }
-    const mouse = async (type, p, clickCount = 1) => send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount })
-    const click = async (p, count = 1) => {
-      await mouse('mouseMoved', p)
-      for (let i = 1; i <= count; i++) {
-        await mouse('mousePressed', p, i)
-        await mouse('mouseReleased', p, i)
-      }
-    }
-    const key = async (k, modifiers = 0) => {
-      const code = k.length === 1 ? `Key${k.toUpperCase()}` : k
-      const text = k === 'Enter' ? '\r' : k.length === 1 && !modifiers ? k : undefined
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, modifiers, text, windowsVirtualKeyCode: k === 'Enter' ? 13 : k.length === 1 ? k.toUpperCase().charCodeAt(0) : 0 })
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, modifiers })
-    }
-    const MOD = process.platform === 'darwin' ? 4 : 2
-
-    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
-    await send('Runtime.enable')
-    await send('Page.enable')
-    await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/?t=${TOKEN}&file=${encodeURIComponent(file)}` })
-    await waitFor(() => evalTop(`!!document.querySelector('#page')`), 'editor iframe')
-    await waitFor(() => evalPage(`!!document.querySelector('[data-rh-loc]') && document.readyState === 'complete'`), 'instrumented page')
-
     // 1. sandbox: the page cannot use the bridge
     const probe = await evalPage('window.__probe')
     check(probe.every((s) => s === 'blocked' || s === 401 || s === 403), `page scripts cannot reach the bridge API (${probe.join(', ')})`)
@@ -412,7 +216,7 @@ async function main() {
       body: JSON.stringify({ path: file, text: 'FX exposure' }),
     })
     await waitFor(() => evalTop(`document.querySelector('#selinfo')?.textContent`), 'locate', 3000).catch(() => null)
-    const flashed = await waitFor(() => evalPage(`(() => { const o = document.querySelector('rh-overlay'); return o && o.shadowRoot.querySelector('.flash') ? true : false })()`), 'flash', 3000).catch(() => false)
+    const flashed = await waitFor(() => evalPage(`(() => { const o = document.querySelector('rh-overlay'); return o && o.shadowRoot.querySelector('.flash, .flash-text') ? true : false })()`), 'flash', 3000).catch(() => false)
     check(flashed, 'locate flashes the passage')
 
     // 8. source mode round trip keeps bytes
@@ -423,13 +227,13 @@ async function main() {
     await sleep(500)
     check((await fs.readFile(file, 'utf8')) === before, 'opening and closing source mode changes nothing')
 
-    await waitFor(() => evalPage(`!document.querySelector('rh-overlay')?.shadowRoot.querySelector('.flash')`), 'previous locate flash cleared')
+    await waitFor(() => evalPage(`!document.querySelector('rh-overlay')?.shadowRoot.querySelector('.flash, .flash-text')`), 'previous locate flash cleared')
     await fetch(`http://127.0.0.1:${PORT}/api/locate`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-righthtml': '1', 'x-righthtml-token': TOKEN },
       body: JSON.stringify({ path: file, text: 'First second' }),
     })
-    const inlineMatch = await waitFor(() => evalPage(`!!document.querySelector('rh-overlay')?.shadowRoot.querySelector('.flash')`), 'inline text locate', 2000).catch(() => false)
+    const inlineMatch = await waitFor(() => evalPage(`!!document.querySelector('rh-overlay')?.shadowRoot.querySelector('.flash, .flash-text')`), 'inline text locate', 2000).catch(() => false)
     check(inlineMatch, 'locate matches rendered whitespace across inline elements')
 
     // Both models must address the same element even when source lines use CRLF.
@@ -442,29 +246,52 @@ async function main() {
     await waitFor(async () => (await fs.readFile(file, 'utf8')) !== before, 'source edit written')
     check((await fs.readFile(file, 'utf8')) === sourceEdited, 'source edit maps the preview selection and preserves mixed line endings')
 
-    // Let the server finish a force-save while the browser is still waiting for its response.
+    // The disk changes in another place while there is an unsaved edit here: both are kept.
+    const review = `document.querySelector('dialog .review')`
+    const choose = (n) => evalTop(`${review}.querySelectorAll('.choice')[${n}].click()`)
+    const openReview = async () => {
+      await waitFor(() => evalTop(`!!document.querySelector('#banner:not([hidden]) button.primary')`), 'conflict bar')
+      await evalTop(`document.querySelector('#banner button.primary').click()`)
+      await waitFor(() => evalTop(`!!${review}`), 'the two versions')
+    }
     await evalTop(`(() => {
       const fetchNow = window.fetch
+      window.holdSave = false
       window.fetch = async (url, init) => {
         const response = await fetchNow(url, init)
-        if (init?.method !== 'PUT' || !JSON.parse(init.body).force) return response
-        return new Promise((resolve) => { window.releaseForceSave = () => resolve(response) })
+        if (init?.method !== 'PUT' || !window.holdSave) return response
+        window.holdSave = false
+        return new Promise((resolve) => { window.releaseSave = () => resolve(response) })
       }
     })()`)
     await send('Input.insertText', { text: '<!-- local draft -->' })
     await fs.writeFile(file, sourceEdited.replace('Changed outside', 'First external change'))
-    await waitFor(() => evalTop(`!!document.querySelector('#banner:not([hidden]) button.primary')`), 'initial conflict')
-    await evalTop(`document.querySelector('#banner button.primary').click()`)
-    await waitFor(() => evalTop(`!!window.releaseForceSave`), 'force-save response held')
-    await evalTop(`(() => {
-      window.bannerUpdated = false
-      new MutationObserver(() => { window.bannerUpdated = true }).observe(document.querySelector('#banner'), { childList: true })
-    })()`)
-    await fs.writeFile(file, sourceEdited.replace('Changed outside', 'Second external change'))
-    await waitFor(() => evalTop(`window.bannerUpdated`), 'new conflict during force-save')
-    await evalTop(`window.releaseForceSave()`)
-    await waitFor(() => evalTop(`document.querySelector('#status').classList.contains('ok')`), 'force-save response processed')
-    check(await evalTop(`!document.querySelector('#banner').hidden`), 'a force-save response preserves a newer external conflict')
+    const drafted = sourceEdited.replace('<!-- reviewed -->', '<!-- reviewed --><!-- local draft -->')
+    const both = drafted.replace('Changed outside', 'First external change')
+    check(await waitFor(async () => (await fs.readFile(file, 'utf8')) === both, 'merge', 5000).catch(() => false), 'changes in different places are both kept, on disk too')
+    check(await evalTop(`document.querySelector('#banner').hidden && document.querySelector('#source .cm-content').textContent.includes('First external change')`), 'without a question, and the source shows both')
+
+    // The same line changed on both sides: the person decides, over the version they saw.
+    await send('Input.insertText', { text: '<!-- mine -->' })
+    await fs.writeFile(file, both.replace('<h2>Risks', '<h2>Threats'))
+    await openReview()
+    check(await evalTop(`${review}.textContent.includes('Threats') && ${review}.textContent.includes('<!-- mine -->') && document.activeElement.tagName === 'PRE'`), 'the conflict shows both versions, and no choice has the focus')
+    await fs.writeFile(file, both.replace('<h2>Risks', '<h2>Dangers'))
+    check(await waitFor(() => evalTop(`${review}?.textContent.includes('Dangers') && !!${review}.querySelector('.review-note')`), 'fresh diff', 5000).catch(() => false), 'another change on disk refreshes the diff and says so')
+    await evalTop(`window.holdSave = true`)
+    await choose(1)
+    await waitFor(() => evalTop(`!!window.releaseSave`), 'overwrite response held')
+    const mine = both.replace('<!-- local draft -->', '<!-- local draft --><!-- mine -->')
+    check((await fs.readFile(file, 'utf8')) === mine, '"Use my version" writes over the version that was shown')
+    await fs.writeFile(file, mine.replace('<h2>Risks', '<h2>Perils'))
+    await sleep(700)
+    await evalTop(`window.releaseSave()`)
+    check(await waitFor(() => evalTop(`document.querySelector('#source .cm-content').textContent.includes('Perils')`), 'newer change', 5000).catch(() => false), 'a change made while the save was on its way is not lost')
+    // writing over a version that is not there any more is a conflict again
+    const refused = await fetch(`http://127.0.0.1:${PORT}/api/file`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-righthtml': '1', 'x-righthtml-token': TOKEN }, body: JSON.stringify({ path: file, content: 'x', baseHash: 'missing' }) })
+    check(refused.status === 409, 'writing a file "again" is refused while it exists')
+    await fs.writeFile(file, sourceEdited)
+    await waitFor(() => evalTop(`!document.querySelector('#source .cm-content').textContent.includes('Perils')`), 'back to the plain source edit')
 
     await evalTop(`document.querySelector('#btn-files').click()`)
     await waitFor(() => evalTop(`!!document.querySelector('.pick-item')`), 'file picker loaded')
@@ -506,6 +333,8 @@ async function main() {
       if (document.querySelector('#outline').hidden) document.querySelector('#btn-outline').click()
       document.querySelector('#outline .ol-item').click()
     })()`)
+    check(await evalTop(`!document.querySelector('#source').hidden && /^(Source · Ln|源码 · 第) ?${(await fs.readFile(file, 'utf8')).split('\n').findIndex((l) => l.includes('id="title"')) + 1}\\b/.test(document.querySelector('#selinfo').textContent)`), 'in source view the outline goes to the heading’s line')
+    await evalTop(`document.querySelector('#btn-source').click()`)
     await waitFor(() => evalTop(`!!window.releaseSourceSave`), 'source save held')
     check(await evalTop(`document.querySelector('#editor').hidden`), 'the previous preview stays hidden while a source save is pending')
     await evalTop(`window.releaseSourceSave()`)
@@ -514,7 +343,9 @@ async function main() {
       () => check(false, 'a source-mode edit shows in the preview after switching back'),
     )
     await waitFor(async () => (await fs.readFile(file, 'utf8')).includes('ZZQ'), 'source edit saved', 4000).catch(() => null)
-    check(await waitFor(() => evalPage(`document.querySelector('rh-overlay').shadowRoot.querySelector('.tag.s').textContent.startsWith('h1')`), 'outline selects the heading in the refreshed preview', 4000).catch(() => false), 'an outline click selects its heading after the source save')
+    await evalTop(`document.querySelector('#outline .ol-item').click()`)
+    check(await waitFor(() => evalPage(`document.querySelector('rh-overlay').shadowRoot.querySelector('.chip:not([hidden]) .id').textContent.startsWith('h1')`), 'outline selects the heading in the refreshed preview', 4000).catch(() => false), 'an outline click selects its heading in the page')
+    check(await evalTop(`document.querySelector('#outline .ol-item').getAttribute('aria-current') === 'location'`), 'and marks it in the outline')
     await sleep(800)
 
     await evalTop(`document.querySelector('#btn-source').click()`)
@@ -522,14 +353,13 @@ async function main() {
     const syncedSource = await fs.readFile(file, 'utf8')
     await fs.writeFile(file, syncedSource.replace('id="title"', 'id="disk-title"'))
     await waitFor(() => evalTop(`!document.querySelector('#banner').hidden`), 'source edit conflict')
-    await holdSourceSave()
     await evalTop(`document.querySelector('#btn-source').click()`)
-    await waitFor(() => evalTop(`window.releaseSourceSave`), 'source conflict save held')
-    await evalTop(`window.releaseSourceSave()`)
-    await waitFor(() => evalTop(`document.querySelector('#status').classList.contains('err')`), 'source conflict response')
+    await sleep(300)
     check(await evalTop(`!document.querySelector('#source').hidden && document.querySelector('#source .cm-content').textContent.includes('keep local')`), 'a source conflict keeps the draft visible in source mode')
-    await evalTop(`([...document.querySelectorAll('#banner button')][1]).click()`)
+    await openReview()
+    await choose(0)
     await waitFor(() => evalTop(`document.querySelector('#banner').hidden`), 'disk version accepted')
+    check(await evalTop(`document.querySelector('#toasts .toast.undo')?.textContent.includes('Undo')`), 'taking the disk version can be undone')
     if (await evalTop(`!document.querySelector('#source').hidden`)) await evalTop(`document.querySelector('#btn-source').click()`)
 
     // 8d. copies: parser-made and script-made copies carry no location; an
@@ -675,15 +505,17 @@ async function main() {
     await sleep(200)
     const onDisk = await fs.readFile(file, 'utf8')
     await fs.writeFile(file, onDisk.replace('</body>', '<!-- outside -->\n</body>'))
-    await waitFor(() => evalTop(`!document.querySelector('#banner').hidden`), 'conflict bar for the draft', 5000).then(
-      () => check(true, 'an external change while typing shows a conflict instead of reloading'),
-      () => check(false, 'an external change while typing shows a conflict instead of reloading'),
-    )
-    check(await evalPage(`(document.querySelector('ul li')?.textContent || '').includes('DRAFT')`).catch(() => false), 'the typed draft is still in the page')
-    await key('Escape')
-    await evalTop(`document.querySelectorAll('#banner button')[1].click()`)
-    await waitFor(() => evalTop(`document.querySelector('#banner').hidden`), 'external revision accepted')
-    await waitFor(() => evalPage(`document.readyState === 'complete' && !!document.querySelector('ul li')`), 'external revision preview ready')
+    await sleep(700)
+    check(await evalPage(`(() => { const li = document.querySelector('ul li'); return li.isContentEditable && li.textContent.includes('DRAFT') })()`).catch(() => false), 'an external change leaves the edit being typed alone')
+    await key('Enter')
+    const drafts = onDisk.replace('</body>', '<!-- outside -->\n</body>')
+    const withDraft = await waitFor(async () => { const now = await fs.readFile(file, 'utf8'); return now.includes('DRAFT') && now }, 'draft and outside change', 5000).catch(() => '')
+    check(withDraft.replace('DRAFT ', '') === drafts, 'and once it is finished both are on disk')
+    await waitFor(() => evalPage(`document.readyState === 'complete' && document.querySelector('ul li')?.textContent.includes('DRAFT')`), 'merged page')
+    await evalTop(`[...document.querySelectorAll('#toasts .toast.undo button')].at(-1).click()`)
+    check(await waitFor(async () => (await fs.readFile(file, 'utf8')) === drafts, 'merge undone', 5000).catch(() => false), 'undo takes back this side of a merge')
+    await waitFor(() => evalPage(`document.readyState === 'complete' && !!document.querySelector('ul li') && !document.querySelector('ul li').textContent.includes('DRAFT')`), 'external revision preview ready')
+    await waitFor(() => evalTop(`!window.__mir.app.pageStale && !window.__mir.app.saving`), 'page in step')
 
     await click(await pointOf('ul li:first-child'))
     await waitFor(() => evalPage(`document.querySelector('ul li').isContentEditable`), 'active edit to quote')
@@ -775,9 +607,11 @@ async function main() {
     check(await waitFor(async () => (await disk(raceFile)) === RACE_EDITED, 'edit after realign saved', 4000).catch(() => false), 'after re-reading, an edit started with Enter saves to the right element')
 
     // 10. every visual edit can be undone from the toast it shows (even while an untyped edit is open on another block)
+    // (the toast offers Redo after an undo: ⌘Z outside the page goes further back)
+    const undoLast = (more = '') => evalTop(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ${MOD === 4 ? 'metaKey' : 'ctrlKey'}: true, bubbles: true, cancelable: true ${more} }))`)
     const undoToast = () => evalTop(`(() => { const t = document.querySelector('#toasts .toast.undo'); return t ? t.textContent : null })()`)
     const shown = await waitFor(undoToast, 'undo toast', 2000).catch(() => null)
-    check(!!shown && shown.includes('<p>'), `a visual edit shows an undo toast naming the element (${shown})`)
+    check(!!shown && shown.includes('Text “Second”'), `a visual edit shows an undo toast naming the element (${shown})`)
     // Open an untyped edit on #r1, press ArrowRight (non-mutating navigation key), then click Undo:
     // it must still close the untyped edit cleanly (never leaving an orphaned edit on #r1) and undo #r2.
     await click(await pointOf('#r1'))
@@ -800,9 +634,9 @@ async function main() {
     const RACE_SWITCHED = RACE_B.replace('>First, changed<', '>First, switched much longer text<').replace('>Second<', '>Second, after switch<')
     check(await waitFor(async () => (await disk(raceFile)) === RACE_SWITCHED, 'fast A->B switch saved', 4000).catch(() => false), 'fast single-click switch from edited A to B commits A and opens B at its shifted location')
     // Undo both edits to return to RACE_B for the rest of the suite
-    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await undoLast()
     await waitFor(async () => (await disk(raceFile)) === RACE_B.replace('>First, changed<', '>First, switched much longer text<'), 'undo B', 4000).catch(() => null)
-    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await undoLast()
     await waitFor(async () => (await disk(raceFile)) === RACE_B, 'undo A', 4000).catch(() => null)
 
     // Fast A -> double-click B: edit #r1 then immediately double-click #r2 while commit is settling
@@ -817,9 +651,9 @@ async function main() {
     await key('Enter')
     const RACE_DBL = RACE_B.replace('>First, changed<', '>First, dblclick shifted text<').replace('>Second<', '>Second, dblclick<')
     check(await waitFor(async () => (await disk(raceFile)) === RACE_DBL, 'fast A->dblclick B saved', 4000).catch(() => false), 'fast double-click switch from edited A to B commits A and opens B at its shifted location')
-    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await undoLast()
     await waitFor(async () => (await disk(raceFile)) === RACE_B.replace('>First, changed<', '>First, dblclick shifted text<'), 'undo dbl B', 4000).catch(() => null)
-    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await undoLast()
     await waitFor(async () => (await disk(raceFile)) === RACE_B, 'undo dbl A', 4000).catch(() => null)
     await editText('#r1', 'First, again').catch(() => null)
     const RACE_AGAIN = RACE_B.replace('>First, changed<', '>First, again<')
@@ -827,10 +661,15 @@ async function main() {
     await editText('#r2', 'Second, later').catch(() => null)
     const RACE_LATER = RACE_AGAIN.replace('>Second<', '>Second, later<')
     await waitFor(async () => (await disk(raceFile)) === RACE_LATER, 'later edit saved', 4000).catch(() => null)
-    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await undoLast()
     await waitFor(async () => (await disk(raceFile)) === RACE_AGAIN, 'first undo saved', 4000).catch(() => null)
-    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await undoLast()
     check(await waitFor(async () => (await disk(raceFile)) === RACE_B, 'second undo saved', 4000).catch(() => false), 'undo steps back through earlier visual edits')
+    await undoLast(', shiftKey: true')
+    check(await waitFor(async () => (await disk(raceFile)) === RACE_AGAIN, 'redo saved', 4000).catch(() => false), 'redo does the edit again')
+    check(await waitFor(() => evalPage(`document.getElementById('r1').textContent === 'First, again'`), 'redo in the page', 3000).catch(() => false), 'and the page follows')
+    await undoLast()
+    await waitFor(async () => (await disk(raceFile)) === RACE_B, 'back again', 4000).catch(() => null)
 
     // Let autosave reach disk, but hold its response until after the user hits Undo.
     await evalTop(`(() => {
@@ -845,7 +684,7 @@ async function main() {
     })()`)
     await editText('#r2', 'Second, saving')
     await waitFor(() => evalTop('!!window.releaseAutosave'), 'autosave response held')
-    await evalTop(`document.querySelector('#toasts .toast.undo button').click()`)
+    await undoLast()
     await evalTop('window.releaseAutosave()')
     check(await waitFor(async () => (await disk(raceFile)) === RACE_B && await evalTop('!window.__mir.app.saving'), 'undo saved after autosave', 4000).catch(() => false), 'undo during an in-flight autosave queues a follow-up save')
 
@@ -920,7 +759,7 @@ async function main() {
     // an undo never takes back a change made on disk after the edit (an agent's, say)
     await fs.writeFile(forgeFile, FORGE_TYPED.replace('Inserted before', 'Agent wrote this'))
     await waitFor(() => evalPage(`document.getElementById('r0')?.textContent === 'Agent wrote this'`), 'external change after an edit', 5000).catch(() => null)
-    await evalTop(`document.querySelector('#toasts .toast.undo button')?.click()`)
+    await undoLast()
     await sleep(800)
     check((await disk(forgeFile)) === FORGE_TYPED.replace('Inserted before', 'Agent wrote this'), 'undo after the file changed on disk leaves the file alone')
     // A browser reload replaces the document. Only the editor can mount a new
@@ -996,7 +835,7 @@ async function main() {
       await fs.writeFile(loopFile, revision(n))
       await evalTop('window.releaseRevision()')
     }
-    await waitFor(() => evalTop(`window.__mir.app.pageStale && document.querySelector('#status').textContent.includes('Reopen the file')`), 'realign budget exhausted')
+    await waitFor(() => evalTop(`window.__mir.app.pageStale && document.querySelector('#banner').textContent.includes('out of step')`), 'realign budget exhausted')
     check(await evalTop('window.revisionReads') === 4, 'four consecutive mismatches stop after three realignment attempts')
     await click(await pointOf('#r1'), 2)
     await key('l', MOD)
@@ -1007,7 +846,7 @@ async function main() {
     await key('Escape')
     check(!(await evalPage(`document.querySelector('#r1').isContentEditable`)) && (await disk(loopFile)) === revision(4), 'autosave leaves disk unchanged while the preview is stale')
     await evalTop(`window.__mir.locate('', '4')`)
-    check(!(await evalPage(`!!document.querySelector('rh-overlay')?.shadowRoot.querySelector('.flash')`)), 'locate does not flash a source offset in a mismatched preview')
+    check(!(await evalPage(`!!document.querySelector('rh-overlay')?.shadowRoot.querySelector('.flash, .flash-text')`)), 'locate does not flash a source offset in a mismatched preview')
     await evalTop(`window.restoreRevisionIO(); window.__mir.openFile(${JSON.stringify(loopFile)})`)
     await waitFor(() => evalTop('!window.__mir.app.pageStale'), 'manual reopen realigned')
     await editText('#r2', 'Second after reopen')
@@ -1046,8 +885,11 @@ async function main() {
     await send('Input.insertText', { text: 'Unsaved draft' })
     const scriptsOnDisk = SCRIPTS_EDITED.replace('Script page, edited', 'External revision')
     await fs.writeFile(scriptsFile, scriptsOnDisk)
+    await sleep(400)
+    await key('Enter')
     check(await waitFor(() => evalTop(`document.querySelector('#banner:not([hidden]) button.primary:not([data-act])') !== null`), 'conflict covers blocked notice', 4000).catch(() => false), 'a save conflict takes precedence over the blocked-scripts notice')
-    await evalTop(`document.querySelector('#banner button:nth-of-type(2)').click()`)
+    await openReview()
+    await choose(0)
     check(await waitFor(async () => (await banner())?.acts === 'run-scripts' && await evalPage(`document.getElementById('s1').textContent === 'External revision'`), 'disk revision with blocked notice', 4000).catch(() => false), 'taking the disk revision restores the blocked-scripts notice')
     await answer('run-scripts')
     check(await waitFor(() => evalPage(`document.readyState === 'complete' && window.__ran === true`), 'scripts run again', 5000).catch(() => false), 'Run scripts reloads the page with its scripts running')
@@ -1191,6 +1033,7 @@ async function main() {
     const STATIC_EDITED = STATIC.replace('>Static text<', '>Static, edited<')
     check(await waitFor(async () => (await disk(staticFile)) === STATIC_EDITED, 'static edit saved', 4000).catch(() => false) && (await evalTop(`document.querySelector('#banner').hidden`)), 'a page without scripts is edited with no question')
     await evalTop(`document.querySelector('#btn-mode').click()`)
+    await sleep(200) // its bar moves the page down
     await click(await pointOf('#jump'))
     check(await waitFor(() => evalPage(`location.hash === '#st'`), 'same-document anchor', 3000).catch(() => false), 'with scripts blocked a same-document link still works in interact mode')
     await click(await pointOf('#next'))
@@ -1257,11 +1100,7 @@ async function main() {
   } finally {
     await cleanup()
   }
-  if (failures.length) {
-    console.error(`\nsmoke: ${failures.length} failed`)
-    process.exit(1)
-  }
-  console.log('\nsmoke: ok')
+  report()
 }
 
 main().catch((e) => {

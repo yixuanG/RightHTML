@@ -3,7 +3,8 @@
 import { strings as base } from '../../../web/src/strings.js'
 
 const extraZh = {
-  't3.previewMode': 'T3 源码',
+  't3.previewMode': 'T3 视图',
+  't3.previewModeHint': '切回 T3 自带的文件视图',
   't3.editInRightHtml': '用 RightHTML 编辑',
   't3.openRightHtml': '在 RightHTML 中打开',
   't3.locateChange': '定位改动',
@@ -21,13 +22,13 @@ const extraZh = {
   't3.sendCancelledRemoved': '选区在发送前已被移除，已取消发送。',
   't3.targetSideChat': '侧聊',
   't3.targetMainChat': '主对话',
-  't3.targetSwitchHint': '点击切换发送目标',
+  't3.targetPick': '发送到',
   't3.targetClosed': '侧聊已关闭',
   't3.targetDeleted': '侧聊已删除',
   't3.targetReadOnly': '只读子对话',
-  't3.targetUnavailableClosed': '原侧聊标签页已关闭，批注不会自动发往主对话。请点击上方目标标签切换发送目标，或重新打开该侧聊。',
-  't3.targetUnavailableDeleted': '原侧聊已被删除，批注不会自动发往主对话。请点击上方目标标签选择其他发送目标。',
-  't3.targetUnavailableReadOnly': '该文件来自只读子对话，无法直接接收草稿。请点击上方目标标签选择发送目标。',
+  't3.targetUnavailableClosed': '原来的侧聊已关闭，批注不会自动改发主对话。请在上方重新选择发送到哪里，或重新打开该侧聊。',
+  't3.targetUnavailableDeleted': '原来的侧聊已删除，批注不会自动改发主对话。请在上方重新选择发送到哪里。',
+  't3.targetUnavailableReadOnly': '这个文件来自只读的子对话，那里不能接收草稿。请在上方选择发送到哪里。',
   't3.chipRemove': '移除',
   't3.chipLocate': '定位',
   't3.slashOpened': '已在 RightHTML 打开 {file}',
@@ -54,11 +55,12 @@ const extraZh = {
   't3.settings.storesPartial': '部分 T3 内部接口未找到（已安全降级）',
   't3.settings.cwd': '当前工作区',
   't3.settings.noCwd': '打开本地会话后显示',
-  't3.settings.shortcuts': '快捷键：单击文本直接改字 · ⌘L 选中发给 AI · ⌘E 编辑/交互模式 · ⌘P 切换/新建 · ⌘S 保存 · 全局 ⌘⌥⇧H 打开 HTML',
+  't3.settings.globalOpen': '打开 HTML（全局）',
 }
 
 const extraEn = {
-  't3.previewMode': 'T3 Source',
+  't3.previewMode': 'T3 view',
+  't3.previewModeHint': 'Switch to T3 Code’s own file view',
   't3.editInRightHtml': 'Edit in RightHTML',
   't3.openRightHtml': 'Open in RightHTML',
   't3.locateChange': 'Locate edit',
@@ -76,13 +78,13 @@ const extraEn = {
   't3.sendCancelledRemoved': 'Selection was removed before sending; send cancelled.',
   't3.targetSideChat': 'Side chat',
   't3.targetMainChat': 'Main chat',
-  't3.targetSwitchHint': 'Click to switch target',
+  't3.targetPick': 'Send to',
   't3.targetClosed': 'Side chat closed',
   't3.targetDeleted': 'Side chat deleted',
   't3.targetReadOnly': 'Read-only subagent',
-  't3.targetUnavailableClosed': 'The originating side-chat tab is closed; quotes are not rerouted to the main chat automatically. Click the target pill above to choose a destination or reopen the side chat.',
-  't3.targetUnavailableDeleted': 'The originating side chat was deleted; quotes are not rerouted to the main chat automatically. Click the target pill above to choose a destination.',
-  't3.targetUnavailableReadOnly': 'This file was opened from a read-only subagent that has no composer. Click the target pill above to choose a destination.',
+  't3.targetUnavailableClosed': 'That side chat is closed, and quotes are not sent to the main chat instead. Choose where to send above, or reopen the side chat.',
+  't3.targetUnavailableDeleted': 'That side chat was deleted, and quotes are not sent to the main chat instead. Choose where to send above.',
+  't3.targetUnavailableReadOnly': 'This file comes from a read-only subagent, which takes no drafts. Choose where to send above.',
   't3.chipRemove': 'Remove',
   't3.chipLocate': 'Locate',
   't3.slashOpened': 'Opened {file} in RightHTML',
@@ -109,7 +111,7 @@ const extraEn = {
   't3.settings.storesPartial': 'Some T3 internals unavailable (graceful fallback active)',
   't3.settings.cwd': 'Active workspace',
   't3.settings.noCwd': 'Open a local thread to see workspace',
-  't3.settings.shortcuts': 'Shortcuts: Click text to edit · ⌘L Quote to AI · ⌘E Edit/Interact · ⌘P Quick open/create · ⌘S Save · Global ⌘⌥⇧H Open HTML',
+  't3.settings.globalOpen': 'Open HTML, from anywhere',
 }
 
 export const allStrings = {

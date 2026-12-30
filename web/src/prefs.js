@@ -1,7 +1,7 @@
-// Viewer preferences: light/dark, color scheme, text size, page width and
+// Viewer preferences: light/dark, color scheme, the source view's font size and
 // interface language. They live in this browser only (localStorage 'mir-prefs'
-// = {theme, lang, scheme, size, width}), and every read and write survives a
-// blocked or empty storage. index.html applies theme, scheme, size and width
+// = {theme, lang, scheme, size}), and every read and write survives a
+// blocked or empty storage. index.html applies theme, scheme and size
 // before first paint with the same rules, so the page never flashes the wrong
 // look. Keep the two in step.
 const KEY = 'mir-prefs'
@@ -27,7 +27,6 @@ function load() {
   } catch {}
   return {
     size: ['small', 'large'].includes(p.size) ? p.size : 'medium',
-    width: ['wide', 'full'].includes(p.width) ? p.width : 'standard',
     theme: THEMES.includes(p.theme) ? p.theme : 'system',
     lang: LANGS.includes(p.lang) ? p.lang : 'system',
     scheme: SCHEMES.includes(p.scheme) ? p.scheme : 'auto',
@@ -111,7 +110,6 @@ export function applyTheme() {
 
 export function applyReadingPrefs() {
   document.documentElement.dataset.size = prefs.size
-  document.documentElement.dataset.width = prefs.width
 }
 
 export const isDark = () => document.documentElement.dataset.theme === 'dark'

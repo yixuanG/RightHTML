@@ -54,7 +54,7 @@
     <canvas class="hero-arc" aria-hidden="true"></canvas>
     <div class="wrap">
       <div class="hero-copy">
-        <p class="pill rise" style="--d:0"><span class="dot" aria-hidden="true"></span>T3 Code Extension · MIT · v0.1.0</p>
+        <p class="pill rise" style="--d:0"><span class="dot" aria-hidden="true"></span>T3 Code Extension · MIT · v1.0.0</p>
         <h1 id="hero-title">
           <span class="line rise" style="--d:50">Click <em>right</em> on</span>
           <span class="line rise" style="--d:100">what needs fixing</span>
@@ -224,8 +224,8 @@
             </div>
           </div>
           <div>
-            <h3>No silent overwrites</h3>
-            <p>Every save is hash-checked with a visual Undo stack. If the file changed on disk while you edited, you get a conflict bar with a diff instead of an overwrite.</p>
+            <h3>You and the agent, same file</h3>
+            <p>When the agent changes one part while you edit another, both are kept. When you both changed the same part, you choose between the two versions side by side. Every edit can be undone and redone.</p>
           </div>
         </article>
         <article class="feat">
@@ -240,7 +240,7 @@
           </div>
           <div>
             <h3>Native T3 panel, sandboxed preview</h3>
-            <p>Docks in T3 Code’s native right panel with one-click toggle to T3 Source, coexists cleanly with RightMD (<code>Ⓗ</code> vs <code>Ⓣ</code>), and runs page scripts inside a cookie-less, read-only sandbox.</p>
+            <p>Docks in T3 Code’s native right panel with one-click toggle to T3’s own view, coexists cleanly with RightMD (<code>Ⓗ</code> vs <code>Ⓣ</code>), and runs page scripts inside a cookie-less, read-only sandbox.</p>
           </div>
         </article>
         <article class="feat">
@@ -368,7 +368,7 @@
         </details>
         <details name="faq">
           <summary>Will it reformat my file?<span class="pm" aria-hidden="true"></span></summary>
-          <div class="a"><p>No. Every visual edit replaces only the bytes of the element you changed; nothing else is re-serialized. Every save is hash-checked, so an external edit on disk shows a conflict bar with a diff instead of being overwritten.</p></div>
+          <div class="a"><p>No. Every visual edit replaces only the bytes of the element you changed; nothing else is re-serialized. Every save is hash-checked. A change on disk in another part of the file is kept next to yours; one in the same part is shown side by side for you to choose, never overwritten silently.</p></div>
         </details>
         <details name="faq">
           <summary>Which files can it open?<span class="pm" aria-hidden="true"></span></summary>

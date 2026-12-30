@@ -42,8 +42,10 @@ export function writeFile(abs, content, { baseHash, force = false } = {}) {
     const newHash = hashOf(content)
     // Only a missing file counts as absent; any other read error aborts the write.
     const readDisk = () => readFile(abs).catch((e) => (e.code === 'ENOENT' ? null : Promise.reject(e)))
+    // (baseHash 'missing': the caller saw that the file is gone, and writes it again)
     const conflict = (disk) => {
       if (force || !baseHash) return null
+      if (!disk && baseHash === 'missing') return null
       if (!disk) return { error: 'conflict', missing: true, diskContent: '', diskHash: null }
       if (disk.hash !== baseHash) return { error: 'conflict', diskContent: disk.content, diskHash: disk.hash }
       return null

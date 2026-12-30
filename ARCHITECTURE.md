@@ -20,7 +20,7 @@ One machine, no cloud. The bridge, installer and harness integrations come from
 └───────────────┬───────────────────────────────┘
                 │
 ┌───────────────▼──────── editor shell (web/) ───────────────────────┐
-│ tabs · quote popover · CodeMirror source mode · conflict bar       │
+│ tabs · quote popover · CodeMirror source mode · merge, conflicts   │
 │ app.text = the file's source, the only model                       │
 │ ┌──────── <iframe sandbox="allow-scripts"> (preview origin) ─────┐ │
 │ │ the page, with data-rh-loc on every element                    │ │
@@ -85,7 +85,7 @@ the pointer (the runtime reports its `loc`, label and CSS selector) and immediat
 asks the shell to open it for editing when it (or its enclosing block for an inline
 child like `<b>`/`<span>`) is text-editable (skipping interactive controls `<button>`,
 `<summary>` and `<label>`, which still open on double-click or `Enter`). If allowed,
-the runtime makes the element `contenteditable="plaintext-only"` and places the caret
+the runtime makes the element `contenteditable` and places the caret
 at the click point via `caretPositionFromPoint`/`caretRangeFromPoint`. `Enter` or blur
 commits: the runtime sends items, the shell applies them to `app.text` with
 `applyEdit`, tells the runtime how far later `loc`s moved (`reloc`) with the
@@ -106,13 +106,54 @@ scripts" below); once edits are taken, two checks sit on this flow:
   anything else with a toast, and after a refused commit puts the element back
   from `app.text` (a `reloc` with `delta: 0`, which also ends an edit still open
   on it).
-- **Undo.** Each applied edit pushes `{ before, after, loc, tag }` onto a stack
-  of the open file's last 10 visual edits (cleared on a file switch) and shows
-  "Edited `<tag>` · Undo" for 8 seconds. Undo checks that `app.text` is still
-  that edit's `after`, puts `before` back, relocs the page in reverse (later
-  `loc`s move back, the element gets its old instrumented content) or reloads
-  it after saving when the page is not in step, and saves through the usual
-  conflict-checked `PUT`.
+- **Undo and redo.** Each applied edit goes into `web/src/history.js` with the
+  whole text before and after it (the open file's last 50, fewer for very large
+  files; cleared on a file switch), and shows what changed with **Undo** for 8
+  seconds. A step checks that `app.text` is still the text that edit left, puts
+  the other side back, moves the page along (`reloc` for text; the edit's own
+  `patch`/`revert` message otherwise) or reloads it after saving when the page is
+  not in step, and saves through the usual conflict-checked `PUT`.
+- **Drafts.** The first real input posts `edit-dirty`; while typing goes on, the
+  content so far follows as `edit-draft` (same items and flags as a commit). Before
+  a save, a file switch, source mode or a conflict view the shell asks the page to
+  `finish` what is open. If it cannot (the T3 Code panel was closed, the page left),
+  the draft is committed instead. `Esc` keeps the dropped content in the runtime;
+  **Restore** (`restore-edit`) opens the edit again with it, unwritten.
+
+Plain `contenteditable`, not `plaintext-only`: that one forces `white-space:
+pre-wrap`, so `Shift+Enter` made a line feed the page later collapses. What plain
+editing would add of its own is stopped in `beforeinput` (rich paste, the browser's
+bold) or unwrapped after each input (`marks.scrub`).
+
+**1b. Formats.** `preview-runtime/marks.js` sets and clears marks on the live DOM
+itself (`execCommand` rewrites the author's tags). While an edit is open every
+element in it is an original (`data-rh-loc`), the other part of a split original
+(`data-rh-copy`) or a new mark (`data-rh-mark`). The commit sends that as items, and
+`serializeItems` writes originals from their source bytes, repeats a split one's start
+tag without its `id`, and matches the text with the original character by character,
+so entities keep their spelling. One history of our own (content and selection before
+each step) undoes typing and formats alike. A format counts as real input for the
+`trusted` flag: it follows an `isTrusted` click or key.
+
+**1c. Properties.** The panel (`format-ui.js`) is drawn in the page and decides
+nothing. `block-info` asks the shell what the source says (`describeBlock`);
+`block-edit` asks for a change and passes the same gates as a commit (the document's
+channel, a page that may write, `trusted`; a locked page puts the question first).
+`editBlock` changes the tag, the listed attributes or single `style` declarations,
+re-parses to refuse a tag that would rearrange the page, and returns how later `loc`s
+move. The shell answers with `patch`, which the runtime applies to the live element,
+and keeps the reverse patch for undo. Opening the panel commits an open text edit
+first; closing it goes back to the same selection. A field is written when it is left,
+if the person typed in it; until then `field-dirty` marks the file as having edits.
+
+**1d. The whole element.** `element-edit` removes, copies or moves one, through the
+same gates. `editElement` in html-core splices the source (an element alone on its
+lines goes with them; a copy loses every `id`; a move swaps two neighbors and keeps
+the space between), re-parses, and refuses if any other element's tag, parent or order
+would change. The page follows with `structure` (remove, insert, swap, and how the
+`loc`s move), or takes its parent's content anew where text stands between the
+elements. Backspace works only on an element that was selected as one, never right
+after typing, and not on a container of several blocks.
 
 **2. Quote to chat.** `⌘L` in the page (forwarded by the runtime, taken while
 the page holds the focus), the toolbar button, or `⌘L` in source mode. An
@@ -126,7 +167,15 @@ the shell finds the element (lines through `elementAtLines`, text first in the
 rendered page, then in the source) and asks the runtime to scroll and flash it.
 
 **4. External changes.** The watcher's SSE event reloads the iframe and restores
-the scroll position; with unsaved local edits the conflict bar appears instead.
+the scroll position. With unsaved edits here (or a `409` on save) the shell
+*reconciles*: it lets an edit being typed finish, then tries `mergeEdits`
+(`web/src/merge.js`), a three-way compare by lines from the last saved text. Both
+sides are kept only if their changes do not touch, no element edited here was changed
+by the other side, and the merged page has exactly the elements the two changes leave.
+The merge is one undo step. Otherwise the conflict bar leads to the two versions;
+each choice says what it drops. Writing over the disk sends the hash of the version
+that was shown (`missing` if the file was gone), so a further change is a conflict
+again, not lost.
 
 ## Page scripts
 
@@ -146,11 +195,11 @@ URLs, `srcdoc`, plugins, SVG animations of links). It does this on every
   `edit-commit` is refused. A trusted `edit-request` for a text-editable
   element, while `document.activeElement` is the iframe, puts a non-modal
   question in `#banner` (a standing notice in `banner.js` that conflict
-  messages cover): **Allow for this file** adds the path to `allowed` and
-  sends `edit-begin` for that element; **Block scripts & edit** adds it to
+  messages cover): **Allow editing** adds the path to `allowed` and
+  sends `edit-begin` for that element; **Edit without scripts** adds it to
   `blocked` and reloads with `__rhns=1` (the notice then offers **Run
   scripts**, which takes it out and reloads, locked again unless allowed);
-  **Cancel** drops the question and suppresses further single-click prompts on
+  **Not now** drops the question and suppresses further single-click prompts on
   that file (explicit double-click or `Enter` re-prompts), as does leaving the
   visual editing view. Both sets live until the editor page reloads.
 - **Load id**: each `load` makes a random id and sends it as `__rh=<id>`; the
@@ -168,14 +217,14 @@ URLs, `srcdoc`, plugins, SVG animations of links). It does this on every
   pause editing just like other document navigations.
 - **Write gate**: no message leads to a disk write unless it is `bound` and
   `unlocked()` (scripts blocked, or the path allowed). `edit-request`,
-  `edit-dirty`, `edit-cancel`, `edit-commit`, `key` and an unprompted `quote`
-  count only when bound (an unbound request or commit is refused as forged).
+  `edit-dirty`, `edit-draft`, `edit-cancel`, `edit-commit`, `block-edit`,
+  `element-edit`, `key` and an unprompted `quote` count only when bound (an unbound request or commit is refused as forged).
   A forwarded `⌘S` on a locked page shows a hint to press it outside the page
   (`saveFromPage`). A realign does not save first on a locked page
   (`checkRevision`); it waits for the person's save. The quote popover from
   `⌘L` in a locked page opens with `mayWrite: false` and asks to save instead
   of saving. Forwarded keys and unprompted quotes need the frame to hold the
-  focus with the visual view shown (`pressedInPage`). **Block scripts & edit**
+  focus with the visual view shown (`pressedInPage`). **Edit without scripts**
   and **Run scripts** save before reloading, as a mode switch back from a
   followed link does.
 
@@ -199,9 +248,9 @@ would name the wrong element. So:
   Otherwise it saves and reloads the page once the text is on disk
   (`editor.saved()`); on a page whose scripts run without Allow it does not
   save (a page script can post `ready` too) and waits for the person's save,
-  saying so in the status bar. Queued locate/select requests wait for a page
+  saying so in the banner. Queued locate/select requests wait for a page
   in step and are discarded if their source changes.
-  After three realigns in a row it stops and says so in the status bar.
+  After three realigns in a row it stops and says so in the banner.
 - The quote popover checks its source again after looking up the chat connection.
   If the source changed while it was waiting, the popover keeps the instruction
   and asks the user to select the passage again.
@@ -231,8 +280,12 @@ would name the wrong element. So:
 | `server/preview.mjs` | the preview origin: capability URLs, allowed folders, instrumentation, the runtime (with the served revision and load id) for the editor's document only, page CSP, the scripts-blocked mode (`__rhns`), media types |
 | `server/http.mjs` | Host guard, write header, the opaque/cross-site origin refusal for `/api`, and the editor page's `frame-src` |
 | `server/routes.mjs` | the HTTP API (as in RightMD; `/api/file` also returns `preview`, `/api/locate` takes `selector`) |
+| `preview-runtime/marks.js`, `format-ui.js` | inside the page: inline marks on the text being edited; the format bar, the element's label and its properties panel |
+| `preview-runtime/bundle.mjs` | puts the three runtime files into the one script the preview serves |
 | `preview-runtime/runtime.js` | inside the page: overlay (shadow DOM), selection, edit (with the trusted-input flags), quote, locate, the served revision in `ready`, the load id in every message, the document's channel (handed over in `connect`), the navigation guard with scripts blocked |
 | `web/src/editor.js` | iframe lifecycle, message handling, the scripts lock and question, the load id, the document's channel and the write gate, applying edits, refusing untrusted ones, visual undo, the revision check |
+| `web/src/block-edits.js` | property and whole-element changes for both editors: the answer to `block-info`, the plan of an edit with the message for the page and its reverse, the words and colors of the controls in the page |
+| `web/src/history.js`, `merge.js`, `diff.js`, `headings.js`, `filelist.js`, `shortcuts.js` | shared by both editors, no DOM: undo and redo, keeping both sides, the diff view, the outline, the file picker's rows, the shortcut list |
 | `web/src/source.js` | CodeMirror source mode |
 | `web/src/quote.js`, `locate.js`, `outline.js` | quote popover, jump back, heading outline |
 | `web/src/files.js`, `events.js`, `banner.js`, `tabs.js`, `picker.js` | open/save/conflicts, SSE, tabs, quick open (from RightMD) |
@@ -240,7 +293,7 @@ would name the wrong element. So:
 | `adapters/mcp/` | MCP server: `html_open`, `html_locate`, `html_status`, `html_selection` |
 | `scripts/install.mjs` & co. | harness detection and config edits |
 | `scripts/corpus.mjs` | byte-exact round-trip check over a folder of real HTML |
-| `scripts/smoke.mjs` | headless Chrome end-to-end check |
+| `scripts/smoke.mjs`, `smoke-format.mjs` | headless Chrome end-to-end checks; the second (formats and properties) also runs in the T3 Code panel (`smoke-format.mjs t3`) |
 
 ## Adding things
 

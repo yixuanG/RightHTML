@@ -46,3 +46,60 @@ export function lineDiff(a, b) {
   while (i < A.length) rows.push({ t: '-', s: A[i++] })
   return rows
 }
+
+// What the conflict view shows: the changed lines with a little around them, and how
+// many separate changes there are. Rows: { t: ' ' | '+' | '-' | 'gap', s }.
+export function diffView(disk, mine, context = 2) {
+  // within one change: what was there, then what is there now
+  const rows = []
+  for (const r of lineDiff(disk, mine)) {
+    let at = rows.length
+    if (r.t === '-') while (at > 0 && rows[at - 1].t === '+') at--
+    rows.splice(at, 0, r)
+  }
+  const near = new Set()
+  let hunks = 0
+  rows.forEach((r, i) => {
+    if (r.t === ' ') return
+    if (!i || rows[i - 1].t === ' ') hunks++
+    for (let k = i - context; k <= i + context; k++) near.add(k)
+  })
+  const out = []
+  rows.forEach((r, i) => {
+    if (near.has(i)) out.push(r)
+    else if (out.at(-1)?.t !== 'gap') out.push({ t: 'gap', s: '' })
+  })
+  return { rows: out, hunks }
+}
+
+// What turns one text into the other, as editor changes [{ from, to, insert }] by whole
+// lines: the source view follows an outside change without losing the cursor.
+export function lineChanges(before, after) {
+  const A = before.split('\n')
+  const B = after.split('\n')
+  const match = lcsMatch(A, B)
+  const starts = [0]
+  for (const line of A) starts.push(starts.at(-1) + line.length + 1)
+  const out = []
+  let i = 0
+  let j = 0
+  const change = (iEnd, jEnd) => {
+    if (iEnd === i && jEnd === j) return
+    // at the end of the text the line break before the change belongs to it
+    const last = iEnd === A.length
+    const lines = B.slice(j, jEnd)
+    const from = last && i > 0 ? starts[i] - 1 : starts[i]
+    const to = last ? before.length : starts[iEnd]
+    const insert = last ? (i > 0 && lines.length ? '\n' : '') + lines.join('\n') : lines.map((l) => `${l}\n`).join('')
+    out.push({ from, to, insert })
+  }
+  for (let k = 0; k < B.length; k++) {
+    const m = match.get(k)
+    if (m === undefined) continue
+    change(m, k)
+    i = m + 1
+    j = k + 1
+  }
+  change(A.length, B.length)
+  return out
+}

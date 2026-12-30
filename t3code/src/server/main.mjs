@@ -19,6 +19,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { instrument, rebaseCss } from '../../../html-core/index.mjs'
+import { readRuntime } from '../../../preview-runtime/bundle.mjs'
 
 /* global __RIGHTHTML_RUNTIME_JS__ */
 const EMBEDDED_RUNTIME = typeof __RIGHTHTML_RUNTIME_JS__ === 'string' ? __RIGHTHTML_RUNTIME_JS__ : null
@@ -246,8 +247,7 @@ export function createServerCore({
   async function getRuntimeJs() {
     if (cachedRuntime != null) return cachedRuntime
     // Fallback only when running unbundled source in Node tests
-    const fallbackPath = new URL('../../../preview-runtime/runtime.js', import.meta.url)
-    cachedRuntime = await fsp.readFile(fallbackPath, 'utf8')
+    cachedRuntime = await readRuntime(new URL('../../../preview-runtime/', import.meta.url))
     return cachedRuntime
   }
 
@@ -681,6 +681,7 @@ export function createServerCore({
       const readDisk = () => readDiskFile(target).catch((e) => (e.code === 'ENOENT' ? null : Promise.reject(e)))
       const conflictOf = (disk) => {
         if (force || !baseHash) return null
+        if (!disk && baseHash === 'missing') return null // written again on purpose
         if (!disk) return { conflict: true, missing: true, diskContent: '', diskHash: null }
         if (disk.hash !== baseHash) {
           const oversized = Buffer.byteLength(disk.content, 'utf8') > INLINE_EVENT_MAX_BYTES

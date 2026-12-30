@@ -6,7 +6,7 @@ import vm from 'node:vm'
 const legacy = 'eic-prefs'
 const current = 'mir-prefs'
 const oldPrefs = JSON.stringify({ theme: 'dark', lang: 'zh', scheme: 'codex' })
-const newPrefs = JSON.stringify({ theme: 'light', lang: 'en', scheme: 'neutral', size: 'large', width: 'wide' })
+const newPrefs = JSON.stringify({ theme: 'light', lang: 'en', scheme: 'neutral', size: 'large' })
 const index = new URL('../web/index.html', import.meta.url)
 const prefs = new URL('../web/src/prefs.js', import.meta.url)
 
@@ -44,20 +44,19 @@ for (const [name, url, extract] of [
       const expected = saved ?? oldPrefs
       assert.equal(values.get(current), expected)
       assert.equal(values.has(legacy), false)
-      const { theme, scheme, size = 'medium', width = 'standard' } = JSON.parse(expected)
-      assert.deepEqual(dataset, { theme, scheme, size, width })
+      const { theme, scheme, size = 'medium' } = JSON.parse(expected)
+      assert.deepEqual(dataset, { theme, scheme, size })
     }
   })
 
   test(`${name} validates reading preferences independently`, async () => {
     const code = extract(await fs.readFile(url, 'utf8'))
     for (const size of [undefined, 'bogus', 'small', 'medium', 'large']) {
-      for (const width of [undefined, 'bogus', 'standard', 'wide', 'full']) {
-        const { globals, dataset } = browser({ [current]: JSON.stringify({ size, width }) })
-        vm.runInNewContext(code, globals)
-        assert.equal(dataset.size, !size || size === 'bogus' ? 'medium' : size)
-        assert.equal(dataset.width, !width || width === 'bogus' ? 'standard' : width)
-      }
+      // (a page width saved by an earlier version is ignored)
+      const { globals, dataset } = browser({ [current]: JSON.stringify({ size, width: 'wide' }) })
+      vm.runInNewContext(code, globals)
+      assert.equal(dataset.size, !size || size === 'bogus' ? 'medium' : size)
+      assert.equal(dataset.width, undefined)
     }
   })
 }
@@ -65,10 +64,10 @@ for (const [name, url, extract] of [
 test('reading preferences survive saving and reloading', async () => {
   const code = (await fs.readFile(prefs, 'utf8')).replaceAll(/^export /gm, '')
   const { globals, values } = browser({})
-  vm.runInNewContext(code + "\nsavePrefs({ size: 'small', width: 'full' })", globals)
+  vm.runInNewContext(code + "\nsavePrefs({ size: 'small' })", globals)
   const reloaded = browser(Object.fromEntries(values))
   vm.runInNewContext(code, reloaded.globals)
-  assert.deepEqual(reloaded.dataset, { theme: 'light', scheme: 'neutral', size: 'small', width: 'full' })
+  assert.deepEqual(reloaded.dataset, { theme: 'light', scheme: 'neutral', size: 'small' })
 })
 
 test('only a page Claude Code opened, outside a T3 thread, sends quotes to the prompt box', async () => {

@@ -1,9 +1,8 @@
 // Server-sent events: external edits, another window opening a file, and
 // locate requests from the chat. Our own writes never come back here.
-import { $, h, toast } from './dom.js'
+import { $, toast } from './dom.js'
 import { api, auth } from './api.js'
 import { app } from './state.js'
-import { setStatus } from './status.js'
 import { t } from './i18n.js'
 
 export function createEvents(ctx) {
@@ -20,13 +19,13 @@ export function createEvents(ctx) {
     source.onerror = () => {
       // a 401 closes an EventSource for good; ask once so the banner explains why
       if (source.readyState === EventSource.CLOSED) {
-        api.get('/api/health').catch(() => auth.lost && setStatus(t('status.unauthorized'), 'warn'))
+        api.get('/api/health').catch(() => auth.lost && ctx.editor.note(t('status.unauthorized')))
       }
-      setStatus(auth.lost ? t('status.unauthorized') : t('status.reconnecting'), 'warn')
+      ctx.editor.note(auth.lost ? t('status.unauthorized') : t('status.reconnecting'))
       dropped = true
     }
     source.onopen = () => {
-      if ($('#status').textContent === t('status.reconnecting')) setStatus('')
+      ctx.editor.note(null)
       if (dropped) void catchUp()
       dropped = false
     }
@@ -53,25 +52,10 @@ export function createEvents(ctx) {
           toast(t('toast.synced'))
         }
       } else {
-        app.pendingDisk = { content: ev.content, hash: ev.hash }
-        clearTimeout(app.saveTimer)
-        ctx.banner.conflict(t('conflict.external'))
+        ctx.files.reconcile({ content: ev.content, hash: ev.hash }, t('conflict.external'))
       }
     } else if (ev.type === 'file-removed' && ev.path === app.path) {
-      app.pendingDisk = { content: '', hash: null, missing: true }
-      clearTimeout(app.saveTimer)
-      ctx.banner.show(
-        [
-          h('span', {}, t('file.removed')),
-          h('div', { class: 'spacer' }),
-          h(
-            'button',
-            { class: 'primary', onclick: () => ctx.files.save({ force: true }) },
-            t('file.resave'),
-          ),
-        ],
-        'warn',
-      )
+      ctx.files.removed()
     } else if (ev.type === 'open' && ev.path !== app.path) {
       ctx.files.openFile(ev.path)
     } else if (ev.type === 'locate') {
@@ -81,8 +65,7 @@ export function createEvents(ctx) {
         if (ev.path === app.path && !app.loading) ctx.locate.locate(ev.text, ev.lines, ev.selector)
       })
     } else if (ev.type === 'quote-delivered') {
-      setStatus(t('status.delivered'), 'ok')
-      setTimeout(() => $('#status').textContent === t('status.delivered') && setStatus(''), 2000)
+      toast(t('status.delivered'), 'ok')
     }
   }
 

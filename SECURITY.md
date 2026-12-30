@@ -96,7 +96,7 @@ running its scripts. They are treated as untrusted:
   can load its own fonts and module scripts. Anyone who knows the capability can
   therefore read the served files from any local page; the capability lives only in
   the editor's iframe `src` and in the bridge's memory.
-- The editor runtime (`preview-runtime/runtime.js`) is injected into the page and
+- The editor runtime (`preview-runtime/`) is injected into the page and
   shares its JavaScript realm. A page script could therefore send the editor the
   same messages the runtime sends; the editor knows the sender only as the
   iframe's window, or as the channel of the document it loaded (below). It
@@ -106,22 +106,25 @@ running its scripts. They are treated as untrusted:
   another file, call the bridge, or send to the chat by itself.
 - **No message from the page writes the file on its own.** A message leads to
   a disk write only when it came on the loaded document's channel and the page
-  may write: its scripts are blocked, or you chose **Allow for this file**. This
+  may write: its scripts are blocked, or you chose **Allow editing**. This
   covers every path from a message to a save:
-  - a visual edit commit;
+  - a visual edit commit (or the draft of one, used when the page went away in the
+    middle of it), an element removed, duplicated or moved, or a change of an
+    element's tag, attributes or style from the properties panel (which can write a short list of attributes and style
+    properties only: no event handlers, no `javascript:` addresses, no `url()`);
   - `⌘S` pressed in the page (the runtime forwards it). In a page whose scripts
     run and are not allowed it saves nothing and says to press `⌘S` outside the
     page, where the editor's own shortcut saves;
   - the save before a realign ("Page and text in step" in ARCHITECTURE.md): a
     `ready` naming another revision while the editor holds unsaved text. On a
-    locked page the preview waits instead, and the status bar asks you to save;
+    locked page the preview waits instead, and a bar asks you to save;
   - the save before a quote: the quote popover opened by `⌘L` in a locked page
     does not save first; with unsaved text it asks you to save.
   The editor takes a forwarded shortcut or an unprompted quote only while the
   page holds the focus and the visual view is shown, so a script cannot pop
   the quote popover (or the file picker) up and take your keyboard while you
   type elsewhere, for example in source mode. Your own actions in the editor
-  save as usual: its `⌘S`, its buttons (**Block scripts & edit** and **Run
+  save as usual: its `⌘S`, its buttons (**Edit without scripts** and **Run
   scripts** save before reloading), switching files or modes, and the autosave
   of what you type in source mode.
 - **Opening a file keeps visual commits locked for its scripts by default.** The editor
@@ -145,11 +148,11 @@ running its scripts. They are treated as untrusted:
     script tried to edit this file"). The first real click on a text element
     (or double-click / `Enter`) in the page (only while the page holds the focus,
     so a script firing while you are elsewhere cannot raise it) shows a question
-    in the bar under the tabs, which takes no focus: **Allow for this file**
-    (kept in memory only, until the editor page reloads), **Block scripts & edit**
+    in the bar under the tabs, which takes no focus: **Allow editing**
+    (this file only, in memory, until the editor page reloads), **Edit without scripts**
     (the page reloads with `?__rhns=1` and can be edited; a notice stays up with
     **Run scripts**, which reloads with scripts and locks again unless the file
-    was allowed), or **Cancel** (after Cancel, single clicks stay selection-only
+    was allowed), or **Not now** (after that, single clicks stay selection-only
     until an explicit double-click or `Enter`).
   - **The page stays the file's page.** A page shown without scripts could try
     to send the frame to another document whose scripts run and post as the
@@ -183,11 +186,11 @@ running its scripts. They are treated as untrusted:
     element back as the file has it. Messages without the mark and synthetic
     edit events are refused. Once real input reaches the element, this check
     cannot tell which changes to its contents came from the user.
-  - **Undo.** Every visual edit the editor applies shows "Edited `<tag>` · Undo"
-    for 8 seconds. Undo puts back the whole text from before that edit and saves
-    it through the same conflict-checked path as any save; the last 10 visual
-    edits of the open file can be stepped back (the list is cleared when you
-    switch files). An undo never overwrites a change made after the edit, by
+  - **Undo.** Every visual edit the editor applies says what changed, with
+    **Undo**, for 8 seconds. Undo puts back the whole text from before that edit
+    and saves it through the same conflict-checked path as any save; the last 50
+    visual edits of the open file can be stepped back (the list is cleared when
+    you switch files). A forwarded `⌘Z` counts only as a real key press. An undo never overwrites a change made after the edit, by
     source mode or on disk.
   - **What Allow grants.** Scripts in the allowed document share the runtime's
     realm and can change the DOM, including with `document.open()` and
@@ -198,7 +201,7 @@ running its scripts. They are treated as untrusted:
     The decision is for the file path for this editor session and covers later
     revisions the editor loads at that path. Changes affect the open file and
     follow the regular autosave and conflict checks. The undo toast lasts 8
-    seconds and the history holds 10 edits, so a file whose scripts you allowed
+    seconds and the history holds 50 edits, so a file whose scripts you allowed
     can remain changed after the notice expires.
 - The preview reads the file separately from the editor. The runtime tag names
   the revision the page was served from (`data-rh-rev`). When it is not the text
@@ -333,10 +336,10 @@ that fixes it.
 - Opening a file does not let its scripts write it, or make the editor save
   the text it holds: a page without scripts is shown with them blocked, and a
   page with scripts is locked for visual edits and for saves from the page.
-  Once you choose **Allow for this file**, a page script written against the
+  Once you choose **Allow editing**, a page script written against the
   runtime can rewrite that file in edit mode until the editor page is reloaded.
-  Allow only files you trust to modify themselves; otherwise use **Block
-  scripts & edit**.
+  Allow only files you trust to modify themselves; otherwise use **Edit
+  without scripts**.
 - With scripts blocked, the page's own scripts do not run: charts, slides and
   other script-drawn parts may be missing, and links in interact mode do not
   navigate.

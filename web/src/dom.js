@@ -31,12 +31,14 @@ export function toast(msg, kind = '') {
 }
 
 // Native <dialog> as a modal. Returns a close() that also restores focus.
-export function modal(title, body) {
+export function modal(title, body, { onclose = null } = {}) {
   const trigger = document.activeElement
   const close = () => {
+    if (!wrap.isConnected) return
     wrap.close()
     wrap.remove()
     trigger?.focus()
+    onclose?.()
   }
   const wrap = h(
     'dialog',

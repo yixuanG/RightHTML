@@ -163,6 +163,8 @@ function refreshOffsets(source, index) {
 // either way is safe: a page counted wrongly as static only has its scripts
 // blocked by the CSP; one counted wrongly as scripted asks before editing.
 const JS_URL = /^javascript:/i
+// a link an edit may not write: it would run code when clicked
+const SCRIPT_URL = /^(?:javascript|vbscript|data):/i
 // attributes a browser follows or loads as a URL (xlink:href is parsed as `href`)
 const URL_ATTR = /^(href|src|action|formaction|data|poster|background|codebase|archive|classid|longdesc|lowsrc|dynsrc|cite|manifest|icon|ping)$/i
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -431,6 +433,7 @@ function need(index, loc, tag) {
 //   { type: 'inner', loc, tag?, html }         replace an element's content (raw HTML)
 //   { type: 'content', loc, tag?, items }      replace content from editor items (see serializeItems)
 //   { type: 'attr', loc, tag?, name, value }   set an attribute; value null removes it
+// editBlock (below) is the checked way to change an element's tag, attributes or style.
 export function applyEdit(source, op, index = indexElements(source)) {
   const e = need(index, op.loc, op.tag)
   if (op.type === 'inner' || op.type === 'content') {
@@ -440,24 +443,373 @@ export function applyEdit(source, op, index = indexElements(source)) {
     return source.slice(0, e.innerStart) + html + source.slice(e.innerEnd)
   }
   if (op.type === 'attr') {
-    if (!/^[A-Za-z_:][-A-Za-z0-9_:.]*$/.test(op.name) || op.name.toLowerCase() === LOC_ATTR) throw new EditError('bad attribute name')
-    if (/^on/i.test(op.name)) throw new EditError('event handler attributes are not editable here')
-    const name = op.name.toLowerCase()
-    const at = e.node.sourceCodeLocation.startTag.attrs?.[name]
-    if (op.value == null) {
-      if (!at) return source
-      // take the whitespace before the attribute with it
-      let s = at.startOffset
-      while (s > 0 && /[ \t\n\f\r]/.test(source[s - 1])) s--
-      return source.slice(0, s) + source.slice(at.endOffset)
-    }
-    const text = `${op.name}="${escapeAttr(op.value)}"`
-    if (at) return source.slice(0, at.startOffset) + text + source.slice(at.endOffset)
-    const point = attrInsertPoint(source, e.node)
-    const pad = attrPadding(source, point)
-    return source.slice(0, point) + pad + text + source.slice(point)
+    checkAttrName(op.name)
+    return spliceEdits(source, attrEdits(source, e, op.name, op.value))
   }
   throw new EditError(`unknown edit type ${op.type}`)
+}
+
+function checkAttrName(name) {
+  if (!/^[A-Za-z_:][-A-Za-z0-9_:.]*$/.test(name) || name.toLowerCase() === LOC_ATTR) throw new EditError('bad attribute name')
+  if (/^on/i.test(name)) throw new EditError('event handler attributes are not editable here')
+}
+
+// Edits are [start, end, text], applied to non-overlapping ranges.
+function spliceEdits(source, edits) {
+  return splice(source, edits.filter(Boolean).map(([start, end, text]) => [start, text, end]))
+}
+
+// Taking an attribute out takes the whitespace before it too. Of an attribute written
+// twice the parser keeps the first: all of them go, or the second would come into force.
+function attrRemovals(source, entry, name) {
+  const want = name.toLowerCase()
+  if (!entry.node.sourceCodeLocation.startTag.attrs?.[want]) return []
+  const at = entry.loc + 1 + entry.tag.length
+  const out = []
+  for (const m of source.slice(at, entry.tagEnd).matchAll(/[\s/]*([^\s/>=][^\s/>=]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/g)) {
+    if (m[1].toLowerCase() !== want) continue
+    const lead = /^[\s/]*/.exec(m[0])[0]
+    out.push([at + m.index + lead.length - /\s*$/.exec(lead)[0].length, at + m.index + m[0].length, ''])
+  }
+  return out
+}
+
+// The edits that give an element's attribute a value (null removes it). An attribute
+// already there keeps its name as spelled, its kind of quotes, and the spelling of the
+// part that stays. `steps`: the values on the way there, when the change is in several
+// places (each step then touches one of them only).
+function attrEdits(source, entry, name, value, steps = [value]) {
+  if (value == null) return attrRemovals(source, entry, name)
+  const at = entry.node.sourceCodeLocation.startTag.attrs?.[name.toLowerCase()]
+  if (at) {
+    const range = attrValueRange(source, at)
+    const quote = range && source[range[0] - 1] === source[range[1]] ? source[range[1]] : ''
+    if (quote === '"' || quote === "'") {
+      let raw = source.slice(range[0], range[1])
+      let was = attrValue(entry.node, name) ?? ''
+      for (const next of steps) {
+        raw = respellAttr(raw, was, next, quote)
+        was = next
+      }
+      return [[range[0], range[1], raw]]
+    }
+    const spelled = source.slice(at.startOffset, at.endOffset).match(/^[^\s=]+/)[0]
+    return [[at.startOffset, at.endOffset, `${spelled}="${escapeAttr(value)}"`]]
+  }
+  const point = attrInsertPoint(source, entry.node)
+  return [[point, point, `${attrPadding(source, point)}${name}="${escapeAttr(value)}"`]]
+}
+function respellAttr(raw, oldValue, newValue, quote) {
+  const escape = quote === '"' ? escapeAttr : (v) => String(v).replace(/&/g, '&amp;').replace(/'/g, '&#39;')
+  return respellWith(raw, oldValue, newValue, { decode: decodeHTMLAttribute, escape, safe: (text) => !text.includes(quote) })
+}
+
+// ---------- block properties ----------
+// Tags one text block can become. All hold text and inline elements, and none needs
+// a particular parent. (<p> to <ul> or <li> to <p> move content between parents:
+// that is a rewrite, not a property.)
+export const TURN_INTO = ['p', 'h1', 'h2', 'h3', 'h4', 'blockquote']
+const TURN_FROM = new Set([...TURN_INTO, 'h5', 'h6', 'div'])
+const LISTS = ['ul', 'ol']
+
+// Attributes the properties panel may write: these on any element, those by tag.
+const COMMON_ATTRS = ['class', 'id', 'title']
+const TAG_ATTRS = { a: ['href', 'target'], img: ['src', 'alt'] }
+const attrsOf = (tag) => [...(TAG_ATTRS[tag] || []), ...COMMON_ATTRS]
+
+// Style properties it may write inline, and what a value may look like: one plain
+// value, nothing that could end the declaration or load a URL.
+const STYLE_PROPS = ['text-align', 'color', 'background-color', 'font-size', 'width', 'height']
+const STYLE_VALUE = /^(?!.*(?:url|expression|image-set)\s*\()[-#%.,\w\s()+*/]{1,120}$/i
+
+const attrValue = (node, name) => node.attrs.find((a) => !a.prefix && a.name === name)?.value ?? null
+
+// What the properties panel shows for an element, as the source has it (the page's
+// computed look is the page's to say).
+export function describeBlock(entry, index) {
+  const { node, tag } = entry
+  const html = node.namespaceURI === HTML_NS
+  const text = textEditable(entry, index)
+  const parent = entry.parent != null ? index.byLoc.get(entry.parent) : null
+  const list = LISTS.includes(tag) ? entry : tag === 'li' && LISTS.includes(parent?.tag) ? parent : null
+  const css = styleDeclarations(attrValue(node, 'style') ?? '')
+  return {
+    loc: entry.loc,
+    tag,
+    // SVG and MathML have attributes of their own rules: shown, not written here
+    editable: html && !['html', 'head', 'body'].includes(tag),
+    text,
+    turnInto: text && TURN_FROM.has(tag) ? TURN_INTO : [],
+    list: list && list.innerEnd != null ? { loc: list.loc, tag: list.tag, numbered: ['start', 'reversed', 'type'].some((name) => attrValue(list.node, name) != null) } : null,
+    attrs: Object.fromEntries(attrsOf(tag).map((name) => [name, attrValue(node, name)])),
+    style: Object.fromEntries(STYLE_PROPS.map((name) => [name, inEffect(css.filter((d) => d.name === name))?.value ?? null])),
+    ops: describeOps(entry, index),
+  }
+}
+
+// ---------- a whole element: remove, copy, move ----------
+// Not offered where a tag means its place (page parts, table cells) or where the parser
+// would not have the element as written.
+const FIXED = new Set(['html', 'head', 'body', 'td', 'th', 'thead', 'tbody', 'tfoot', 'caption', 'colgroup', 'col', 'title', 'base', 'link', 'meta', 'script', 'style', 'source', 'track', 'param'])
+// A copy of these would answer to the same name, or run twice.
+const NO_COPY = new Set(['form', 'input', 'select', 'textarea', 'button', 'label', 'fieldset', 'output', 'datalist', 'script', 'style', 'iframe', 'object', 'embed', 'dialog', 'map'])
+const MEDIA = new Set(['img', 'video', 'audio', 'picture', 'svg', 'canvas', 'iframe', 'object', 'embed', 'table', 'hr', 'button', 'input', 'select', 'textarea'])
+
+const within = (index, entry) => index.list.filter((e) => e.start >= entry.start && e.end <= entry.end && e !== entry)
+const movable = (entry) => entry.node.namespaceURI === HTML_NS && !FIXED.has(entry.tag) && entry.end != null
+
+// What can be done to it: `one` is false when it holds several blocks (a section, a list).
+function describeOps(entry, index) {
+  const can = movable(entry)
+  const inner = can ? within(index, entry) : []
+  let blocks = textEditable(entry, index) || MEDIA.has(entry.tag) ? 1 : 0
+  for (const e of inner) if (blocks < 2 && ((!INLINE_OK.has(e.tag) && textEditable(e, index)) || MEDIA.has(e.tag))) blocks++
+  return {
+    remove: can,
+    copy: can && ![entry, ...inner].some((e) => NO_COPY.has(e.tag)),
+    up: can && !!neighbor(entry, index, -1),
+    down: can && !!neighbor(entry, index, 1),
+    one: blocks < 2,
+  }
+}
+// The element right before or after it in the same parent, with nothing but space between.
+function neighbor(entry, index, dir) {
+  const all = childrenOf(entry.node.parentNode ?? {})
+  for (let i = all.indexOf(entry.node) + dir; i >= 0 && i < all.length; i += dir) {
+    const n = all[i]
+    if (n.nodeName === '#text' && !n.value.trim()) continue
+    const loc = n.sourceCodeLocation?.startTag?.startOffset
+    const e = loc == null ? null : index.byLoc.get(loc)
+    return e?.node === n && e.end != null && movable(e) ? e : null
+  }
+  return null
+}
+
+// Remove, copy or move an element ('remove' | 'copy' | 'up' | 'down'). Returns the new
+// source and what the open page needs to follow: `map`, ranges of locations that moved
+// ([from, to) by delta; to null is the end), counted before the change; `at`, the
+// element's own location afterwards (the copy's, or null once removed).
+export function editElement(source, { loc, tag, action }, index = indexElements(source)) {
+  const e = need(index, loc, tag)
+  if (!describeOps(e, index)[action]) throw new EditError(`<${e.tag}> at ${e.loc}: ${action} is not possible here`)
+  const plan = { remove: planRemove, copy: planCopy, up: planMove, down: planMove }[action](source, e, index, action)
+  const next = indexElements(plan.source)
+  const want = plan.expect(index)
+  const ok = next.list.length === want.length && next.list.every((n, i) => n.loc === want[i].loc && n.tag === want[i].tag && n.parent === want[i].parent)
+  if (!ok) throw new EditError(`<${e.tag}> at ${e.loc} is held in place by the tags around it`)
+  return { source: plan.source, map: plan.map, at: plan.at, from: plan.from ?? null, to: plan.to ?? null }
+}
+export const mapLoc = (loc, map) => {
+  for (const { from, to, delta } of map) if (loc >= from && (to == null || loc < to)) return loc + delta
+  return loc
+}
+const mapped = (list, map) =>
+  list.map((e) => ({ loc: mapLoc(e.loc, map), tag: e.tag, parent: e.parent == null ? null : mapLoc(e.parent, map) })).sort((a, b) => a.loc - b.loc)
+
+// An element alone on its lines goes with the lines.
+function ownLines(source, e) {
+  let a = e.start
+  while (a > 0 && /[ \t]/.test(source[a - 1])) a--
+  let b = e.end
+  while (b < source.length && /[ \t]/.test(source[b])) b++
+  const starts = a === 0 || /[\r\n]/.test(source[a - 1])
+  const br = /^(?:\r\n|\r|\n)/.exec(source.slice(b, b + 2))?.[0] ?? ''
+  return starts && (br || b === source.length) ? { a, b: b + br.length, indent: source.slice(a, e.start) } : null
+}
+function planRemove(source, e, index) {
+  const { a, b } = ownLines(source, e) ?? { a: e.start, b: e.end }
+  const map = [{ from: b, to: null, delta: a - b }]
+  return {
+    source: source.slice(0, a) + source.slice(b),
+    map,
+    at: null,
+    from: a,
+    to: b,
+    expect: () => mapped(index.list.filter((x) => x.start < e.start || x.end > e.end), map),
+  }
+}
+function planCopy(source, e, index) {
+  const lines = ownLines(source, e)
+  const eol = /\r\n|\r|\n/.exec(source.slice(0, e.start))?.[0] ?? '\n'
+  const gap = lines ? eol + lines.indent : ''
+  // ids name one element: the copy has none
+  const all = [e, ...within(index, e)]
+  const cuts = all.flatMap((x) => attrRemovals(source, x, 'id')).map(([s, t]) => [s - e.start, t - e.start, ''])
+  const text = spliceEdits(source.slice(e.start, e.end), cuts)
+  const inCopy = (loc) => e.end + gap.length + (loc - e.start) - cuts.reduce((n, [s, t]) => (loc - e.start >= t ? n + t - s : n), 0)
+  const map = [{ from: e.end, to: null, delta: gap.length + text.length }]
+  return {
+    source: source.slice(0, e.end) + gap + text + source.slice(e.end),
+    map,
+    at: inCopy(e.loc),
+    from: e.end,
+    to: e.end + gap.length + text.length,
+    expect: () =>
+      [...mapped(index.list, map), ...all.map((x) => ({ loc: inCopy(x.loc), tag: x.tag, parent: x === e ? e.parent : inCopy(x.parent) }))].sort((x, y) => x.loc - y.loc),
+  }
+}
+function planMove(source, e, index, action) {
+  const other = neighbor(e, index, action === 'up' ? -1 : 1)
+  const [x, y] = action === 'up' ? [other, e] : [e, other]
+  const gap = source.slice(x.end, y.start)
+  const map = [
+    { from: x.start, to: x.end, delta: y.end - x.end },
+    { from: y.start, to: y.end, delta: x.start - y.start },
+  ]
+  return {
+    source: source.slice(0, x.start) + source.slice(y.start, y.end) + gap + source.slice(x.start, x.end) + source.slice(y.end),
+    map,
+    at: mapLoc(e.loc, map),
+    expect: () => mapped(index.list, map),
+  }
+}
+
+// Split a style attribute's text into declarations, minding strings, comments and
+// brackets of all kinds (a custom property may hold whole blocks). Offsets are into `css`.
+export function styleDeclarations(css) {
+  const out = []
+  let start = 0
+  const open = [] // the closing brackets still to come
+  const push = (end) => {
+    const m = /^((?:\s|\/\*[\s\S]*?\*\/)*)([-\w]+)\s*:([\s\S]*)$/.exec(css.slice(start, end))
+    if (!m) return
+    const value = m[3].replace(/\/\*[\s\S]*?\*\//g, ' ').trim()
+    out.push({
+      name: m[2].startsWith('--') ? m[2] : m[2].toLowerCase(),
+      value: value.replace(/\s*!\s*important$/i, ''),
+      important: /!\s*important$/i.test(value),
+      start: start + m[1].length,
+      end: start + css.slice(start, end).trimEnd().length,
+    })
+  }
+  for (let i = 0; i <= css.length; i++) {
+    const c = css[i]
+    if (c === undefined || (c === ';' && !open.length)) {
+      push(Math.min(i, css.length))
+      start = i + 1
+    } else if (c === '"' || c === "'") {
+      for (i++; i < css.length && css[i] !== c; i++) if (css[i] === '\\') i++
+    } else if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2)
+      i = close < 0 ? css.length - 1 : close + 1
+    } else if (c === '\\') i++
+    else if ('([{'.includes(c)) open.push({ '(': ')', '[': ']', '{': '}' }[c])
+    else if (c === open.at(-1)) open.pop()
+  }
+  return out
+}
+
+// Of declarations of one property: the last, or the last !important one if any is.
+const inEffect = (list) => list.findLast((d) => d.important) ?? list.at(-1)
+
+// `css` with one property set (null takes it out). Every other declaration, comment
+// and space keeps its text. Of duplicates, the one in effect takes the value and the
+// others go. `step` hears of the text after each single change.
+export function setStyle(css, name, value, step = () => {}) {
+  const mine = styleDeclarations(css).filter((d) => d.name === name)
+  const keep = value == null ? null : inEffect(mine)
+  let text = css
+  const to = (next) => {
+    text = next
+    step(text)
+  }
+  for (const d of mine.reverse()) {
+    if (d === keep) {
+      to(`${text.slice(0, d.start)}${name}: ${value}${d.important ? ' !important' : ''}${text.slice(d.end)}`)
+      continue
+    }
+    const after = /^\s*;\s*/.exec(text.slice(d.end))
+    to(after ? text.slice(0, d.start) + text.slice(d.end + after[0].length) : text.slice(0, d.start).replace(/;?\s*$/, ''))
+  }
+  if (value == null || keep) return text
+  const base = text.trimEnd()
+  to(`${base}${base && !base.endsWith(';') ? ';' : ''}${base ? ' ' : ''}${name}: ${value}`)
+  return text
+}
+
+// Change an element itself rather than its content. `changes`, any of:
+//   tag:   one of TURN_INTO (or ul <-> ol)
+//   attrs: { name: value | null }
+//   style: { property: value | null }   merged into the style attribute
+// Returns the new source, and what the open page needs to follow without a reload:
+//   shifts  [{ from, delta }], ascending: a location >= from moves by delta (all
+//           counted from the offsets before the change)
+//   names   the attributes that changed
+//   tag     the new tag, or null
+export function editBlock(source, { loc, tag, changes }, index = indexElements(source)) {
+  const e = need(index, loc, tag)
+  if (!describeBlock(e, index).editable) throw new EditError(`<${e.tag}> at ${e.loc} has no properties to edit here`)
+  const values = new Map()
+  for (const [name, raw] of Object.entries(changes.attrs || {})) {
+    if (!attrsOf(e.tag).includes(name)) throw new EditError(`${name} is not editable on <${e.tag}>`)
+    const value = raw == null ? null : String(raw)
+    const link = name === 'href' || name === 'src'
+    if (value != null && link && SCRIPT_URL.test(urlValue(value)) && !(name === 'src' && /^data:image\//i.test(urlValue(value)))) {
+      throw new EditError(`${name} cannot run code`)
+    }
+    values.set(name, value)
+  }
+  const steps = []
+  if (changes.style) {
+    let css = attrValue(e.node, 'style') ?? ''
+    for (const [name, value] of Object.entries(changes.style)) {
+      if (!STYLE_PROPS.includes(name)) throw new EditError(`${name} is not editable here`)
+      if (value != null && !STYLE_VALUE.test(value)) throw new EditError(`"${value}" is not a value for ${name}`)
+      css = setStyle(css, name, value, (text) => steps.push(text))
+    }
+    values.set('style', css.trim() ? css : null)
+  }
+  const edits = []
+  const names = []
+  for (const [name, value] of values) {
+    if (attrValue(e.node, name) === value) continue
+    names.push(name)
+    edits.push(...attrEdits(source, e, name, value, name === 'style' ? steps : undefined))
+  }
+  let to = null
+  if (changes.tag != null && changes.tag !== e.tag) {
+    to = changes.tag
+    const lists = LISTS.includes(e.tag) && LISTS.includes(to)
+    if (!lists && !describeBlock(e, index).turnInto.includes(to)) throw new EditError(`<${e.tag}> cannot become <${to}>`)
+    if (e.innerEnd == null) throw new EditError(`<${e.tag}> at ${e.loc} has no end tag`)
+    edits.push([e.loc + 1, e.loc + 1 + e.tag.length, to], [e.innerEnd + 2, e.innerEnd + 2 + e.tag.length, to])
+  }
+  edits.sort((a, b) => a[0] - b[0])
+  // several attributes added at one point are one insertion
+  const merged = []
+  for (const x of edits) {
+    const last = merged.at(-1)
+    if (last && x[0] === x[1] && last[0] === x[0] && last[1] === x[1]) last[2] += /^\s/.test(x[2]) ? x[2] : ` ${x[2]}`
+    else merged.push([...x])
+  }
+  const after = spliceEdits(source, merged)
+  const shifts = merged.map(([start, end, text]) => ({ from: end, delta: text.length - (end - start) })).filter((x) => x.delta)
+  if (to) sameShape(index, after, shifts, e, to)
+  return { source: after, shifts, names, tag: to }
+}
+
+// A new tag must change nothing else: where a tag closes others (a heading inside a
+// heading), the parser would rearrange the page around it.
+function sameShape(index, after, shifts, entry, to) {
+  const next = indexElements(after)
+  const moved = (loc) => (loc == null ? null : shiftLoc(loc, shifts))
+  const ok = next.list.length === index.list.length && next.list.every((n, i) => {
+    const o = index.list[i]
+    return n.loc === moved(o.loc) && n.parent === moved(o.parent) && n.tag === (o === entry ? to : o.tag)
+  })
+  if (!ok) throw new EditError(`<${entry.tag}> cannot become <${to}> here`)
+}
+
+export const shiftLoc = (loc, shifts) => shifts.reduce((at, { from, delta }) => (loc >= from ? at + delta : at), loc)
+// The shifts that lead back.
+export function invertShifts(shifts) {
+  let sum = 0
+  return shifts.map(({ from, delta }) => ({ from: from + (sum += delta), delta: -delta }))
+}
+// An element's start tag as the preview has it (location, rebased URLs).
+export function instrumentedStartTag(source, loc, index = indexElements(source), { root = '' } = {}) {
+  const e = need(index, loc)
+  return instrumentRange(source, e.loc, e.tagEnd, index, { root })
 }
 
 // Inline tags a direct text edit may keep or create. Anything else the browser
@@ -473,6 +825,33 @@ export const INLINE_OK = new Set(['a', 'b', 'strong', 'i', 'em', 'u', 's', 'code
 // A text item keeps its original raw spelling (entities, nbsp form) when its
 // decoded value equals the original text at the same position between anchors.
 export function serializeItems(source, index, parentEntry, items) {
+  // Text can also move into or out of an element that stays (a format joined to the one
+  // beside it). Then the whole is as it was while an element's content is not.
+  const moved = () => items.some((item) => item.children) && textOfItems(index, items) === textOf(parentEntry.node)
+  return keepsShape(index, parentEntry, items) && !moved()
+    ? serializeInPlace(source, index, parentEntry, items)
+    : serializeRebuilt(source, index, parentEntry, items)
+}
+const textOfItems = (index, items) =>
+  items.map((item) => (item.kind === 'text' ? item.value : item.children ? textOfItems(index, item.children) : item.loc != null && index.byLoc.has(item.loc) ? textOf(index.byLoc.get(item.loc).node) : '')).join('')
+
+// True when only text changed: every original child is still a child of the same
+// element, once and in order, and nothing was added.
+function keepsShape(index, parentEntry, items) {
+  let last = -1
+  for (const item of items) {
+    if (item.kind === 'text') continue
+    if (item.kind !== 'el' || item.attrs || item.tag) return false
+    const child = index.byLoc.get(item.loc)
+    if (!child) throw new EditError(`no element starts at offset ${item.loc}`)
+    if (child.parent !== parentEntry.loc || item.loc <= last) return false
+    last = item.loc
+    if (item.children && !keepsShape(index, child, item.children)) return false
+  }
+  return true
+}
+
+function serializeInPlace(source, index, parentEntry, items) {
   const original = childrenOf(parentEntry.node)
   // original children grouped into segments between anchored elements
   const anchorPos = new Map()
@@ -500,7 +879,7 @@ export function serializeItems(source, index, parentEntry, items) {
       const child = index.byLoc.get(item.loc)
       if (item.children) {
         if (!isContiguous(child)) throw new EditError(`<${child.tag}> at ${child.loc} was rearranged by the parser`)
-        out += source.slice(child.start, child.innerStart) + serializeItems(source, index, child, item.children) + source.slice(child.innerEnd, child.end)
+        out += source.slice(child.start, child.innerStart) + serializeInPlace(source, index, child, item.children) + source.slice(child.innerEnd, child.end)
       } else {
         out += source.slice(child.start, child.end)
       }
@@ -514,25 +893,179 @@ export function serializeItems(source, index, parentEntry, items) {
       } else {
         out += escapeText(item.value)
       }
-    } else if (item.kind === 'new') {
-      out += serializeNew(item)
-    } else {
-      throw new EditError(`unknown item kind ${item.kind}`)
     }
   }
   return out
 }
 
-// The new text, keeping the original raw spelling (entities, nbsp form, line
-// breaks) for the parts before and after the change.
+// Content whose structure changed: something was added (a mark, a line break), or an
+// original was wrapped, split or unwrapped. Items may then also be
+//   { kind: 'copy', loc, children }   the other part of a split original: the same
+//                                     start tag, without its id
+//   el / copy with attrs: { href }    a link pointed elsewhere
+//   el / copy with tag: 'span'        a mark taken off an element that has a class or
+//                                     style of its own, which stays
+//   { kind: 'new', tag: 'span', style, children }   see NEW_STYLE
+// Text no longer lines up with the original text nodes, so it is matched as one
+// stream: characters found again in the original keep their original spelling.
+function serializeRebuilt(source, index, parentEntry, items) {
+  const spelled = textUnits(source, parentEntry.node)
+  const stream = []
+  const within = (loc) => {
+    const e = index.byLoc.get(loc)
+    if (!e || e.loc <= parentEntry.loc || e.end > parentEntry.innerEnd) {
+      throw new EditError(`element ${loc} is not inside ${parentEntry.loc}`)
+    }
+    if (!INLINE_OK.has(e.tag)) throw new EditError(`<${e.tag}> at ${loc} cannot be moved by a text edit`)
+    return e
+  }
+  const collect = (list) => {
+    for (const item of list) {
+      if (item.kind === 'text') for (const ch of item.value) stream.push(ch)
+      else if (item.kind === 'el' && !item.children) for (const u of textUnits(source, within(item.loc).node)) stream.push(u.text)
+      else if (item.children) collect(item.children)
+    }
+  }
+  collect(items)
+  const match = alignUnits(spelled, stream)
+  let at = 0
+  const used = new Set()
+  const text = (value) => {
+    let plain = ''
+    let out = ''
+    const flush = () => {
+      out += escapeText(plain)
+      plain = ''
+    }
+    const chars = [...value]
+    // an entity that stands for several characters is kept when all of them are here
+    const whole = (u, i) => {
+      for (let k = 1; k <= spelled[u].tail; k++) if (i + k >= chars.length || match[at + i + k] !== u + k) return false
+      return true
+    }
+    for (let i = 0; i < chars.length; i++) {
+      const u = match[at + i]
+      if (u == null || spelled[u].raw == null || !whole(u, i)) plain += chars[i]
+      else {
+        flush()
+        out += spelled[u].raw
+        i += spelled[u].tail
+      }
+    }
+    at += chars.length
+    flush()
+    return !/<[A-Za-z/!?]/.test(out) && decodeHTML(normalizeNewlines(out)) === value ? out : escapeText(value)
+  }
+  const emit = (list) => {
+    let out = ''
+    for (const item of list) {
+      if (item.kind === 'text') out += text(item.value)
+      else if (item.kind === 'new') {
+        const [open, close] = newTags(item)
+        out += open + emit(item.children || []) + close
+      } else if (item.kind === 'el' || item.kind === 'copy') {
+        const e = within(item.loc)
+        const copy = item.kind === 'copy' || used.has(item.loc)
+        used.add(item.loc)
+        if (!copy && !item.children && !item.attrs && !item.tag) {
+          at += textUnits(source, e.node).length
+          out += source.slice(e.start, e.end)
+          continue
+        }
+        if (e.innerEnd == null || !isContiguous(e)) throw new EditError(`<${e.tag}> at ${e.loc} was rearranged by the parser`)
+        const edits = []
+        if (copy) edits.push(...attrRemovals(source, e, 'id'))
+        const href = item.attrs?.href
+        if (href && e.tag === 'a' && href !== attrValue(e.node, 'href') && !SCRIPT_URL.test(urlValue(href))) edits.push(...attrEdits(source, e, 'href', href))
+        const as = item.tag === 'span' && e.tag !== 'span' ? 'span' : null
+        if (as) edits.push([e.loc + 1, e.loc + 1 + e.tag.length, as])
+        const open = spliceEdits(source.slice(e.start, e.tagEnd), edits.map(([a, b, t]) => [a - e.start, b - e.start, t]))
+        out += open + (item.children ? emit(item.children) : ((at += textUnits(source, e.node).length), source.slice(e.innerStart, e.innerEnd))) + (as ? `</${as}>` : source.slice(e.innerEnd, e.end))
+      } else throw new EditError(`unknown item kind ${item.kind}`)
+    }
+    return out
+  }
+  return emit(items)
+}
+
+// One character as the source spells it: an entity, a line break or itself.
 const UNIT = /&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;?)|\r\n|[\s\S]/g
 const normalizeNewlines = (text) => text.replace(/\r\n?/g, '\n')
 
-export function respell(raw, oldValue, newValue) {
+// The decoded text under a node, one entry per character as spelled in the source.
+const CHAR = new RegExp(UNIT.source, 'gu')
+function textUnits(source, node) {
+  const out = []
+  const stack = [node]
+  while (stack.length) {
+    const n = stack.pop()
+    if (n.nodeName !== '#text') {
+      const kids = childrenOf(n)
+      for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i])
+      continue
+    }
+    const loc = n.sourceCodeLocation
+    const units = []
+    for (const raw of (loc ? source.slice(loc.startOffset, loc.endOffset) : '').match(CHAR) || []) {
+      const text = raw[0] === '&' ? decodeHTML(raw) : normalizeNewlines(raw)
+      // "&copyright" is &copy and letters; "&b" is no entity at all
+      const [entity, after] = raw[0] === '&' ? splitEntity(raw, text) : [raw, '']
+      const chars = [...text.slice(0, text.length - after.length)]
+      chars.forEach((ch, i) => units.push({ text: ch, raw: i ? null : entity, tail: i ? 0 : chars.length - 1 }))
+      for (const ch of after) units.push({ text: ch, raw: ch, tail: 0 })
+    }
+    if (units.map((u) => u.text).join('') === n.value) for (const u of units) out.push(u)
+    else for (const ch of n.value) out.push({ text: ch, raw: escapeText(ch), tail: 0 })
+  }
+  return out
+}
+
+// The entity at the start of `raw`, and the letters after it that are not part of it.
+function splitEntity(raw, text) {
+  let same = 0
+  while (same < raw.length - 1 && same < text.length - 1 && raw.at(-1 - same) === text.at(-1 - same)) same++
+  return same ? [raw.slice(0, raw.length - same), raw.slice(raw.length - same)] : [raw, '']
+}
+
+// For each character of `stream`, the index of the original unit it is (or null).
+// Common start and end first; a small middle is matched character by character.
+const ALIGN_CELLS = 4_000_000
+function alignUnits(units, stream) {
+  const match = new Array(stream.length).fill(null)
+  let a = 0
+  while (a < units.length && a < stream.length && units[a].text === stream[a]) match[a] = a++
+  let i = units.length
+  let j = stream.length
+  while (i > a && j > a && units[i - 1].text === stream[j - 1]) match[--j] = --i
+  const n = i - a
+  const m = j - a
+  if (!n || !m || n * m > ALIGN_CELLS) return match
+  const w = m + 1
+  const lcs = new Uint32Array((n + 1) * w)
+  for (let x = n - 1; x >= 0; x--) {
+    for (let y = m - 1; y >= 0; y--) {
+      lcs[x * w + y] = units[a + x].text === stream[a + y] ? lcs[(x + 1) * w + y + 1] + 1 : Math.max(lcs[(x + 1) * w + y], lcs[x * w + y + 1])
+    }
+  }
+  for (let x = 0, y = 0; x < n && y < m; ) {
+    if (units[a + x].text === stream[a + y]) match[a + y++] = a + x++
+    else if (lcs[(x + 1) * w + y] >= lcs[x * w + y + 1]) x++
+    else y++
+  }
+  return match
+}
+
+// The new text, keeping the original raw spelling (entities, nbsp form, line
+// breaks) for the parts before and after the change.
+
+export const respell = (raw, oldValue, newValue) =>
+  respellWith(raw, oldValue, newValue, { decode: decodeHTML, escape: escapeText, safe: (text) => !/<[A-Za-z/!?]/.test(text) })
+
+function respellWith(raw, oldValue, newValue, { decode, escape, safe }) {
   if (oldValue === newValue) return raw
   const units = raw.match(UNIT) || []
-  const decoded = units.map((u) => (u[0] === '&' ? decodeHTML(u) : normalizeNewlines(u)))
-  if (decoded.join('') !== oldValue) return escapeText(newValue)
+  const decoded = units.map((u) => (u[0] === '&' ? decode(u) : normalizeNewlines(u)))
+  if (decoded.join('') !== oldValue) return escape(newValue)
   // common prefix and suffix, in whole units
   let p = 0
   let pc = 0
@@ -542,26 +1075,32 @@ export function respell(raw, oldValue, newValue) {
   while (q > p && pc + qc + decoded[q - 1].length <= newValue.length && newValue.endsWith(decoded[q - 1], newValue.length - qc)) qc += decoded[--q].length
   const prefix = units.slice(0, p).join('')
   const suffix = units.slice(q).join('')
-  const valid = (text) => !/<[A-Za-z/!?]/.test(text) && decodeHTML(normalizeNewlines(text)) === newValue
-  const joined = prefix + escapeText(newValue.slice(pc, newValue.length - qc)) + suffix
+  const valid = (text) => safe(text) && decode(normalizeNewlines(text)) === newValue
+  const joined = prefix + escape(newValue.slice(pc, newValue.length - qc)) + suffix
   if (valid(joined)) return joined
   // Adjacent text can complete a tag opener or extend a semicolonless entity.
   // Keep the other side's spelling if only one splice boundary is unsafe.
-  const keepStart = prefix + escapeText(newValue.slice(pc))
+  const keepStart = prefix + escape(newValue.slice(pc))
   if (valid(keepStart)) return keepStart
-  const keepEnd = escapeText(newValue.slice(0, newValue.length - qc)) + suffix
-  return valid(keepEnd) ? keepEnd : escapeText(newValue)
+  const keepEnd = escape(newValue.slice(0, newValue.length - qc)) + suffix
+  return valid(keepEnd) ? keepEnd : escape(newValue)
 }
 
-function serializeNew(item) {
-  if (item.kind === 'text') return escapeText(item.value)
-  if (item.kind !== 'new') throw new EditError('an original element cannot be nested in a new one')
+// A <span> an edit may create carries one of these only: turning bold or italic
+// off where the page's own CSS turns it on (a heading), which no tag can say.
+const NEW_STYLE = { 'font-weight': /^normal$/, 'font-style': /^normal$/ }
+
+// The tags around a new element's content; nothing for tags an edit may not create.
+function newTags(item) {
   const tag = String(item.tag || '').toLowerCase()
-  const inner = (item.children || []).map(serializeNew).join('')
-  if (!INLINE_OK.has(tag)) return inner
-  if (tag === 'br') return '<br>'
-  const href = tag === 'a' && item.href && !/^\s*javascript:/i.test(item.href) ? ` href="${escapeAttr(item.href)}"` : ''
-  return `<${tag}${href}>${inner}</${tag}>`
+  if (!INLINE_OK.has(tag)) return ['', '']
+  if (tag === 'br') return ['<br>', '']
+  if (tag === 'span') {
+    const css = Object.entries(item.style || {}).filter(([k, v]) => NEW_STYLE[k]?.test(v)).map(([k, v]) => `${k}: ${v}`)
+    return css.length ? [`<span style="${css.join('; ')}">`, '</span>'] : ['', '']
+  }
+  const href = tag === 'a' && item.href && !SCRIPT_URL.test(urlValue(item.href)) ? ` href="${escapeAttr(item.href)}"` : ''
+  return tag === 'a' && !href ? ['', ''] : [`<${tag}${href}>`, `</${tag}>`]
 }
 
 // ---------- positions ----------

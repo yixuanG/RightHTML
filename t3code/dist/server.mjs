@@ -3,10 +3,1291 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
 `);e!==-1;e=n.indexOf(`
 `,e+1))r++,i=e;for(let e=n.indexOf(`\r`);e!==-1;e=n.indexOf(`\r`,e+1))n.charCodeAt(e+1)!==S.LINE_FEED&&(r++,i=Math.max(i,e));return{startLine:r,startCol:i===-1?e.startCol+n.length:n.length-i,startOffset:t,endLine:-1,endCol:-1,endOffset:-1}}getCharacterTokenEndOffset(){let e=this.preprocessor.droppedBufferSize+this.preprocessor.pos+1,t=this.currentToken?.location;switch(this.state){case H.TAG_OPEN:case H.RCDATA_LESS_THAN_SIGN:case H.RAWTEXT_LESS_THAN_SIGN:case H.SCRIPT_DATA_LESS_THAN_SIGN:case H.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN:case H.CDATA_SECTION_BRACKET:return e-1;case H.END_TAG_OPEN:case H.MARKUP_DECLARATION_OPEN:case H.RCDATA_END_TAG_OPEN:case H.RCDATA_END_TAG_NAME:case H.RAWTEXT_END_TAG_OPEN:case H.RAWTEXT_END_TAG_NAME:case H.SCRIPT_DATA_END_TAG_OPEN:case H.SCRIPT_DATA_END_TAG_NAME:case H.SCRIPT_DATA_ESCAPED_END_TAG_OPEN:case H.SCRIPT_DATA_ESCAPED_END_TAG_NAME:case H.CDATA_SECTION_END:return e-2;case H.CHARACTER_REFERENCE:return this._isCharacterReferenceInAttribute()&&t?t.startOffset:this.preprocessor.droppedBufferSize+this.entityStartPos;case H.DOCTYPE:case H.BEFORE_DOCTYPE_NAME:return this.currentLocation.startOffset;default:return t&&(this.state===H.TAG_NAME||this.state>=H.BEFORE_ATTRIBUTE_NAME&&this.state<=H.BOGUS_COMMENT||this.state>=H.COMMENT_START&&this.state<=H.BOGUS_DOCTYPE)?t.startOffset:e}}pause(){this.paused=!0}resume(e){if(!this.paused)throw Error(`Parser was already resumed`);this.paused=!1,this.inLoop||(this._runParsingLoop(),this.paused||e?.())}write(e,t,n){this.active=!0,this.preprocessor.write(e,t),this._runParsingLoop(),this.paused||n?.()}insertHtmlAtCurrentPos(e){this.active=!0,this.preprocessor.insertHtmlAtCurrentPos(e),this._runParsingLoop()}flushCurrentCharacterToken(){if(this.paused||this.active||!this.currentCharacterToken||this.currentToken||this.state===H.DOCTYPE||this.state===H.BEFORE_DOCTYPE_NAME||!this.preprocessor.willDropParsedChunk())return;let e=this.preprocessor.droppedBufferSize+this.preprocessor.pos+1-this.getCharacterTokenEndOffset();this.preprocessor.advance(),this.currentLocation=this.getCurrentLocation(e),this.preprocessor.retreat(1),this._emitCurrentCharacterToken(this.currentLocation),this._createCharacterToken(O.CHARACTER),this.preprocessor.dropParsedChunk(Math.max(e-1,0)),this.entityStartPos=this.preprocessor.pos+1-e}_ensureHibernation(){return this.preprocessor.endOfChunkHit?(this.preprocessor.retreat(this.consumedAfterSnapshot),this.consumedAfterSnapshot=0,this.active=!1,!0):!1}_consume(){return this.consumedAfterSnapshot++,this.preprocessor.advance()}_advanceBy(e){this.consumedAfterSnapshot+=e;for(let t=0;t<e;t++)this.preprocessor.advance()}_consumeSequenceIfMatch(e,t){return this.preprocessor.startsWith(e,t)?(this._advanceBy(e.length-1),!0):!1}_createStartTagToken(){this._flushRun(``),this.currentToken={type:O.START_TAG,tagName:``,tagID:B.UNKNOWN,selfClosing:!1,ackSelfClosing:!1,attrs:[],location:this.getCurrentLocation(1)}}_createEndTagToken(){this._flushRun(``),this.currentToken={type:O.END_TAG,tagName:``,tagID:B.UNKNOWN,selfClosing:!1,ackSelfClosing:!1,attrs:[],location:this.getCurrentLocation(2)}}_createCommentToken(e){this._flushRun(``),this.currentToken={type:O.COMMENT,data:``,location:this.getCurrentLocation(e)}}_createDoctypeToken(e){this._flushRun(``),this.currentToken={type:O.DOCTYPE,name:e,forceQuirks:!1,publicId:null,systemId:null,location:this.currentLocation}}_createCharacterToken(e){if(this.currentLocation){let e=this.currentLocation.startOffset-this.preprocessor.droppedBufferSize;this.preprocessor.html[e]===`
 `&&this.preprocessor.html[e-1]===`\r`&&this.currentLocation.startOffset++}this.currentCharacterToken={type:e,chars:``,location:this.currentLocation}}_createAttr(e){this._flushRun(``),this.currentAttr={name:e,value:``},this.currentAttrLocation=this.getCurrentLocation(0)}_leaveAttrName(){var e;let t=this.currentToken,{name:n}=this.currentAttr,r=this.currentAttrNames,i;if(r===null?(i=k(t,n)!==null,!i&&t.attrs.length===et&&(this.currentAttrNames=new Set(t.attrs.map(e=>e.name)).add(n))):(i=r.has(n),i||r.add(n)),i)this._err(E.duplicateAttribute);else if(t.attrs.push(this.currentAttr),t.location&&this.currentAttrLocation){let n=(e=t.location).attrs??(e.attrs=Object.create(null));n[this.currentAttr.name]=this.currentAttrLocation,this._leaveAttrValue()}}_leaveAttrValue(){this.currentAttrLocation&&(this.currentAttrLocation.endLine=this.preprocessor.line,this.currentAttrLocation.endCol=this.preprocessor.col,this.currentAttrLocation.endOffset=this.preprocessor.offset)}_flushRun(e){if(this.runEnd===this.runStart&&e.length===0)return;let t=this.preprocessor.html.slice(this.runStart,this.runEnd),n=(t.length<13?t:` ${t}`.slice(1))+e,r=this.currentToken;this.runStart=this.runEnd,r===null?this.currentCharacterToken.chars+=n:r.type===O.COMMENT?r.data+=n:this.currentAttr.value+=n}_extendRun(e){let{preprocessor:t}=this;if(e===S.LINE_FEED&&t.html.charCodeAt(t.pos)!==S.LINE_FEED)this._flushRun(`
-`),this.runStart=t.pos+1;else{let n=t.pos-Number(e>65535);n!==this.runEnd&&(this._flushRun(``),this.runStart=n)}this.runEnd=t.pos+1}_extendRunWith(e,t){let{preprocessor:n}=this,r=n.codePointStart+1+t-e.length;r>=0&&n.html.startsWith(e,r)?r!==this.runEnd&&(this._flushRun(``),this.runStart=r):(this._flushRun(e),this.runStart=r+e.length),this.runEnd=r+e.length}prepareToken(e){this._emitCurrentCharacterToken(e.location),this.currentToken=null,e.location&&(e.location.endLine=this.preprocessor.line,e.location.endCol=this.preprocessor.col+1,e.location.endOffset=this.preprocessor.offset+1),this.currentLocation=this.getCurrentLocation(-1)}emitCurrentTagToken(){let e=this.currentToken;this.currentAttrNames=null,this.prepareToken(e),e.tagID=Ze(e.tagName),e.type===O.START_TAG?(this.lastStartTagName=e.tagName,this.handler.onStartTag(e)):(e.attrs.length>0&&this._err(E.endTagWithAttributes),e.selfClosing&&this._err(E.endTagWithTrailingSolidus),this.handler.onEndTag(e)),this.preprocessor.dropParsedChunk()}emitCurrentComment(e){this.prepareToken(e),this.handler.onComment(e),this.preprocessor.dropParsedChunk()}emitCurrentDoctype(e){this.prepareToken(e),this.handler.onDoctype(e),this.preprocessor.dropParsedChunk()}_emitCurrentCharacterToken(e){if(this._flushRun(``),this.currentCharacterToken){switch(e&&this.currentCharacterToken.location&&(this.currentCharacterToken.location.endLine=e.startLine,this.currentCharacterToken.location.endCol=e.startCol,this.currentCharacterToken.location.endOffset=e.startOffset),this.currentCharacterToken.type){case O.CHARACTER:this.handler.onCharacter(this.currentCharacterToken);break;case O.NULL_CHARACTER:this.handler.onNullCharacter(this.currentCharacterToken);break;case O.WHITESPACE_CHARACTER:this.handler.onWhitespaceCharacter(this.currentCharacterToken)}this.currentCharacterToken=null}}_emitEOFToken(){let e=this.getCurrentLocation(0);e&&(e.endLine=e.startLine,e.endCol=e.startCol,e.endOffset=e.startOffset),this._emitCurrentCharacterToken(this.currentToken?.location??e),this.handler.onEof({type:O.EOF,location:e}),this.active=!1}_ensureCharacterToken(e){if(this.currentCharacterToken){if(this.currentCharacterToken.type===e)return;this.currentLocation=this.getCurrentLocation(0),this._emitCurrentCharacterToken(this.currentLocation),this.preprocessor.dropParsedChunk()}this._createCharacterToken(e)}_emitCodePoint(e){let t=ot(e)?O.WHITESPACE_CHARACTER:e===S.NULL?O.NULL_CHARACTER:O.CHARACTER,n=this.currentCharacterToken;(n===null||n.type!==t)&&this._ensureCharacterToken(t),this._extendRun(e)}_emitChars(e,t=0){this.options.sourceCodeLocationInfo&&t!==0&&this.currentCharacterToken&&this.currentCharacterToken.type!==O.CHARACTER?(this.currentLocation=this.getCurrentLocation(e.length-1-t),this._emitCurrentCharacterToken(this.currentLocation),this._createCharacterToken(O.CHARACTER)):this._ensureCharacterToken(O.CHARACTER),this._extendRunWith(e,t)}_startCharacterReference(){this.returnState=this.state,this.state=H.CHARACTER_REFERENCE,this.entityStartPos=this.preprocessor.pos,this.entityDecoder.startEntity(this._isCharacterReferenceInAttribute()?I.Attribute:I.Legacy)}_isCharacterReferenceInAttribute(){return this.returnState===H.ATTRIBUTE_VALUE_DOUBLE_QUOTED||this.returnState===H.ATTRIBUTE_VALUE_SINGLE_QUOTED||this.returnState===H.ATTRIBUTE_VALUE_UNQUOTED}_flushCodePointConsumedAsCharacterReference(e){this._isCharacterReferenceInAttribute()?this._extendRun(e):this._emitCodePoint(e)}_callState(e){switch(this.state){case H.DATA:this._stateData(e);break;case H.RCDATA:this._stateRcdata(e);break;case H.RAWTEXT:this._stateRawtext(e);break;case H.SCRIPT_DATA:this._stateScriptData(e);break;case H.PLAINTEXT:this._statePlaintext(e);break;case H.TAG_OPEN:this._stateTagOpen(e);break;case H.END_TAG_OPEN:this._stateEndTagOpen(e);break;case H.TAG_NAME:this._stateTagName(e);break;case H.RCDATA_LESS_THAN_SIGN:this._stateRcdataLessThanSign(e);break;case H.RCDATA_END_TAG_OPEN:this._stateRcdataEndTagOpen(e);break;case H.RCDATA_END_TAG_NAME:this._stateRcdataEndTagName(e);break;case H.RAWTEXT_LESS_THAN_SIGN:this._stateRawtextLessThanSign(e);break;case H.RAWTEXT_END_TAG_OPEN:this._stateRawtextEndTagOpen(e);break;case H.RAWTEXT_END_TAG_NAME:this._stateRawtextEndTagName(e);break;case H.SCRIPT_DATA_LESS_THAN_SIGN:this._stateScriptDataLessThanSign(e);break;case H.SCRIPT_DATA_END_TAG_OPEN:this._stateScriptDataEndTagOpen(e);break;case H.SCRIPT_DATA_END_TAG_NAME:this._stateScriptDataEndTagName(e);break;case H.SCRIPT_DATA_ESCAPE_START:this._stateScriptDataEscapeStart(e);break;case H.SCRIPT_DATA_ESCAPE_START_DASH:this._stateScriptDataEscapeStartDash(e);break;case H.SCRIPT_DATA_ESCAPED:this._stateScriptDataEscaped(e);break;case H.SCRIPT_DATA_ESCAPED_DASH:this._stateScriptDataEscapedDash(e);break;case H.SCRIPT_DATA_ESCAPED_DASH_DASH:this._stateScriptDataEscapedDashDash(e);break;case H.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN:this._stateScriptDataEscapedLessThanSign(e);break;case H.SCRIPT_DATA_ESCAPED_END_TAG_OPEN:this._stateScriptDataEscapedEndTagOpen(e);break;case H.SCRIPT_DATA_ESCAPED_END_TAG_NAME:this._stateScriptDataEscapedEndTagName(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPE_START:this._stateScriptDataDoubleEscapeStart(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPED:this._stateScriptDataDoubleEscaped(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPED_DASH:this._stateScriptDataDoubleEscapedDash(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPED_DASH_DASH:this._stateScriptDataDoubleEscapedDashDash(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN:this._stateScriptDataDoubleEscapedLessThanSign(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPE_END:this._stateScriptDataDoubleEscapeEnd(e);break;case H.BEFORE_ATTRIBUTE_NAME:this._stateBeforeAttributeName(e);break;case H.ATTRIBUTE_NAME:this._stateAttributeName(e);break;case H.AFTER_ATTRIBUTE_NAME:this._stateAfterAttributeName(e);break;case H.BEFORE_ATTRIBUTE_VALUE:this._stateBeforeAttributeValue(e);break;case H.ATTRIBUTE_VALUE_DOUBLE_QUOTED:this._stateAttributeValueDoubleQuoted(e);break;case H.ATTRIBUTE_VALUE_SINGLE_QUOTED:this._stateAttributeValueSingleQuoted(e);break;case H.ATTRIBUTE_VALUE_UNQUOTED:this._stateAttributeValueUnquoted(e);break;case H.AFTER_ATTRIBUTE_VALUE_QUOTED:this._stateAfterAttributeValueQuoted(e);break;case H.SELF_CLOSING_START_TAG:this._stateSelfClosingStartTag(e);break;case H.BOGUS_COMMENT:this._stateBogusComment(e);break;case H.MARKUP_DECLARATION_OPEN:this._stateMarkupDeclarationOpen(e);break;case H.COMMENT_START:this._stateCommentStart(e);break;case H.COMMENT_START_DASH:this._stateCommentStartDash(e);break;case H.COMMENT:this._stateComment(e);break;case H.COMMENT_LESS_THAN_SIGN:this._stateCommentLessThanSign(e);break;case H.COMMENT_LESS_THAN_SIGN_BANG:this._stateCommentLessThanSignBang(e);break;case H.COMMENT_LESS_THAN_SIGN_BANG_DASH:this._stateCommentLessThanSignBangDash(e);break;case H.COMMENT_LESS_THAN_SIGN_BANG_DASH_DASH:this._stateCommentLessThanSignBangDashDash(e);break;case H.COMMENT_END_DASH:this._stateCommentEndDash(e);break;case H.COMMENT_END:this._stateCommentEnd(e);break;case H.COMMENT_END_BANG:this._stateCommentEndBang(e);break;case H.DOCTYPE:this._stateDoctype(e);break;case H.BEFORE_DOCTYPE_NAME:this._stateBeforeDoctypeName(e);break;case H.DOCTYPE_NAME:this._stateDoctypeName(e);break;case H.AFTER_DOCTYPE_NAME:this._stateAfterDoctypeName(e);break;case H.AFTER_DOCTYPE_PUBLIC_KEYWORD:this._stateAfterDoctypePublicKeyword(e);break;case H.BEFORE_DOCTYPE_PUBLIC_IDENTIFIER:this._stateBeforeDoctypePublicIdentifier(e);break;case H.DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED:this._stateDoctypePublicIdentifierDoubleQuoted(e);break;case H.DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED:this._stateDoctypePublicIdentifierSingleQuoted(e);break;case H.AFTER_DOCTYPE_PUBLIC_IDENTIFIER:this._stateAfterDoctypePublicIdentifier(e);break;case H.BETWEEN_DOCTYPE_PUBLIC_AND_SYSTEM_IDENTIFIERS:this._stateBetweenDoctypePublicAndSystemIdentifiers(e);break;case H.AFTER_DOCTYPE_SYSTEM_KEYWORD:this._stateAfterDoctypeSystemKeyword(e);break;case H.BEFORE_DOCTYPE_SYSTEM_IDENTIFIER:this._stateBeforeDoctypeSystemIdentifier(e);break;case H.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED:this._stateDoctypeSystemIdentifierDoubleQuoted(e);break;case H.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED:this._stateDoctypeSystemIdentifierSingleQuoted(e);break;case H.AFTER_DOCTYPE_SYSTEM_IDENTIFIER:this._stateAfterDoctypeSystemIdentifier(e);break;case H.BOGUS_DOCTYPE:this._stateBogusDoctype(e);break;case H.CDATA_SECTION:this._stateCdataSection(e);break;case H.CDATA_SECTION_BRACKET:this._stateCdataSectionBracket(e);break;case H.CDATA_SECTION_END:this._stateCdataSectionEnd(e);break;case H.CHARACTER_REFERENCE:this._stateCharacterReference();break;case H.AMBIGUOUS_AMPERSAND:this._stateAmbiguousAmpersand(e);break;default:throw Error(`Unknown state`)}}_stateData(e){switch(e){case S.LESS_THAN_SIGN:this.state=H.TAG_OPEN;break;case S.AMPERSAND:this._startCharacterReference();break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitCodePoint(e);break;case S.EOF:this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateRcdata(e){switch(e){case S.AMPERSAND:this._startCharacterReference();break;case S.LESS_THAN_SIGN:this.state=H.RCDATA_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateRawtext(e){switch(e){case S.LESS_THAN_SIGN:this.state=H.RAWTEXT_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateScriptData(e){switch(e){case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._emitEOFToken();break;default:this._emitCodePoint(e)}}_statePlaintext(e){switch(e){case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateTagOpen(e){if(W(e))this._createStartTagToken(),this.state=H.TAG_NAME,this._stateTagName(e);else switch(e){case S.EXCLAMATION_MARK:this.state=H.MARKUP_DECLARATION_OPEN;break;case S.SOLIDUS:this.state=H.END_TAG_OPEN;break;case S.QUESTION_MARK:this._err(E.unexpectedQuestionMarkInsteadOfTagName),this._createCommentToken(1),this.state=H.BOGUS_COMMENT,this._stateBogusComment(e);break;case S.EOF:this._err(E.eofBeforeTagName),this._emitChars(`<`,-1),this._emitEOFToken();break;default:this._err(E.invalidFirstCharacterOfTagName),this._emitChars(`<`,-1),this.state=H.DATA,this._stateData(e)}}_stateEndTagOpen(e){if(W(e))this._createEndTagToken(),this.state=H.TAG_NAME,this._stateTagName(e);else switch(e){case S.GREATER_THAN_SIGN:this._err(E.missingEndTagName),this.state=H.DATA;break;case S.EOF:this._err(E.eofBeforeTagName),this._emitChars(`</`,-1),this._emitEOFToken();break;default:this._err(E.invalidFirstCharacterOfTagName),this._createCommentToken(2),this.state=H.BOGUS_COMMENT,this._stateBogusComment(e)}}_stateTagName(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.BEFORE_ATTRIBUTE_NAME;break;case S.SOLIDUS:this.state=H.SELF_CLOSING_START_TAG;break;case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentTagToken();break;case S.NULL:this._err(E.unexpectedNullCharacter),t.tagName+=`�`;break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:t.tagName+=String.fromCodePoint(nt(e)?at(e):e)}}_stateRcdataLessThanSign(e){e===S.SOLIDUS?this.state=H.RCDATA_END_TAG_OPEN:(this._emitChars(`<`,-1),this.state=H.RCDATA,this._stateRcdata(e))}_stateRcdataEndTagOpen(e){W(e)?(this.state=H.RCDATA_END_TAG_NAME,this._stateRcdataEndTagName(e)):(this._emitChars(`</`,-1),this.state=H.RCDATA,this._stateRcdata(e))}handleSpecialEndTag(e){if(!this.preprocessor.startsWith(this.lastStartTagName,!1))return!this._ensureHibernation();this._createEndTagToken();let t=this.currentToken;switch(t.tagName=this.lastStartTagName,this.preprocessor.peek(this.lastStartTagName.length)){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:return this._advanceBy(this.lastStartTagName.length),this.state=H.BEFORE_ATTRIBUTE_NAME,!1;case S.SOLIDUS:return this._advanceBy(this.lastStartTagName.length),this.state=H.SELF_CLOSING_START_TAG,!1;case S.GREATER_THAN_SIGN:return this._advanceBy(this.lastStartTagName.length),this.emitCurrentTagToken(),this.state=H.DATA,!1;default:return this.currentToken=null,!this._ensureHibernation()}}_stateRcdataEndTagName(e){this.handleSpecialEndTag(e)&&(this._emitChars(`</`,-1),this.state=H.RCDATA,this._stateRcdata(e))}_stateRawtextLessThanSign(e){e===S.SOLIDUS?this.state=H.RAWTEXT_END_TAG_OPEN:(this._emitChars(`<`,-1),this.state=H.RAWTEXT,this._stateRawtext(e))}_stateRawtextEndTagOpen(e){W(e)?(this.state=H.RAWTEXT_END_TAG_NAME,this._stateRawtextEndTagName(e)):(this._emitChars(`</`,-1),this.state=H.RAWTEXT,this._stateRawtext(e))}_stateRawtextEndTagName(e){this.handleSpecialEndTag(e)&&(this._emitChars(`</`,-1),this.state=H.RAWTEXT,this._stateRawtext(e))}_stateScriptDataLessThanSign(e){switch(e){case S.SOLIDUS:this.state=H.SCRIPT_DATA_END_TAG_OPEN;break;case S.EXCLAMATION_MARK:this.state=H.SCRIPT_DATA_ESCAPE_START,this._emitChars(`<!`);break;default:this._emitChars(`<`,-1),this.state=H.SCRIPT_DATA,this._stateScriptData(e)}}_stateScriptDataEndTagOpen(e){W(e)?(this.state=H.SCRIPT_DATA_END_TAG_NAME,this._stateScriptDataEndTagName(e)):(this._emitChars(`</`,-1),this.state=H.SCRIPT_DATA,this._stateScriptData(e))}_stateScriptDataEndTagName(e){this.handleSpecialEndTag(e)&&(this._emitChars(`</`,-1),this.state=H.SCRIPT_DATA,this._stateScriptData(e))}_stateScriptDataEscapeStart(e){e===S.HYPHEN_MINUS?(this.state=H.SCRIPT_DATA_ESCAPE_START_DASH,this._emitChars(`-`)):(this.state=H.SCRIPT_DATA,this._stateScriptData(e))}_stateScriptDataEscapeStartDash(e){e===S.HYPHEN_MINUS?(this.state=H.SCRIPT_DATA_ESCAPED_DASH_DASH,this._emitChars(`-`)):(this.state=H.SCRIPT_DATA,this._stateScriptData(e))}_stateScriptDataEscaped(e){switch(e){case S.HYPHEN_MINUS:this.state=H.SCRIPT_DATA_ESCAPED_DASH,this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateScriptDataEscapedDash(e){switch(e){case S.HYPHEN_MINUS:this.state=H.SCRIPT_DATA_ESCAPED_DASH_DASH,this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this.state=H.SCRIPT_DATA_ESCAPED,this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this.state=H.SCRIPT_DATA_ESCAPED,this._emitCodePoint(e)}}_stateScriptDataEscapedDashDash(e){switch(e){case S.HYPHEN_MINUS:this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN;break;case S.GREATER_THAN_SIGN:this.state=H.SCRIPT_DATA,this._emitChars(`>`);break;case S.NULL:this._err(E.unexpectedNullCharacter),this.state=H.SCRIPT_DATA_ESCAPED,this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this.state=H.SCRIPT_DATA_ESCAPED,this._emitCodePoint(e)}}_stateScriptDataEscapedLessThanSign(e){e===S.SOLIDUS?this.state=H.SCRIPT_DATA_ESCAPED_END_TAG_OPEN:W(e)?(this._emitChars(`<`,-1),this.state=H.SCRIPT_DATA_DOUBLE_ESCAPE_START,this._stateScriptDataDoubleEscapeStart(e)):(this._emitChars(`<`,-1),this.state=H.SCRIPT_DATA_ESCAPED,this._stateScriptDataEscaped(e))}_stateScriptDataEscapedEndTagOpen(e){W(e)?(this.state=H.SCRIPT_DATA_ESCAPED_END_TAG_NAME,this._stateScriptDataEscapedEndTagName(e)):(this._emitChars(`</`,-1),this.state=H.SCRIPT_DATA_ESCAPED,this._stateScriptDataEscaped(e))}_stateScriptDataEscapedEndTagName(e){this.handleSpecialEndTag(e)&&(this._emitChars(`</`,-1),this.state=H.SCRIPT_DATA_ESCAPED,this._stateScriptDataEscaped(e))}_stateScriptDataDoubleEscapeStart(e){if(this.preprocessor.startsWith(C.SCRIPT,!1)&&st(this.preprocessor.peek(C.SCRIPT.length))){this._emitCodePoint(e);for(let e=0;e<C.SCRIPT.length;e++)this._emitCodePoint(this._consume());this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED}else this._ensureHibernation()||(this.state=H.SCRIPT_DATA_ESCAPED,this._stateScriptDataEscaped(e))}_stateScriptDataDoubleEscaped(e){switch(e){case S.HYPHEN_MINUS:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED_DASH,this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN,this._emitChars(`<`);break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateScriptDataDoubleEscapedDash(e){switch(e){case S.HYPHEN_MINUS:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED_DASH_DASH,this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN,this._emitChars(`<`);break;case S.NULL:this._err(E.unexpectedNullCharacter),this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._emitCodePoint(e)}}_stateScriptDataDoubleEscapedDashDash(e){switch(e){case S.HYPHEN_MINUS:this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN,this._emitChars(`<`);break;case S.GREATER_THAN_SIGN:this.state=H.SCRIPT_DATA,this._emitChars(`>`);break;case S.NULL:this._err(E.unexpectedNullCharacter),this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._emitCodePoint(e)}}_stateScriptDataDoubleEscapedLessThanSign(e){e===S.SOLIDUS?(this.state=H.SCRIPT_DATA_DOUBLE_ESCAPE_END,this._emitChars(`/`)):(this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._stateScriptDataDoubleEscaped(e))}_stateScriptDataDoubleEscapeEnd(e){if(this.preprocessor.startsWith(C.SCRIPT,!1)&&st(this.preprocessor.peek(C.SCRIPT.length))){this._emitCodePoint(e);for(let e=0;e<C.SCRIPT.length;e++)this._emitCodePoint(this._consume());this.state=H.SCRIPT_DATA_ESCAPED}else this._ensureHibernation()||(this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._stateScriptDataDoubleEscaped(e))}_stateBeforeAttributeName(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.SOLIDUS:case S.GREATER_THAN_SIGN:case S.EOF:this.state=H.AFTER_ATTRIBUTE_NAME,this._stateAfterAttributeName(e);break;case S.EQUALS_SIGN:this._err(E.unexpectedEqualsSignBeforeAttributeName),this._createAttr(`=`),this.state=H.ATTRIBUTE_NAME;break;default:this._createAttr(``),this.state=H.ATTRIBUTE_NAME,this._stateAttributeName(e)}}_stateAttributeName(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:case S.SOLIDUS:case S.GREATER_THAN_SIGN:case S.EOF:this._leaveAttrName(),this.state=H.AFTER_ATTRIBUTE_NAME,this._stateAfterAttributeName(e);break;case S.EQUALS_SIGN:this._leaveAttrName(),this.state=H.BEFORE_ATTRIBUTE_VALUE;break;case S.QUOTATION_MARK:case S.APOSTROPHE:case S.LESS_THAN_SIGN:this._err(E.unexpectedCharacterInAttributeName),this.currentAttr.name+=String.fromCodePoint(e);break;case S.NULL:this._err(E.unexpectedNullCharacter),this.currentAttr.name+=`�`;break;default:this.currentAttr.name+=String.fromCodePoint(nt(e)?at(e):e)}}_stateAfterAttributeName(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.SOLIDUS:this.state=H.SELF_CLOSING_START_TAG;break;case S.EQUALS_SIGN:this.state=H.BEFORE_ATTRIBUTE_VALUE;break;case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentTagToken();break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._createAttr(``),this.state=H.ATTRIBUTE_NAME,this._stateAttributeName(e)}}_stateBeforeAttributeValue(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.QUOTATION_MARK:this.state=H.ATTRIBUTE_VALUE_DOUBLE_QUOTED;break;case S.APOSTROPHE:this.state=H.ATTRIBUTE_VALUE_SINGLE_QUOTED;break;case S.GREATER_THAN_SIGN:this._err(E.missingAttributeValue),this.state=H.DATA,this.emitCurrentTagToken();break;default:this.state=H.ATTRIBUTE_VALUE_UNQUOTED,this._stateAttributeValueUnquoted(e)}}_stateAttributeValueDoubleQuoted(e){switch(e){case S.QUOTATION_MARK:this.state=H.AFTER_ATTRIBUTE_VALUE_QUOTED;break;case S.AMPERSAND:this._startCharacterReference();break;case S.NULL:this._err(E.unexpectedNullCharacter),this._extendRunWith(`�`,0);break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._extendRun(e)}}_stateAttributeValueSingleQuoted(e){switch(e){case S.APOSTROPHE:this.state=H.AFTER_ATTRIBUTE_VALUE_QUOTED;break;case S.AMPERSAND:this._startCharacterReference();break;case S.NULL:this._err(E.unexpectedNullCharacter),this._extendRunWith(`�`,0);break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._extendRun(e)}}_stateAttributeValueUnquoted(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this._leaveAttrValue(),this.state=H.BEFORE_ATTRIBUTE_NAME;break;case S.AMPERSAND:this._startCharacterReference();break;case S.GREATER_THAN_SIGN:this._leaveAttrValue(),this.state=H.DATA,this.emitCurrentTagToken();break;case S.NULL:this._err(E.unexpectedNullCharacter),this._extendRunWith(`�`,0);break;case S.QUOTATION_MARK:case S.APOSTROPHE:case S.LESS_THAN_SIGN:case S.EQUALS_SIGN:case S.GRAVE_ACCENT:this._err(E.unexpectedCharacterInUnquotedAttributeValue),this._extendRun(e);break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._extendRun(e)}}_stateAfterAttributeValueQuoted(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this._leaveAttrValue(),this.state=H.BEFORE_ATTRIBUTE_NAME;break;case S.SOLIDUS:this._leaveAttrValue(),this.state=H.SELF_CLOSING_START_TAG;break;case S.GREATER_THAN_SIGN:this._leaveAttrValue(),this.state=H.DATA,this.emitCurrentTagToken();break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._err(E.missingWhitespaceBetweenAttributes),this._leaveAttrValue(),this.state=H.BEFORE_ATTRIBUTE_NAME,this._stateBeforeAttributeName(e)}}_stateSelfClosingStartTag(e){switch(e){case S.GREATER_THAN_SIGN:{let e=this.currentToken;e.selfClosing=!0,this.state=H.DATA,this.emitCurrentTagToken();break}case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._err(E.unexpectedSolidusInTag),this.state=H.BEFORE_ATTRIBUTE_NAME,this._stateBeforeAttributeName(e)}}_stateBogusComment(e){let t=this.currentToken;switch(e){case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentComment(t);break;case S.EOF:this.emitCurrentComment(t),this._emitEOFToken();break;case S.NULL:this._err(E.unexpectedNullCharacter),this._extendRunWith(`�`,0);break;default:this._extendRun(e)}}_stateMarkupDeclarationOpen(e){this._consumeSequenceIfMatch(C.DASH_DASH,!0)?(this._createCommentToken(C.DASH_DASH.length+1),this.state=H.COMMENT_START):this._consumeSequenceIfMatch(C.DOCTYPE,!1)?(this.currentLocation=this.getCurrentLocation(C.DOCTYPE.length+1),this.state=H.DOCTYPE):this._consumeSequenceIfMatch(C.CDATA_START,!0)?this.inForeignNode?this.state=H.CDATA_SECTION:(this._err(E.cdataInHtmlContent),this._createCommentToken(C.CDATA_START.length+1),this.currentToken.data=`[CDATA[`,this.state=H.BOGUS_COMMENT):this._ensureHibernation()||(this._err(E.incorrectlyOpenedComment),this._createCommentToken(2),this.state=H.BOGUS_COMMENT,this._stateBogusComment(e))}_stateCommentStart(e){switch(e){case S.HYPHEN_MINUS:this.state=H.COMMENT_START_DASH;break;case S.GREATER_THAN_SIGN:{this._err(E.abruptClosingOfEmptyComment),this.state=H.DATA;let e=this.currentToken;this.emitCurrentComment(e);break}default:this.state=H.COMMENT,this._stateComment(e)}}_stateCommentStartDash(e){let t=this.currentToken;switch(e){case S.HYPHEN_MINUS:this.state=H.COMMENT_END;break;case S.GREATER_THAN_SIGN:this._err(E.abruptClosingOfEmptyComment),this.state=H.DATA,this.emitCurrentComment(t);break;case S.EOF:this._err(E.eofInComment),this.emitCurrentComment(t),this._emitEOFToken();break;default:this._extendRunWith(`-`,-1),this.state=H.COMMENT,this._stateComment(e)}}_stateComment(e){let t=this.currentToken;switch(e){case S.HYPHEN_MINUS:this.state=H.COMMENT_END_DASH;break;case S.LESS_THAN_SIGN:this._extendRunWith(`<`,0),this.state=H.COMMENT_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this._extendRunWith(`�`,0);break;case S.EOF:this._err(E.eofInComment),this.emitCurrentComment(t),this._emitEOFToken();break;default:this._extendRun(e)}}_stateCommentLessThanSign(e){switch(e){case S.EXCLAMATION_MARK:this._extendRunWith(`!`,0),this.state=H.COMMENT_LESS_THAN_SIGN_BANG;break;case S.LESS_THAN_SIGN:this._extendRunWith(`<`,0);break;default:this.state=H.COMMENT,this._stateComment(e)}}_stateCommentLessThanSignBang(e){e===S.HYPHEN_MINUS?this.state=H.COMMENT_LESS_THAN_SIGN_BANG_DASH:(this.state=H.COMMENT,this._stateComment(e))}_stateCommentLessThanSignBangDash(e){e===S.HYPHEN_MINUS?this.state=H.COMMENT_LESS_THAN_SIGN_BANG_DASH_DASH:(this.state=H.COMMENT_END_DASH,this._stateCommentEndDash(e))}_stateCommentLessThanSignBangDashDash(e){e!==S.GREATER_THAN_SIGN&&e!==S.EOF&&this._err(E.nestedComment),this.state=H.COMMENT_END,this._stateCommentEnd(e)}_stateCommentEndDash(e){let t=this.currentToken;switch(e){case S.HYPHEN_MINUS:this.state=H.COMMENT_END;break;case S.EOF:this._err(E.eofInComment),this.emitCurrentComment(t),this._emitEOFToken();break;default:this._extendRunWith(`-`,-1),this.state=H.COMMENT,this._stateComment(e)}}_stateCommentEnd(e){let t=this.currentToken;switch(e){case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentComment(t);break;case S.EXCLAMATION_MARK:this.state=H.COMMENT_END_BANG;break;case S.HYPHEN_MINUS:this._extendRunWith(`-`,-2);break;case S.EOF:this._err(E.eofInComment),this.emitCurrentComment(t),this._emitEOFToken();break;default:this._extendRunWith(`--`,-1),this.state=H.COMMENT,this._stateComment(e)}}_stateCommentEndBang(e){let t=this.currentToken;switch(e){case S.HYPHEN_MINUS:this._extendRunWith(`--!`,-1),this.state=H.COMMENT_END_DASH;break;case S.GREATER_THAN_SIGN:this._err(E.incorrectlyClosedComment),this.state=H.DATA,this.emitCurrentComment(t);break;case S.EOF:this._err(E.eofInComment),this.emitCurrentComment(t),this._emitEOFToken();break;default:this._extendRunWith(`--!`,-1),this.state=H.COMMENT,this._stateComment(e)}}_stateDoctype(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.BEFORE_DOCTYPE_NAME;break;case S.GREATER_THAN_SIGN:this.state=H.BEFORE_DOCTYPE_NAME,this._stateBeforeDoctypeName(e);break;case S.EOF:{this._err(E.eofInDoctype),this._createDoctypeToken(null);let e=this.currentToken;e.forceQuirks=!0,this.emitCurrentDoctype(e),this._emitEOFToken();break}default:this._err(E.missingWhitespaceBeforeDoctypeName),this.state=H.BEFORE_DOCTYPE_NAME,this._stateBeforeDoctypeName(e)}}_stateBeforeDoctypeName(e){if(nt(e))this._createDoctypeToken(String.fromCharCode(at(e))),this.state=H.DOCTYPE_NAME;else switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.NULL:this._err(E.unexpectedNullCharacter),this._createDoctypeToken(`�`),this.state=H.DOCTYPE_NAME;break;case S.GREATER_THAN_SIGN:{this._err(E.missingDoctypeName),this._createDoctypeToken(null);let e=this.currentToken;e.forceQuirks=!0,this.emitCurrentDoctype(e),this.state=H.DATA;break}case S.EOF:{this._err(E.eofInDoctype),this._createDoctypeToken(null);let e=this.currentToken;e.forceQuirks=!0,this.emitCurrentDoctype(e),this._emitEOFToken();break}default:this._createDoctypeToken(String.fromCodePoint(e)),this.state=H.DOCTYPE_NAME}}_stateDoctypeName(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.AFTER_DOCTYPE_NAME;break;case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.NULL:this._err(E.unexpectedNullCharacter),t.name+=`�`;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:t.name+=String.fromCodePoint(nt(e)?at(e):e)}}_stateAfterDoctypeName(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._consumeSequenceIfMatch(C.PUBLIC,!1)?this.state=H.AFTER_DOCTYPE_PUBLIC_KEYWORD:this._consumeSequenceIfMatch(C.SYSTEM,!1)?this.state=H.AFTER_DOCTYPE_SYSTEM_KEYWORD:this._ensureHibernation()||(this._err(E.invalidCharacterSequenceAfterDoctypeName),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e))}}_stateAfterDoctypePublicKeyword(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.BEFORE_DOCTYPE_PUBLIC_IDENTIFIER;break;case S.QUOTATION_MARK:this._err(E.missingWhitespaceAfterDoctypePublicKeyword),t.publicId=``,this.state=H.DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:this._err(E.missingWhitespaceAfterDoctypePublicKeyword),t.publicId=``,this.state=H.DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED;break;case S.GREATER_THAN_SIGN:this._err(E.missingDoctypePublicIdentifier),t.forceQuirks=!0,this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypePublicIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateBeforeDoctypePublicIdentifier(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.QUOTATION_MARK:t.publicId=``,this.state=H.DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:t.publicId=``,this.state=H.DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED;break;case S.GREATER_THAN_SIGN:this._err(E.missingDoctypePublicIdentifier),t.forceQuirks=!0,this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypePublicIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateDoctypePublicIdentifierDoubleQuoted(e){let t=this.currentToken;switch(e){case S.QUOTATION_MARK:this.state=H.AFTER_DOCTYPE_PUBLIC_IDENTIFIER;break;case S.NULL:this._err(E.unexpectedNullCharacter),t.publicId+=`�`;break;case S.GREATER_THAN_SIGN:this._err(E.abruptDoctypePublicIdentifier),t.forceQuirks=!0,this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:t.publicId+=String.fromCodePoint(e)}}_stateDoctypePublicIdentifierSingleQuoted(e){let t=this.currentToken;switch(e){case S.APOSTROPHE:this.state=H.AFTER_DOCTYPE_PUBLIC_IDENTIFIER;break;case S.NULL:this._err(E.unexpectedNullCharacter),t.publicId+=`�`;break;case S.GREATER_THAN_SIGN:this._err(E.abruptDoctypePublicIdentifier),t.forceQuirks=!0,this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:t.publicId+=String.fromCodePoint(e)}}_stateAfterDoctypePublicIdentifier(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.BETWEEN_DOCTYPE_PUBLIC_AND_SYSTEM_IDENTIFIERS;break;case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.QUOTATION_MARK:this._err(E.missingWhitespaceBetweenDoctypePublicAndSystemIdentifiers),t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:this._err(E.missingWhitespaceBetweenDoctypePublicAndSystemIdentifiers),t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateBetweenDoctypePublicAndSystemIdentifiers(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.GREATER_THAN_SIGN:this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.QUOTATION_MARK:t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateAfterDoctypeSystemKeyword(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.BEFORE_DOCTYPE_SYSTEM_IDENTIFIER;break;case S.QUOTATION_MARK:this._err(E.missingWhitespaceAfterDoctypeSystemKeyword),t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:this._err(E.missingWhitespaceAfterDoctypeSystemKeyword),t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;break;case S.GREATER_THAN_SIGN:this._err(E.missingDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateBeforeDoctypeSystemIdentifier(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.QUOTATION_MARK:t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;break;case S.GREATER_THAN_SIGN:this._err(E.missingDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateDoctypeSystemIdentifierDoubleQuoted(e){let t=this.currentToken;switch(e){case S.QUOTATION_MARK:this.state=H.AFTER_DOCTYPE_SYSTEM_IDENTIFIER;break;case S.NULL:this._err(E.unexpectedNullCharacter),t.systemId+=`�`;break;case S.GREATER_THAN_SIGN:this._err(E.abruptDoctypeSystemIdentifier),t.forceQuirks=!0,this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:t.systemId+=String.fromCodePoint(e)}}_stateDoctypeSystemIdentifierSingleQuoted(e){let t=this.currentToken;switch(e){case S.APOSTROPHE:this.state=H.AFTER_DOCTYPE_SYSTEM_IDENTIFIER;break;case S.NULL:this._err(E.unexpectedNullCharacter),t.systemId+=`�`;break;case S.GREATER_THAN_SIGN:this._err(E.abruptDoctypeSystemIdentifier),t.forceQuirks=!0,this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:t.systemId+=String.fromCodePoint(e)}}_stateAfterDoctypeSystemIdentifier(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.GREATER_THAN_SIGN:this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.unexpectedCharacterAfterDoctypeSystemIdentifier),this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateBogusDoctype(e){let t=this.currentToken;switch(e){case S.GREATER_THAN_SIGN:this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.NULL:this._err(E.unexpectedNullCharacter);break;case S.EOF:this.emitCurrentDoctype(t),this._emitEOFToken()}}_stateCdataSection(e){switch(e){case S.RIGHT_SQUARE_BRACKET:this.state=H.CDATA_SECTION_BRACKET;break;case S.EOF:this._err(E.eofInCdata),this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateCdataSectionBracket(e){e===S.RIGHT_SQUARE_BRACKET?this.state=H.CDATA_SECTION_END:(this._emitChars(`]`,-1),this.state=H.CDATA_SECTION,this._stateCdataSection(e))}_stateCdataSectionEnd(e){switch(e){case S.GREATER_THAN_SIGN:this.state=H.DATA;break;case S.RIGHT_SQUARE_BRACKET:this._emitChars(`]`,-2);break;default:this._emitChars(`]]`,-1),this.state=H.CDATA_SECTION,this._stateCdataSection(e)}}_stateCharacterReference(){let e=this.entityDecoder.write(this.preprocessor.html,this.preprocessor.pos);if(e<0){if(this.preprocessor.lastChunkWritten)e=this.entityDecoder.end();else{this.active=!1,this.preprocessor.pos=this.preprocessor.html.length-1,this.consumedAfterSnapshot=0,this.preprocessor.endOfChunkHit=!0;return}}e===0?(this.preprocessor.pos=this.entityStartPos,this._flushCodePointConsumedAsCharacterReference(S.AMPERSAND),this.state=!this._isCharacterReferenceInAttribute()&&it(this.preprocessor.peek(1))?H.AMBIGUOUS_AMPERSAND:this.returnState):this.state=this.returnState}_stateAmbiguousAmpersand(e){it(e)?this._flushCodePointConsumedAsCharacterReference(e):(e===S.SEMICOLON&&this._err(E.unknownNamedCharacterReference),this.state=this.returnState,this._callState(e))}},ut=new Set([B.DD,B.DT,B.LI,B.OPTGROUP,B.OPTION,B.P,B.RB,B.RP,B.RT,B.RTC]),dt=new Set([...ut,B.CAPTION,B.COLGROUP,B.TBODY,B.TD,B.TFOOT,B.TH,B.THEAD,B.TR]),ft=64,pt=256,G=512,mt=768,ht=[B.H1,B.H2,B.H3,B.H4,B.H5,B.H6],gt=[B.TBODY,B.TFOOT,B.THEAD],_t=[B.TR,B.TEMPLATE,B.HTML],vt=[...gt,B.TEMPLATE,B.HTML],yt=[B.TABLE,B.TEMPLATE,B.HTML],bt=[B.TD,B.TH],xt=1,St=2,Ct=4,wt=8,Tt=16,Et=32,K=new Uint8Array(mt);for(let[e,t]of[[L.HTML,0],[L.SVG,pt],[L.MATHML,G]])for(let n of Qe[e])K[t+n]=e===L.HTML&&(n===B.ADDRESS||n===B.DIV||n===B.P)?xt:3;for(let e of[B.APPLET,B.CAPTION,B.HTML,B.MARQUEE,B.OBJECT,B.TABLE,B.TD,B.TEMPLATE,B.TH,pt+B.DESC,pt+B.FOREIGN_OBJECT,pt+B.TITLE,G+B.ANNOTATION_XML,G+B.MI,G+B.MN,G+B.MO,G+B.MS,G+B.MTEXT])K[e]|=28;K[B.OL]|=wt,K[B.UL]|=wt,K[B.BUTTON]|=Tt,K[B.TABLE]|=Et,K[B.HTML]|=Et;var Dt=new Uint8Array(mt);for(let e of[B.A,B.B,B.BIG,B.CODE,B.EM,B.FONT,B.I,B.NOBR,B.S,B.SMALL,B.STRIKE,B.STRONG,B.TT,B.U])Dt[e]=1;function Ot(e,t){if(t===B.UNKNOWN)return-1;switch(e){case L.HTML:return t;case L.SVG:return pt+t;case L.MATHML:return G+t;default:return-1}}var kt=class{get currentTmplContentOrNode(){return this._isInTemplate()?this.treeAdapter.getTemplateContent(this.current):this.current}constructor(e,t,n){this.treeAdapter=t,this.handler=n,this.items=[],this.tagIDs=[],this.stackTop=-1,this.depth=0,this.tmplCount=0,this.currentTagId=B.UNKNOWN,this.indexed=!1,this.below=[],this.above=[],this.keys=[],this.keyPrev=[],this.keyNext=[],this.keyTops=new Int32Array,this.specials=[],this.listItemBoundaries=[],this.scopeBoundaries=[],this.htmlSlots=[],this.formattingSlots=new Map,this.current=e}_indexOf(e){if(this.indexed){let t=this.formattingSlots.get(e);if(t!==void 0)return t;if(Dt[Ze(this.treeAdapter.getTagName(e))])return-1}return this.items.lastIndexOf(e,this.stackTop)}slotBelow(e){return this.indexed?this.below[e]:e-1}slotAbove(e){return this.indexed?this.above[e]:e===this.stackTop?-1:e+1}_isInTemplate(){return this.currentTagId===B.TEMPLATE&&this.treeAdapter.getNamespaceURI(this.current)===L.HTML}_updateCurrentElement(){this.current=this.items[this.stackTop],this.currentTagId=this.tagIDs[this.stackTop]}_nameKey(e,t,n){let r=`${e} ${t}`,i=this.nameKeys?.get(r);if(i===void 0&&n&&(this.nameKeys??=new Map,i=mt+this.nameKeys.size,this.nameKeys.set(r,i),i===this.keyTops.length)){let e=new Int32Array(2*i).fill(-1);e.set(this.keyTops),this.keyTops=e}return i??-1}_indexAll(){this.indexed=!0,this.keyTops=new Int32Array(mt).fill(-1);for(let e=0;e<=this.stackTop;e++)this._index(e,e-1)}_index(e,t){let n=this.items[e],r=this.tagIDs[e],i=this.treeAdapter.getNamespaceURI(n),a=Ot(i,r);a===-1&&(a=this._nameKey(i,this.treeAdapter.getTagName(n),!0));let o=this.keyTops[a];this.keys[e]=a,this.keyPrev[e]=o,this.keyNext[e]=-1,o!==-1&&(this.keyNext[o]=e),this.keyTops[a]=e,this.above[e]=-1,this._link(e,t,i===L.HTML),Dt[r]&&this.formattingSlots.set(n,e)}_link(e,t,n){let r=this.keys[e],i=r<mt?K[r]:0;this.below[e]=t,t===-1?(this.specials[e]=i&xt,this.listItemBoundaries[e]=(i&St)>>1,this.scopeBoundaries[e]=(i&Ct)>>2,this.htmlSlots[e]=n?e:-1):(this.above[t]=e,this.specials[e]=this.specials[t]+(i&xt),this.listItemBoundaries[e]=this.listItemBoundaries[t]+((i&St)>>1),this.scopeBoundaries[e]=this.scopeBoundaries[t]+((i&Ct)>>2),this.htmlSlots[e]=n?e:this.htmlSlots[t])}_unindex(e){let t=this.keys[e],n=this.keyPrev[e],r=this.keyNext[e];n!==-1&&(this.keyNext[n]=r),r===-1?this.keyTops[t]=n:this.keyPrev[r]=n,Dt[this.tagIDs[e]]&&this.formattingSlots.delete(this.items[e])}_move(e,t){let n=this.items[e],r=this.keys[e],i=this.keyPrev[e],a=this.keyNext[e];this.items[t]=n,this.tagIDs[t]=this.tagIDs[e],this.keys[t]=r,this.keyPrev[t]=i,this.keyNext[t]=a,i!==-1&&(this.keyNext[i]=t),a===-1?this.keyTops[r]=t:this.keyPrev[a]=t,Dt[this.tagIDs[t]]&&this.formattingSlots.set(n,t)}indexOfTopmost(e){if(this.indexed)return this.keyTops[e];for(let t=this.stackTop;t>=0;t--)if(this.tagIDs[t]===e&&this.treeAdapter.getNamespaceURI(this.items[t])===L.HTML)return t;return-1}indexOfTopmostOf(e){if(this.indexed){let t=-1;for(let n of e)this.keyTops[n]>t&&(t=this.keyTops[n]);return t}for(let t=this.stackTop;t>=0;t--)if(e.includes(this.tagIDs[t])&&this.treeAdapter.getNamespaceURI(this.items[t])===L.HTML)return t;return-1}indexOfTopmostByName(e,t){if(this.indexed){let n=Ot(e,Ze(t));return n===-1&&(n=this._nameKey(e,t,!1)),n===-1?-1:this.keyTops[n]}for(let n=this.stackTop;n>=0;n--){let r=this.items[n];if(this.treeAdapter.getTagName(r)===t&&this.treeAdapter.getNamespaceURI(r)===e)return n}return-1}indexOfTopmostHtmlElement(){if(this.indexed)return this.stackTop===-1?-1:this.htmlSlots[this.stackTop];let e=this.stackTop;for(;e>=0&&this.treeAdapter.getNamespaceURI(this.items[e])!==L.HTML;)e--;return e}_hasAbove(e,t){for(let n=this.stackTop;n>e;n--){let e=Ot(this.treeAdapter.getNamespaceURI(this.items[n]),this.tagIDs[n]);if(e!==-1&&K[e]&t)return!0}return!1}hasSpecialElementAbove(e){return this.indexed?this.specials[this.stackTop]!==this.specials[e]:this._hasAbove(e,xt)}hasListItemBoundaryAbove(e){return this.indexed?this.listItemBoundaries[this.stackTop]!==this.listItemBoundaries[e]:this._hasAbove(e,St)}push(e,t){let n=this.stackTop;this.stackTop++,this.depth++,this.items[this.stackTop]=e,this.current=e,this.tagIDs[this.stackTop]=t,this.currentTagId=t,this.indexed?this._index(this.stackTop,n):this.depth===ft&&this._indexAll(),this._isInTemplate()&&this.tmplCount++,this.handler.onItemPush(e,t,!0)}_popCurrent(){this.tmplCount>0&&this._isInTemplate()&&this.tmplCount--,this.indexed?(this._unindex(this.stackTop),this.stackTop=this.below[this.stackTop],this.stackTop!==-1&&(this.above[this.stackTop]=-1)):this.stackTop--,this.depth--,this._updateCurrentElement()}pop(){let e=this.current;this._popCurrent(),this.handler.onItemPop(e,!0)}replace(e,t){let n=this._indexOf(e);this.items[n]=t,this.indexed&&Dt[this.tagIDs[n]]&&(this.formattingSlots.delete(e),this.formattingSlots.set(t,n)),n===this.stackTop&&(this.current=t)}replaceFormattingElement(e,t,n,r){let i=this.items[e];if(!this.indexed){this.items.splice(e,1),this.tagIDs.splice(e,1),this.handler.onItemPop(i,!1),this.items.splice(t,0,n),this.tagIDs.splice(t,0,r),t===this.stackTop&&this._updateCurrentElement(),this.current&&this.currentTagId!==void 0&&this.handler.onItemPush(this.current,this.currentTagId,t===this.stackTop);return}let a=this.keys[e],o=this.below[e],s=this.above[t],c=[];for(let n=this.above[e];n!==t;n=this.above[n])c.push(n);let l=this.keyNext[e];this._unindex(e),this.items[e]=void 0,this.handler.onItemPop(i,!1);let u=t-1;for(;c.length>0&&c[c.length-1]===u;)c.pop(),u--;for(let e=u+1;e<=t;e++)this._move(e,e-1);let d=l===-1?this.keyTops[a]:this.keyPrev[l];this.items[t]=n,this.tagIDs[t]=r,this.keys[t]=a,this.keyPrev[t]=d,this.keyNext[t]=l,d!==-1&&(this.keyNext[d]=t),l===-1?this.keyTops[a]=t:this.keyPrev[l]=t,Dt[r]&&this.formattingSlots.set(n,t);let f=o;for(let e of c)this._link(e,f,!0),f=e;for(let e=u;e<t;e++)this._link(e,f,!0),f=e;this._link(t,f,!0),s===-1&&this._updateCurrentElement(),this.current&&this.currentTagId!==void 0&&this.handler.onItemPush(this.current,this.currentTagId,s===-1)}popUntilTagNamePopped(e){this.shortenToLength(Math.max(this.indexOfTopmost(e),0))}shortenToLength(e){for(;this.stackTop>=e;){let t=this.current;this._popCurrent(),this.handler.onItemPop(t,this.stackTop<e)}}popUntilElementPopped(e){let t=this._indexOf(e);this.shortenToLength(Math.max(t,0))}popUntilNumberedHeaderPopped(){this.shortenToLength(Math.max(this.indexOfTopmostOf(ht),0))}popUntilTableCellPopped(){this.shortenToLength(Math.max(this.indexOfTopmostOf(bt),0))}popAllUpToHtmlElement(){this.tmplCount=0,this.shortenToLength(1)}clearBackToTableContext(){this.shortenToLength(this.indexOfTopmostOf(yt)+1)}clearBackToTableBodyContext(){this.shortenToLength(this.indexOfTopmostOf(vt)+1)}clearBackToTableRowContext(){this.shortenToLength(this.indexOfTopmostOf(_t)+1)}remove(e){let t=this._indexOf(e);t!==-1&&this.removeAt(t)}removeAt(e){if(e===this.stackTop){this.pop();return}let t=this.items[e];if(this.depth--,this.indexed){let t=this.keys[e]<mt?K[this.keys[e]]:0,n=this.below[e],r=this.above[e];if(this._unindex(e),this.items[e]=void 0,this.below[r]=n,n!==-1&&(this.above[n]=r),t!==0)for(let e=r;e!==-1;e=this.above[e])this.specials[e]-=t&xt,this.listItemBoundaries[e]-=(t&St)>>1,this.scopeBoundaries[e]-=(t&Ct)>>2;let i=n===-1?-1:this.htmlSlots[n];for(let t=r;t!==-1&&this.htmlSlots[t]===e;t=this.above[t])this.htmlSlots[t]=i}else this.items.splice(e,1),this.tagIDs.splice(e,1),this.stackTop--,this._updateCurrentElement();this.handler.onItemPop(t,!1)}tryPeekProperlyNestedBodyElement(){return this.stackTop>=1&&this.tagIDs[1]===B.BODY?this.items[1]:null}contains(e){return this._indexOf(e)>-1}getCommonAncestor(e){let t=this._indexOf(e),n=t===-1?-1:this.slotBelow(t);return n===-1?null:this.items[n]}isRootHtmlElementCurrent(){return this.stackTop===0&&this.tagIDs[0]===B.HTML}_isInScope(e,t){let n=-1;switch(t){case wt:n=Math.max(this.keyTops[B.OL],this.keyTops[B.UL]);break;case Tt:n=this.keyTops[B.BUTTON];break;case Et:return n=Math.max(this.keyTops[B.TABLE],this.keyTops[B.HTML]),e===-1?n===-1:e>=n}return e===-1?n===-1&&(this.stackTop===-1||this.scopeBoundaries[this.stackTop]===0):e>=n&&this.scopeBoundaries[this.stackTop]===this.scopeBoundaries[e]}_scanScope(e,t,n,r){for(let i=this.stackTop;i>=0;i--){let a=Ot(this.treeAdapter.getNamespaceURI(this.items[i]),this.tagIDs[i]);if(a!==-1){if((t?t.includes(a):a===e)&&(!r||this.items[i]===r))return!0;if(K[a]&n)return!1}}return!0}hasInScope(e,t){return this.indexed?this._isInScope(t?this._indexOf(t):this.keyTops[e],Ct):this._scanScope(e,null,Ct,t)}hasInListItemScope(e){return this.indexed?this._isInScope(this.keyTops[e],wt):this._scanScope(e,null,wt)}hasInButtonScope(e){return this.indexed?this._isInScope(this.keyTops[e],Tt):this._scanScope(e,null,Tt)}hasNumberedHeaderInScope(){return this.indexed?this._isInScope(this.indexOfTopmostOf(ht),Ct):this._scanScope(B.UNKNOWN,ht,Ct)}hasInTableScope(e){return this.indexed?this._isInScope(this.keyTops[e],Et):this._scanScope(e,null,Et)}hasTableBodyContextInTableScope(){return this.indexed?this._isInScope(this.indexOfTopmostOf(gt),Et):this._scanScope(B.UNKNOWN,gt,Et)}hasInSelectScope(e){for(let t=this.stackTop;t>=0;t=this.slotBelow(t))if(this.treeAdapter.getNamespaceURI(this.items[t])===L.HTML)switch(this.tagIDs[t]){case e:return!0;case B.OPTION:case B.OPTGROUP:break;default:return!1}return!0}generateImpliedEndTags(){for(;this.currentTagId!==void 0&&ut.has(this.currentTagId)&&this.treeAdapter.getNamespaceURI(this.current)===L.HTML;)this.pop()}generateImpliedEndTagsThoroughly(){for(;this.currentTagId!==void 0&&dt.has(this.currentTagId)&&this.treeAdapter.getNamespaceURI(this.current)===L.HTML;)this.pop()}generateImpliedEndTagsWithExclusion(e){for(;this.currentTagId!==void 0&&this.currentTagId!==e&&dt.has(this.currentTagId)&&this.treeAdapter.getNamespaceURI(this.current)===L.HTML;)this.pop()}},At=3,q;(function(e){e[e.Marker=0]=`Marker`,e[e.Element=1]=`Element`})(q||={});var jt=class{constructor(){this.newest=null,this.bookmark=null,this.index=null,this.elementEntries=new Map}_insertElementEntry(e,t,n){let r=n===null?null:n.newer,i={type:q.Element,element:e,token:t,older:n,newer:r,ark:null,olderSameTag:null,newerSameTag:null};return r===null?this.newest=i:r.older=i,n!==null&&(n.newer=i),this.index===null?null:this._addToIndex(this.index,i)}_addToIndex(e,t){let{tagName:n,attrs:r}=t.token,i=n+r.map(({name:e,value:t})=>`\0${e}\0${t}`).sort().join(``),a=e.arks.get(i);a===void 0&&(a={entries:[],key:i},e.arks.set(i,a)),a.entries.push(t),t.ark=a,this.elementEntries.set(t.element,t);let o=e.tagNames.get(n);return o===void 0&&(o={olderSameTag:null},e.tagNames.set(n,o)),t.olderSameTag=o.olderSameTag,t.newerSameTag=o,o.olderSameTag!==null&&(o.olderSameTag.newerSameTag=t),o.olderSameTag=t,a}insertMarker(){if(this.index===null)for(let e=this.newest;e!==null&&e.type===q.Element;e=e.older)this.elementEntries.set(e.element,e);let e={type:q.Marker,older:this.newest,newer:null,outerIndex:this.index};this.newest!==null&&(this.newest.newer=e),this.newest=e,this.index=null}pushElement(e,t){if(this.index===null){let e=null,t=0;for(let n=this.newest;n!==null&&n.type===q.Element;n=n.older)e=n,t++;if(t>=At){this.index={arks:new Map,tagNames:new Map};for(let t=e;t!==null&&t.type===q.Element;t=t.newer)this._addToIndex(this.index,t)}}let n=this._insertElementEntry(e,t,this.newest);n!==null&&n.entries.length>At&&this.removeEntry(n.entries[0])}insertElementAfterBookmark(e,t){let{bookmark:n}=this;this.bookmark=null,this._insertElementEntry(e,t,n)}removeEntry(e){var t;if(!(e.newer===null?this.newest!==e:e.newer.older!==e)){if(this.elementEntries.delete(e.element),e.newer===null?this.newest=e.older:e.newer.older=e.older,e.older!==null&&(e.older.newer=e.newer),e.ark!==null){let{entries:n,key:r}=e.ark;n.splice(n.indexOf(e),1),n.length===0&&((t=this.index)==null||t.arks.delete(r))}e.newerSameTag!==null&&(e.newerSameTag.olderSameTag=e.olderSameTag,e.olderSameTag!==null&&(e.olderSameTag.newerSameTag=e.newerSameTag))}}replaceElement(e,t){this.elementEntries.delete(e.element)&&this.elementEntries.set(t,e),e.element=t}clearToLastMarker(){let e=this.newest;for(;e!==null&&e.type===q.Element;e=e.older)this.elementEntries.delete(e.element);this.newest=e===null?null:e.older,this.index=e===null?null:e.outerIndex,this.newest!==null&&(this.newest.newer=null)}getElementEntryInScopeWithTagName(e){if(this.index!==null)return this.index.tagNames.get(e)?.olderSameTag??null;for(let t=this.newest;t!==null&&t.type===q.Element;t=t.older)if(t.token.tagName===e)return t;return null}getElementEntry(e){if(this.index===null){for(let t=this.newest;t!==null&&t.type===q.Element;t=t.older)if(t.element===e)return t}return this.elementEntries.get(e)}},Mt=new WeakMap,J={createDocument(){return{nodeName:`#document`,mode:R.NO_QUIRKS,childNodes:[]}},createDocumentFragment(){return{nodeName:`#document-fragment`,childNodes:[]}},createElement(e,t,n){return{nodeName:e,tagName:e,attrs:n,namespaceURI:t,childNodes:[],parentNode:null}},createCommentNode(e){return{nodeName:`#comment`,data:e,parentNode:null}},createTextNode(e){return{nodeName:`#text`,value:e,parentNode:null}},appendChild(e,t){e.childNodes.push(t),t.parentNode=e},insertBefore(e,t,n){let{childNodes:r}=e,i=r[r.length-1]===n?r.length-1:r.indexOf(n);r.splice(i,0,t),t.parentNode=e},setTemplateContent(e,t){e.content=t},getTemplateContent(e){return e.content},setDocumentType(e,t,n,r){let i=e.childNodes.find(e=>e.nodeName===`#documentType`);if(i)i.name=t,i.publicId=n,i.systemId=r;else{let i={nodeName:`#documentType`,name:t,publicId:n,systemId:r,parentNode:null};J.appendChild(e,i)}},setDocumentMode(e,t){e.mode=t},getDocumentMode(e){return e.mode},detachNode(e){if(e.parentNode){let{childNodes:t}=e.parentNode,n=t[t.length-1]===e?t.length-1:t.indexOf(e);t.splice(n,1),e.parentNode=null}},insertText(e,t){if(e.childNodes.length>0){let n=e.childNodes[e.childNodes.length-1];if(J.isTextNode(n)){n.value+=t;return}}J.appendChild(e,J.createTextNode(t))},insertTextBefore(e,t,n){let{childNodes:r}=e,i=r[(r[r.length-1]===n?r.length-1:r.indexOf(n))-1];i&&J.isTextNode(i)?i.value+=t:J.insertBefore(e,J.createTextNode(t),n)},adoptAttributes(e,t){if(t.length===0||t===e.attrs)return;let n=Mt.get(e.attrs),r=n?.size===e.attrs.length&&t.every(({name:t})=>{let r=n.get(t);return r===void 0||e.attrs[r]?.name===t}),i=r?n:new Map;if(!r){for(let t=0;t<e.attrs.length;t++){let n=e.attrs[t];n!==void 0&&i.set(n.name,t)}Mt.set(e.attrs,i)}let a=e.attrs.length;for(let n=0;n<t.length;n++)i.has(t[n].name)||e.attrs.push(t[n]);for(let t=a;t<e.attrs.length;t++)i.set(e.attrs[t].name,t);i.size!==e.attrs.length&&Mt.delete(e.attrs)},getFirstChild(e){return e.childNodes[0]},getChildNodes(e){return e.childNodes},getParentNode(e){return e.parentNode},getAttrList(e){return e.attrs},getTagName(e){return e.tagName},getNamespaceURI(e){return e.namespaceURI},getTextNodeContent(e){return e.value},getCommentNodeContent(e){return e.data},getDocumentTypeNodeName(e){return e.name},getDocumentTypeNodePublicId(e){return e.publicId},getDocumentTypeNodeSystemId(e){return e.systemId},isTextNode(e){return e.nodeName===`#text`},isCommentNode(e){return e.nodeName===`#comment`},isDocumentTypeNode(e){return e.nodeName===`#documentType`},isElementNode(e){return Object.prototype.hasOwnProperty.call(e,`tagName`)},setNodeSourceCodeLocation(e,t){e.sourceCodeLocation=t},getNodeSourceCodeLocation(e){return e.sourceCodeLocation},updateNodeSourceCodeLocation(e,t){e.sourceCodeLocation={...e.sourceCodeLocation,...t}}},Nt=`html`,Pt=`about:legacy-compat`,Ft=`http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd`,It=`+//silmaril//dtd html pro v0r11 19970101//,-//as//dtd html 3.0 aswedit + extensions//,-//advasoft ltd//dtd html 3.0 aswedit + extensions//,-//ietf//dtd html 2.0 level 1//,-//ietf//dtd html 2.0 level 2//,-//ietf//dtd html 2.0 strict level 1//,-//ietf//dtd html 2.0 strict level 2//,-//ietf//dtd html 2.0 strict//,-//ietf//dtd html 2.0//,-//ietf//dtd html 2.1e//,-//ietf//dtd html 3.0//,-//ietf//dtd html 3.2 final//,-//ietf//dtd html 3.2//,-//ietf//dtd html 3//,-//ietf//dtd html level 0//,-//ietf//dtd html level 1//,-//ietf//dtd html level 2//,-//ietf//dtd html level 3//,-//ietf//dtd html strict level 0//,-//ietf//dtd html strict level 1//,-//ietf//dtd html strict level 2//,-//ietf//dtd html strict level 3//,-//ietf//dtd html strict//,-//ietf//dtd html//,-//metrius//dtd metrius presentational//,-//microsoft//dtd internet explorer 2.0 html strict//,-//microsoft//dtd internet explorer 2.0 html//,-//microsoft//dtd internet explorer 2.0 tables//,-//microsoft//dtd internet explorer 3.0 html strict//,-//microsoft//dtd internet explorer 3.0 html//,-//microsoft//dtd internet explorer 3.0 tables//,-//netscape comm. corp.//dtd html//,-//netscape comm. corp.//dtd strict html//,-//o'reilly and associates//dtd html 2.0//,-//o'reilly and associates//dtd html extended 1.0//,-//o'reilly and associates//dtd html extended relaxed 1.0//,-//sq//dtd html 2.0 hotmetal + extensions//,-//softquad software//dtd hotmetal pro 6.0::19990601::extensions to html 4.0//,-//softquad//dtd hotmetal pro 4.0::19971010::extensions to html 4.0//,-//spyglass//dtd html 2.0 extended//,-//sun microsystems corp.//dtd hotjava html//,-//sun microsystems corp.//dtd hotjava strict html//,-//w3c//dtd html 3 1995-03-24//,-//w3c//dtd html 3.2 draft//,-//w3c//dtd html 3.2 final//,-//w3c//dtd html 3.2//,-//w3c//dtd html 3.2s draft//,-//w3c//dtd html 4.0 frameset//,-//w3c//dtd html 4.0 transitional//,-//w3c//dtd html experimental 19960712//,-//w3c//dtd html experimental 970421//,-//w3c//dtd w3 html//,-//w3o//dtd w3 html 3.0//,-//webtechs//dtd mozilla html 2.0//,-//webtechs//dtd mozilla html//`.split(`,`),Lt=[...It,`-//w3c//dtd html 4.01 frameset//`,`-//w3c//dtd html 4.01 transitional//`],Rt=new Set([`-//w3o//dtd w3 html strict 3.0//en//`,`-/w3c/dtd html 4.0 transitional/en`,`html`]),zt=[`-//w3c//dtd xhtml 1.0 frameset//`,`-//w3c//dtd xhtml 1.0 transitional//`],Bt=[...zt,`-//w3c//dtd html 4.01 frameset//`,`-//w3c//dtd html 4.01 transitional//`];function Vt(e,t){return t.some(t=>e.startsWith(t))}function Ht(e){return e.name===Nt&&e.publicId===null&&(e.systemId===null||e.systemId===Pt)}function Ut(e){if(e.name!==Nt)return R.QUIRKS;let{systemId:t}=e;if(t&&t.toLowerCase()===Ft)return R.QUIRKS;let{publicId:n}=e;if(n!==null){if(n=n.toLowerCase(),Rt.has(n))return R.QUIRKS;let e=t===null?Lt:It;if(Vt(n,e))return R.QUIRKS;if(e=t===null?zt:Bt,Vt(n,e))return R.LIMITED_QUIRKS}return R.NO_QUIRKS}var Wt={TEXT_HTML:`text/html`,APPLICATION_XML:`application/xhtml+xml`},Gt=`definitionurl`,Kt=`definitionURL`,qt=new Map(`attributeName.attributeType.baseFrequency.baseProfile.calcMode.clipPathUnits.diffuseConstant.edgeMode.filterUnits.glyphRef.gradientTransform.gradientUnits.kernelMatrix.kernelUnitLength.keyPoints.keySplines.keyTimes.lengthAdjust.limitingConeAngle.markerHeight.markerUnits.markerWidth.maskContentUnits.maskUnits.numOctaves.pathLength.patternContentUnits.patternTransform.patternUnits.pointsAtX.pointsAtY.pointsAtZ.preserveAlpha.preserveAspectRatio.primitiveUnits.refX.refY.repeatCount.repeatDur.requiredExtensions.requiredFeatures.specularConstant.specularExponent.spreadMethod.startOffset.stdDeviation.stitchTiles.surfaceScale.systemLanguage.tableValues.targetX.targetY.textLength.viewBox.viewTarget.xChannelSelector.yChannelSelector.zoomAndPan`.split(`.`).map(e=>[e.toLowerCase(),e])),Jt=new Map([[`xlink:actuate`,{prefix:`xlink`,name:`actuate`,namespace:L.XLINK}],[`xlink:arcrole`,{prefix:`xlink`,name:`arcrole`,namespace:L.XLINK}],[`xlink:href`,{prefix:`xlink`,name:`href`,namespace:L.XLINK}],[`xlink:role`,{prefix:`xlink`,name:`role`,namespace:L.XLINK}],[`xlink:show`,{prefix:`xlink`,name:`show`,namespace:L.XLINK}],[`xlink:title`,{prefix:`xlink`,name:`title`,namespace:L.XLINK}],[`xlink:type`,{prefix:`xlink`,name:`type`,namespace:L.XLINK}],[`xml:lang`,{prefix:`xml`,name:`lang`,namespace:L.XML}],[`xml:space`,{prefix:`xml`,name:`space`,namespace:L.XML}],[`xmlns`,{prefix:``,name:`xmlns`,namespace:L.XMLNS}],[`xmlns:xlink`,{prefix:`xmlns`,name:`xlink`,namespace:L.XMLNS}]]),Yt=new Map(`altGlyph.altGlyphDef.altGlyphItem.animateColor.animateMotion.animateTransform.clipPath.feBlend.feColorMatrix.feComponentTransfer.feComposite.feConvolveMatrix.feDiffuseLighting.feDisplacementMap.feDistantLight.feFlood.feFuncA.feFuncB.feFuncG.feFuncR.feGaussianBlur.feImage.feMerge.feMergeNode.feMorphology.feOffset.fePointLight.feSpecularLighting.feSpotLight.feTile.feTurbulence.foreignObject.glyphRef.linearGradient.radialGradient.textPath`.split(`.`).map(e=>[e.toLowerCase(),e])),Xt=new Set([B.B,B.BIG,B.BLOCKQUOTE,B.BODY,B.BR,B.CENTER,B.CODE,B.DD,B.DIV,B.DL,B.DT,B.EM,B.EMBED,B.H1,B.H2,B.H3,B.H4,B.H5,B.H6,B.HEAD,B.HR,B.I,B.IMG,B.LI,B.LISTING,B.MENU,B.META,B.NOBR,B.OL,B.P,B.PRE,B.RUBY,B.S,B.SMALL,B.SPAN,B.STRONG,B.STRIKE,B.SUB,B.SUP,B.TABLE,B.TT,B.U,B.UL,B.VAR]);function Zt(e){let t=e.tagID;return t===B.FONT&&e.attrs.some(({name:e})=>e===Ye.COLOR||e===Ye.SIZE||e===Ye.FACE)||Xt.has(t)}function Qt(e){for(let t=0;t<e.attrs.length;t++)if(e.attrs[t].name===Gt){e.attrs[t].name=Kt;break}}function $t(e){for(let t=0;t<e.attrs.length;t++){let n=qt.get(e.attrs[t].name);n!=null&&(e.attrs[t].name=n)}}function en(e){for(let t=0;t<e.attrs.length;t++){let n=Jt.get(e.attrs[t].name);n&&(e.attrs[t].prefix=n.prefix,e.attrs[t].name=n.name,e.attrs[t].namespace=n.namespace)}}function tn(e){let t=Yt.get(e.tagName);t!=null&&(e.tagName=t,e.tagID=Ze(e.tagName))}function nn(e,t){return t===L.MATHML&&(e===B.MI||e===B.MO||e===B.MN||e===B.MS||e===B.MTEXT)}function rn(e,t,n){if(t===L.MATHML&&e===B.ANNOTATION_XML){for(let e=0;e<n.length;e++)if(n[e].name===Ye.ENCODING){let t=n[e].value.toLowerCase();return t===Wt.TEXT_HTML||t===Wt.APPLICATION_XML}}return t===L.SVG&&(e===B.FOREIGN_OBJECT||e===B.DESC||e===B.TITLE)}function an(e,t,n,r){return(!r||r===L.HTML)&&rn(e,t,n)||(!r||r===L.MATHML)&&nn(e,t)}var on=[B.TR,B.TBODY,B.THEAD,B.TFOOT,B.CAPTION,B.COLGROUP,B.TABLE,B.FRAMESET,B.SELECT,B.TEMPLATE,B.TD,B.TH,B.HEAD,B.BODY,B.HTML],sn=`hidden`,cn=[],ln=8,un=3,Y;(function(e){e[e.INITIAL=0]=`INITIAL`,e[e.BEFORE_HTML=1]=`BEFORE_HTML`,e[e.BEFORE_HEAD=2]=`BEFORE_HEAD`,e[e.IN_HEAD=3]=`IN_HEAD`,e[e.IN_HEAD_NO_SCRIPT=4]=`IN_HEAD_NO_SCRIPT`,e[e.AFTER_HEAD=5]=`AFTER_HEAD`,e[e.IN_BODY=6]=`IN_BODY`,e[e.TEXT=7]=`TEXT`,e[e.IN_TABLE=8]=`IN_TABLE`,e[e.IN_TABLE_TEXT=9]=`IN_TABLE_TEXT`,e[e.IN_CAPTION=10]=`IN_CAPTION`,e[e.IN_COLUMN_GROUP=11]=`IN_COLUMN_GROUP`,e[e.IN_TABLE_BODY=12]=`IN_TABLE_BODY`,e[e.IN_ROW=13]=`IN_ROW`,e[e.IN_CELL=14]=`IN_CELL`,e[e.IN_SELECT=15]=`IN_SELECT`,e[e.IN_SELECT_IN_TABLE=16]=`IN_SELECT_IN_TABLE`,e[e.IN_TEMPLATE=17]=`IN_TEMPLATE`,e[e.AFTER_BODY=18]=`AFTER_BODY`,e[e.IN_FRAMESET=19]=`IN_FRAMESET`,e[e.AFTER_FRAMESET=20]=`AFTER_FRAMESET`,e[e.AFTER_AFTER_BODY=21]=`AFTER_AFTER_BODY`,e[e.AFTER_AFTER_FRAMESET=22]=`AFTER_AFTER_FRAMESET`})(Y||={});var dn={startLine:-1,startCol:-1,startOffset:-1,endLine:-1,endCol:-1,endOffset:-1},fn=new Set([B.TABLE,B.TBODY,B.TFOOT,B.THEAD,B.TR]),pn={scriptingEnabled:!0,sourceCodeLocationInfo:!1,treeAdapter:J,onParseError:null},mn=class{constructor(e,t,n=null,r=null){this.fragmentContext=n,this.scriptHandler=r,this.currentToken=null,this.stopped=!1,this.insertionMode=Y.INITIAL,this.originalInsertionMode=Y.INITIAL,this.headElement=null,this.formElement=null,this.currentNotInHTML=!1,this.tmplInsertionModeStack=[],this.pendingCharacterTokens=[],this.hasNonWhitespacePendingCharacterToken=!1,this.framesetOk=!0,this.skipNextNewLine=!1,this.fosterParentingEnabled=!1,this.options={...pn,...e},this.treeAdapter=this.options.treeAdapter,this.onParseError=this.options.onParseError,this.onParseError&&(this.options.sourceCodeLocationInfo=!0),this.document=t??this.treeAdapter.createDocument(),this.tokenizer=new lt(this.options,this),this.activeFormattingElements=new jt,this.fragmentContextID=n?Ze(this.treeAdapter.getTagName(n)):B.UNKNOWN,this._setContextModes(n??this.document,this.fragmentContextID),this.openElements=new kt(this.document,this.treeAdapter,this)}static parse(e,t){let n=new this(t);return n.tokenizer.write(e,!0),n.document}static getFragmentParser(e,t){let n={...pn,...t};e??=n.treeAdapter.createElement(z.TEMPLATE,L.HTML,[]);let r=n.treeAdapter.createElement(`documentmock`,L.HTML,[]),i=new this(n,r,e);return i.fragmentContextID===B.TEMPLATE&&i.tmplInsertionModeStack.push(Y.IN_TEMPLATE),i._initTokenizerForFragmentParsing(),i._insertFakeRootElement(),i._resetInsertionMode(),i._findFormInFragmentContext(),i}getFragment(){let e=this.treeAdapter.getFirstChild(this.document),t=this.treeAdapter.createDocumentFragment();return this._adoptNodes(e,t),t}_err(e,t,n){if(!this.onParseError)return;let r=e.location??dn,i={code:t,startLine:r.startLine,startCol:r.startCol,startOffset:r.startOffset,endLine:n?r.startLine:r.endLine,endCol:n?r.startCol:r.endCol,endOffset:n?r.startOffset:r.endOffset};this.onParseError(i)}onItemPush(e,t,n){var r,i;(i=(r=this.treeAdapter).onItemPush)==null||i.call(r,e),n&&this.openElements.stackTop>0&&this._setContextModes(e,t)}onItemPop(e,t){var n,r,i;if(this.options.sourceCodeLocationInfo&&this._setEndLocation(e,this.currentToken),(r=(n=this.treeAdapter).onItemPop)==null||r.call(n,e,this.openElements.current),(i=this.annotationXmlIntegrationPoints)==null||i.delete(e),t){let e,t;this.openElements.stackTop===0&&this.fragmentContext?(e=this.fragmentContext,t=this.fragmentContextID):{current:e,currentTagId:t}=this.openElements,this._setContextModes(e,t)}}_setContextModes(e,t){let n=e===this.document||e&&this.treeAdapter.getNamespaceURI(e)===L.HTML;this.currentNotInHTML=!n,this.tokenizer.inForeignNode=!n&&e!==void 0&&t!==void 0&&!this._isIntegrationPoint(t,e)}_switchToTextParsing(e,t){this._insertElement(e,L.HTML),this.tokenizer.state=t,this.originalInsertionMode=this.insertionMode,this.insertionMode=Y.TEXT}switchToPlaintextParsing(){this.insertionMode=Y.TEXT,this.originalInsertionMode=Y.IN_BODY,this.tokenizer.state=U.PLAINTEXT}_getAdjustedCurrentElement(){return this.openElements.stackTop===0&&this.fragmentContext?this.fragmentContext:this.openElements.current}_findFormInFragmentContext(){let e=this.fragmentContext;for(;e;){if(this.treeAdapter.getTagName(e)===z.FORM&&this.treeAdapter.getNamespaceURI(e)===L.HTML){this.formElement=e;break}e=this.treeAdapter.getParentNode(e)}}_initTokenizerForFragmentParsing(){if(this.fragmentContext&&this.treeAdapter.getNamespaceURI(this.fragmentContext)===L.HTML)switch(this.fragmentContextID){case B.TITLE:case B.TEXTAREA:this.tokenizer.state=U.RCDATA;break;case B.STYLE:case B.XMP:case B.IFRAME:case B.NOEMBED:case B.NOFRAMES:case B.NOSCRIPT:this.tokenizer.state=U.RAWTEXT;break;case B.SCRIPT:this.tokenizer.state=U.SCRIPT_DATA;break;case B.PLAINTEXT:this.tokenizer.state=U.PLAINTEXT}}_setDocumentType(e){let t=e.name||``,n=e.publicId||``,r=e.systemId||``;if(this.treeAdapter.setDocumentType(this.document,t,n,r),e.location){let t=this.treeAdapter.getChildNodes(this.document).find(e=>this.treeAdapter.isDocumentTypeNode(e));t&&this.treeAdapter.setNodeSourceCodeLocation(t,e.location)}}_attachElementToTree(e,t,n){if(this.options.sourceCodeLocationInfo){let n=t&&{...t,startTag:t};this.treeAdapter.setNodeSourceCodeLocation(e,n)}n.beforeElement?this.treeAdapter.insertBefore(n.parent,e,n.beforeElement):this.treeAdapter.appendChild(n.parent,e)}_getInsertionLocation(){return this._shouldFosterParentOnInsertion()?this._findFosterParentingLocation():{parent:this.openElements.currentTmplContentOrNode??this.document,beforeElement:null}}_createElement(e,t,n,r){var i,a;let o=this.treeAdapter.createElement(e,t,n);return(a=(i=this.treeAdapter).onElementCreated)==null||a.call(i,o,{intendedParent:r,formElement:this.formElement,isInTemplate:this.openElements.tmplCount>0}),o}_appendElement(e,t){let n=this._getInsertionLocation(),r=this._createElement(e.tagName,t,e.attrs,n.parent);this._attachElementToTree(r,e.location,n)}_insertElement(e,t){let n=this._getInsertionLocation(),r=this._createElement(e.tagName,t,e.attrs,n.parent);this._attachElementToTree(r,e.location,n),this.openElements.push(r,e.tagID)}_insertFakeElement(e,t){let n=this._getInsertionLocation(),r=this._createElement(e,L.HTML,[],n.parent);this._attachElementToTree(r,null,n),this.openElements.push(r,t)}_insertTemplate(e){let t=this._getInsertionLocation(),n=this._createElement(e.tagName,L.HTML,e.attrs,t.parent),r=this.treeAdapter.createDocumentFragment();this.treeAdapter.setTemplateContent(n,r),this._attachElementToTree(n,e.location,t),this.openElements.push(n,e.tagID),this.options.sourceCodeLocationInfo&&this.treeAdapter.setNodeSourceCodeLocation(r,null)}_insertFakeRootElement(){let e=this._createElement(z.HTML,L.HTML,[],this.document);this.options.sourceCodeLocationInfo&&this.treeAdapter.setNodeSourceCodeLocation(e,null),this.treeAdapter.appendChild(this.document,e),this.openElements.push(e,B.HTML)}_appendCommentNode(e,t){let n=this.treeAdapter.createCommentNode(e.data);this.treeAdapter.appendChild(t,n),this.options.sourceCodeLocationInfo&&this.treeAdapter.setNodeSourceCodeLocation(n,e.location)}_insertCharacters(e){let t,n;if(this._shouldFosterParentOnInsertion()?({parent:t,beforeElement:n}=this._findFosterParentingLocation(),n?this.treeAdapter.insertTextBefore(t,e.chars,n):this.treeAdapter.insertText(t,e.chars)):(t=this.openElements.currentTmplContentOrNode,this.treeAdapter.insertText(t,e.chars)),!e.location)return;let r=this.treeAdapter.getChildNodes(t),i=r[(n?r.lastIndexOf(n):r.length)-1];if(this.treeAdapter.getNodeSourceCodeLocation(i)){let{endLine:t,endCol:n,endOffset:r}=e.location;this.treeAdapter.updateNodeSourceCodeLocation(i,{endLine:t,endCol:n,endOffset:r})}else this.options.sourceCodeLocationInfo&&this.treeAdapter.setNodeSourceCodeLocation(i,e.location)}_adoptNodes(e,t){let n=[...this.treeAdapter.getChildNodes(e)];for(let e=n.length-1;e>=0;e--)this.treeAdapter.detachNode(n[e]);for(let e of n)this.treeAdapter.appendChild(t,e)}_setEndLocation(e,t){if(this.treeAdapter.getNodeSourceCodeLocation(e)&&t.location){let n=t.location,r=this.treeAdapter.getTagName(e),i=t.type===O.END_TAG&&r===t.tagName?{endTag:{...n},endLine:n.endLine,endCol:n.endCol,endOffset:n.endOffset}:{endLine:n.startLine,endCol:n.startCol,endOffset:n.startOffset};this.treeAdapter.updateNodeSourceCodeLocation(e,i)}}shouldProcessStartTagTokenInForeignContent(e){if(!this.currentNotInHTML)return!1;let t,n;return this.openElements.stackTop===0&&this.fragmentContext?(t=this.fragmentContext,n=this.fragmentContextID):{current:t,currentTagId:n}=this.openElements,e.tagID===B.SVG&&this.treeAdapter.getTagName(t)===z.ANNOTATION_XML&&this.treeAdapter.getNamespaceURI(t)===L.MATHML?!1:this.tokenizer.inForeignNode||(e.tagID===B.MGLYPH||e.tagID===B.MALIGNMARK)&&n!==void 0&&!this._isIntegrationPoint(n,t,L.HTML)}_processToken(e){switch(e.type){case O.CHARACTER:this.onCharacter(e);break;case O.NULL_CHARACTER:this.onNullCharacter(e);break;case O.COMMENT:this.onComment(e);break;case O.DOCTYPE:this.onDoctype(e);break;case O.START_TAG:this._processStartTag(e);break;case O.END_TAG:this.onEndTag(e);break;case O.EOF:this.onEof(e);break;case O.WHITESPACE_CHARACTER:this.onWhitespaceCharacter(e)}}_isIntegrationPoint(e,t,n){let r=this.treeAdapter.getNamespaceURI(t);if(e===B.ANNOTATION_XML&&r===L.MATHML&&n!==L.MATHML){let n=this.annotationXmlIntegrationPoints??=new Map,i=n.get(t);return i===void 0&&(i=an(e,r,this.treeAdapter.getAttrList(t)),n.set(t,i)),i}return an(e,r,cn,n)}_reconstructActiveFormattingElements(){let e=null;for(let t=this.activeFormattingElements.newest;t!==null&&t.type===q.Element&&!this.openElements.contains(t.element);t=t.older)e=t;for(let t=e;t!==null&&t.type===q.Element;t=t.newer)this._insertElement(t.token,this.treeAdapter.getNamespaceURI(t.element)),this.activeFormattingElements.replaceElement(t,this.openElements.current)}_closeTableCell(){this.openElements.generateImpliedEndTags(),this.openElements.popUntilTableCellPopped(),this.activeFormattingElements.clearToLastMarker(),this.insertionMode=Y.IN_ROW}_closePElement(){this.openElements.generateImpliedEndTagsWithExclusion(B.P),this.openElements.popUntilTagNamePopped(B.P)}_resetInsertionMode(){let e=this.openElements.indexOfTopmostOf(on),t=e===0&&this.fragmentContext?this.fragmentContextID:this.openElements.tagIDs[e],n=e===0&&this.fragmentContext?this.fragmentContext:this.openElements.items[e];if(n!==void 0&&this.treeAdapter.getNamespaceURI(n)===L.HTML)switch(t){case B.TR:this.insertionMode=Y.IN_ROW;return;case B.TBODY:case B.THEAD:case B.TFOOT:this.insertionMode=Y.IN_TABLE_BODY;return;case B.CAPTION:this.insertionMode=Y.IN_CAPTION;return;case B.COLGROUP:this.insertionMode=Y.IN_COLUMN_GROUP;return;case B.TABLE:this.insertionMode=Y.IN_TABLE;return;case B.BODY:this.insertionMode=Y.IN_BODY;return;case B.FRAMESET:this.insertionMode=Y.IN_FRAMESET;return;case B.SELECT:this._resetInsertionModeForSelect(e);return;case B.TEMPLATE:this.insertionMode=this.tmplInsertionModeStack[this.tmplInsertionModeStack.length-1];return;case B.HTML:this.insertionMode=this.headElement?Y.AFTER_HEAD:Y.BEFORE_HEAD;return;case B.TD:case B.TH:if(e>0){this.insertionMode=Y.IN_CELL;return}break;case B.HEAD:if(e>0){this.insertionMode=Y.IN_HEAD;return}}this.insertionMode=Y.IN_BODY}_resetInsertionModeForSelect(e){if(e>0){let e=this.openElements.indexOfTopmost(B.TABLE);if(e>0&&e>this.openElements.indexOfTopmost(B.TEMPLATE)){this.insertionMode=Y.IN_SELECT_IN_TABLE;return}}this.insertionMode=Y.IN_SELECT}_isElementCausesFosterParenting(e){return fn.has(e)}_shouldFosterParentOnInsertion(){return this.fosterParentingEnabled&&this.openElements.currentTagId!==void 0&&this._isElementCausesFosterParenting(this.openElements.currentTagId)}_findFosterParentingLocation(){let{openElements:e}=this,t=e.indexOfTopmost(B.TABLE),n=e.indexOfTopmost(B.TEMPLATE);if(n>t)return{parent:this.treeAdapter.getTemplateContent(e.items[n]),beforeElement:null};if(t!==-1){let n=e.items[t],r=this.treeAdapter.getParentNode(n);return r?{parent:r,beforeElement:n}:{parent:e.items[e.slotBelow(t)],beforeElement:null}}return{parent:e.items[0],beforeElement:null}}_fosterParentElement(e){let t=this._findFosterParentingLocation();t.beforeElement?this.treeAdapter.insertBefore(t.parent,e,t.beforeElement):this.treeAdapter.appendChild(t.parent,e)}_isSpecialElement(e,t){return Qe[this.treeAdapter.getNamespaceURI(e)].has(t)}onCharacter(e){if(this.skipNextNewLine=!1,this.tokenizer.inForeignNode)Ai(this,e);else switch(this.insertionMode){case Y.INITIAL:Dn(this,e);break;case Y.BEFORE_HTML:An(this,e);break;case Y.BEFORE_HEAD:Nn(this,e);break;case Y.IN_HEAD:In(this,e);break;case Y.IN_HEAD_NO_SCRIPT:zn(this,e);break;case Y.AFTER_HEAD:Hn(this,e);break;case Y.IN_BODY:case Y.IN_CAPTION:case Y.IN_CELL:case Y.IN_TEMPLATE:Gn(this,e);break;case Y.TEXT:case Y.IN_SELECT:case Y.IN_SELECT_IN_TABLE:this._insertCharacters(e);break;case Y.IN_TABLE:case Y.IN_TABLE_BODY:case Y.IN_ROW:zr(this,e);break;case Y.IN_TABLE_TEXT:Qr(this,e);break;case Y.IN_COLUMN_GROUP:ai(this,e);break;case Y.AFTER_BODY:xi(this,e);break;case Y.AFTER_AFTER_BODY:Di(this,e)}}onNullCharacter(e){if(this.skipNextNewLine=!1,this.tokenizer.inForeignNode)ki(this,e);else switch(this.insertionMode){case Y.INITIAL:Dn(this,e);break;case Y.BEFORE_HTML:An(this,e);break;case Y.BEFORE_HEAD:Nn(this,e);break;case Y.IN_HEAD:In(this,e);break;case Y.IN_HEAD_NO_SCRIPT:zn(this,e);break;case Y.AFTER_HEAD:Hn(this,e);break;case Y.TEXT:this._insertCharacters(e);break;case Y.IN_TABLE:case Y.IN_TABLE_BODY:case Y.IN_ROW:zr(this,e);break;case Y.IN_COLUMN_GROUP:ai(this,e);break;case Y.AFTER_BODY:xi(this,e);break;case Y.AFTER_AFTER_BODY:Di(this,e)}}onComment(e){if(this.skipNextNewLine=!1,this.currentNotInHTML)Sn(this,e);else switch(this.insertionMode){case Y.INITIAL:case Y.BEFORE_HTML:case Y.BEFORE_HEAD:case Y.IN_HEAD:case Y.IN_HEAD_NO_SCRIPT:case Y.AFTER_HEAD:case Y.IN_BODY:case Y.IN_TABLE:case Y.IN_CAPTION:case Y.IN_COLUMN_GROUP:case Y.IN_TABLE_BODY:case Y.IN_ROW:case Y.IN_CELL:case Y.IN_SELECT:case Y.IN_SELECT_IN_TABLE:case Y.IN_TEMPLATE:case Y.IN_FRAMESET:case Y.AFTER_FRAMESET:Sn(this,e);break;case Y.IN_TABLE_TEXT:$r(this,e);break;case Y.AFTER_BODY:Cn(this,e);break;case Y.AFTER_AFTER_BODY:case Y.AFTER_AFTER_FRAMESET:wn(this,e)}}onDoctype(e){switch(this.skipNextNewLine=!1,this.insertionMode){case Y.INITIAL:En(this,e);break;case Y.BEFORE_HEAD:case Y.IN_HEAD:case Y.IN_HEAD_NO_SCRIPT:case Y.AFTER_HEAD:this._err(e,E.misplacedDoctype);break;case Y.IN_TABLE_TEXT:$r(this,e)}}onStartTag(e){this.skipNextNewLine=!1,this.currentToken=e,this._processStartTag(e),e.selfClosing&&!e.ackSelfClosing&&this._err(e,E.nonVoidHtmlElementStartTagWithTrailingSolidus)}_processStartTag(e){this.shouldProcessStartTagTokenInForeignContent(e)?Mi(this,e):this._startTagOutsideForeignContent(e)}_startTagOutsideForeignContent(e){switch(this.insertionMode){case Y.INITIAL:Dn(this,e);break;case Y.BEFORE_HTML:On(this,e);break;case Y.BEFORE_HEAD:jn(this,e);break;case Y.IN_HEAD:X(this,e);break;case Y.IN_HEAD_NO_SCRIPT:Ln(this,e);break;case Y.AFTER_HEAD:Bn(this,e);break;case Y.IN_BODY:Z(this,e);break;case Y.IN_TABLE:Jr(this,e);break;case Y.IN_TABLE_TEXT:$r(this,e);break;case Y.IN_CAPTION:ti(this,e);break;case Y.IN_COLUMN_GROUP:ri(this,e);break;case Y.IN_TABLE_BODY:oi(this,e);break;case Y.IN_ROW:ci(this,e);break;case Y.IN_CELL:ui(this,e);break;case Y.IN_SELECT:fi(this,e);break;case Y.IN_SELECT_IN_TABLE:mi(this,e);break;case Y.IN_TEMPLATE:gi(this,e);break;case Y.AFTER_BODY:yi(this,e);break;case Y.IN_FRAMESET:Si(this,e);break;case Y.AFTER_FRAMESET:wi(this,e);break;case Y.AFTER_AFTER_BODY:Ei(this,e);break;case Y.AFTER_AFTER_FRAMESET:Oi(this,e)}}onEndTag(e){this.skipNextNewLine=!1,this.currentToken=e,this.currentNotInHTML?Ni(this,e):this._endTagOutsideForeignContent(e)}_endTagOutsideForeignContent(e){switch(this.insertionMode){case Y.INITIAL:Dn(this,e);break;case Y.BEFORE_HTML:kn(this,e);break;case Y.BEFORE_HEAD:Mn(this,e);break;case Y.IN_HEAD:Pn(this,e);break;case Y.IN_HEAD_NO_SCRIPT:Rn(this,e);break;case Y.AFTER_HEAD:Vn(this,e);break;case Y.IN_BODY:Fr(this,e);break;case Y.TEXT:Lr(this,e);break;case Y.IN_TABLE:Yr(this,e);break;case Y.IN_TABLE_TEXT:$r(this,e);break;case Y.IN_CAPTION:ni(this,e);break;case Y.IN_COLUMN_GROUP:ii(this,e);break;case Y.IN_TABLE_BODY:si(this,e);break;case Y.IN_ROW:li(this,e);break;case Y.IN_CELL:di(this,e);break;case Y.IN_SELECT:pi(this,e);break;case Y.IN_SELECT_IN_TABLE:hi(this,e);break;case Y.IN_TEMPLATE:_i(this,e);break;case Y.AFTER_BODY:bi(this,e);break;case Y.IN_FRAMESET:Ci(this,e);break;case Y.AFTER_FRAMESET:Ti(this,e);break;case Y.AFTER_AFTER_BODY:Di(this,e)}}onEof(e){switch(this.insertionMode){case Y.INITIAL:Dn(this,e);break;case Y.BEFORE_HTML:An(this,e);break;case Y.BEFORE_HEAD:Nn(this,e);break;case Y.IN_HEAD:In(this,e);break;case Y.IN_HEAD_NO_SCRIPT:zn(this,e);break;case Y.AFTER_HEAD:Hn(this,e);break;case Y.IN_BODY:case Y.IN_TABLE:case Y.IN_CAPTION:case Y.IN_COLUMN_GROUP:case Y.IN_TABLE_BODY:case Y.IN_ROW:case Y.IN_CELL:case Y.IN_SELECT:case Y.IN_SELECT_IN_TABLE:Ir(this,e);break;case Y.TEXT:Rr(this,e);break;case Y.IN_TABLE_TEXT:$r(this,e);break;case Y.IN_TEMPLATE:vi(this,e);break;case Y.AFTER_BODY:case Y.IN_FRAMESET:case Y.AFTER_FRAMESET:case Y.AFTER_AFTER_BODY:case Y.AFTER_AFTER_FRAMESET:Tn(this,e)}}onWhitespaceCharacter(e){if(this.skipNextNewLine&&(this.skipNextNewLine=!1,e.chars.charCodeAt(0)===S.LINE_FEED)){if(e.chars.length===1)return;e.chars=e.chars.substr(1)}if(this.tokenizer.inForeignNode)this._insertCharacters(e);else switch(this.insertionMode){case Y.IN_HEAD:case Y.IN_HEAD_NO_SCRIPT:case Y.AFTER_HEAD:case Y.TEXT:case Y.IN_COLUMN_GROUP:case Y.IN_SELECT:case Y.IN_SELECT_IN_TABLE:case Y.IN_FRAMESET:case Y.AFTER_FRAMESET:this._insertCharacters(e);break;case Y.IN_BODY:case Y.IN_CAPTION:case Y.IN_CELL:case Y.IN_TEMPLATE:case Y.AFTER_BODY:case Y.AFTER_AFTER_BODY:case Y.AFTER_AFTER_FRAMESET:Wn(this,e);break;case Y.IN_TABLE:case Y.IN_TABLE_BODY:case Y.IN_ROW:zr(this,e);break;case Y.IN_TABLE_TEXT:Zr(this,e)}}};function hn(e,t){let n=e.activeFormattingElements.getElementEntryInScopeWithTagName(t.tagName);return n?e.openElements.contains(n.element)?e.openElements.hasInScope(t.tagID,n.element)||(n=null):(e.activeFormattingElements.removeEntry(n),n=null):Pr(e,t),n}function gn(e,t){let{openElements:n}=e,r=n._indexOf(t.element);for(let t=n.slotAbove(r);t!==-1;t=n.slotAbove(t))if(e._isSpecialElement(n.items[t],n.tagIDs[t]))return t;return n.shortenToLength(r),e.activeFormattingElements.removeEntry(t),-1}function _n(e,t,n){let r=e.openElements.items[t],i=r,a=e.openElements.slotBelow(t),o=e.openElements.getCommonAncestor(n);for(let t=0,s=a;e.openElements.items[s]!==n;t++,s=a){let n=e.openElements.items[s];a=e.openElements.slotBelow(s);let c=e.activeFormattingElements.getElementEntry(n),l=c&&t>=un;!c||l?(l&&e.activeFormattingElements.removeEntry(c),e.openElements.removeAt(s)):(n=vn(e,c,o),i===r&&(e.activeFormattingElements.bookmark=c),e.treeAdapter.detachNode(i),e.treeAdapter.appendChild(n,i),i=n)}return i}function vn(e,t,n){let r=e.treeAdapter.getNamespaceURI(t.element),i=e._createElement(t.token.tagName,r,t.token.attrs,n);return e.openElements.replace(t.element,i),e.activeFormattingElements.replaceElement(t,i),i}function yn(e,t,n){let r=Ze(e.treeAdapter.getTagName(t));if(e._isElementCausesFosterParenting(r))e._fosterParentElement(n);else{let i=e.treeAdapter.getNamespaceURI(t);r===B.TEMPLATE&&i===L.HTML&&(t=e.treeAdapter.getTemplateContent(t)),e.treeAdapter.appendChild(t,n)}}function bn(e,t,n){let r=e.treeAdapter.getNamespaceURI(n.element),{token:i}=n,a=e._createElement(i.tagName,r,i.attrs,t);e._adoptNodes(t,a),e.treeAdapter.appendChild(t,a),e.activeFormattingElements.insertElementAfterBookmark(a,i),e.activeFormattingElements.removeEntry(n);let o=e.openElements._indexOf(n.element),s=e.openElements.slotAbove(o);for(;e.openElements.items[s]!==t;)s=e.openElements.slotAbove(s);e.openElements.replaceFormattingElement(o,s,a,i.tagID)}function xn(e,t){let{current:n,currentTagId:r}=e.openElements;if(r===t.tagID&&e.treeAdapter.getNamespaceURI(n)===L.HTML&&!e.activeFormattingElements.getElementEntry(n))e.openElements.pop();else for(let n=0;n<ln;n++){let n=hn(e,t);if(!n)break;let r=gn(e,n);if(r===-1)break;let i=e.openElements.items[r];e.activeFormattingElements.bookmark=n;let a=_n(e,r,n.element),o=e.openElements.getCommonAncestor(n.element);e.treeAdapter.detachNode(a),o&&yn(e,o,a),bn(e,i,n)}}function Sn(e,t){e._appendCommentNode(t,e.openElements.currentTmplContentOrNode)}function Cn(e,t){e._appendCommentNode(t,e.openElements.items[0])}function wn(e,t){e._appendCommentNode(t,e.document)}function Tn(e,t){if(e.stopped=!0,t.location){let n=e.fragmentContext?0:2;for(let r=e.openElements.stackTop;r>=n;r=e.openElements.slotBelow(r))e._setEndLocation(e.openElements.items[r],t);if(!e.fragmentContext&&e.openElements.stackTop>=0){let n=e.openElements.items[0],r=e.treeAdapter.getNodeSourceCodeLocation(n);if(r&&!r.endTag&&(e._setEndLocation(n,t),e.openElements.stackTop>=1)){let n=e.openElements.items[1],r=e.treeAdapter.getNodeSourceCodeLocation(n);r&&!r.endTag&&e._setEndLocation(n,t)}}}}function En(e,t){e._setDocumentType(t);let n=t.forceQuirks?R.QUIRKS:Ut(t);Ht(t)||e._err(t,E.nonConformingDoctype),e.treeAdapter.setDocumentMode(e.document,n),e.insertionMode=Y.BEFORE_HTML}function Dn(e,t){e._err(t,E.missingDoctype,!0),e.treeAdapter.setDocumentMode(e.document,R.QUIRKS),e.insertionMode=Y.BEFORE_HTML,e._processToken(t)}function On(e,t){t.tagID===B.HTML?(e._insertElement(t,L.HTML),e.insertionMode=Y.BEFORE_HEAD):An(e,t)}function kn(e,t){let n=t.tagID;(n===B.HTML||n===B.HEAD||n===B.BODY||n===B.BR)&&An(e,t)}function An(e,t){e._insertFakeRootElement(),e.insertionMode=Y.BEFORE_HEAD,e._processToken(t)}function jn(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.HEAD:e._insertElement(t,L.HTML),e.headElement=e.openElements.current,e.insertionMode=Y.IN_HEAD;break;default:Nn(e,t)}}function Mn(e,t){let n=t.tagID;n===B.HEAD||n===B.BODY||n===B.HTML||n===B.BR?Nn(e,t):e._err(t,E.endTagWithoutMatchingOpenElement)}function Nn(e,t){e._insertFakeElement(z.HEAD,B.HEAD),e.headElement=e.openElements.current,e.insertionMode=Y.IN_HEAD,e._processToken(t)}function X(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.BASE:case B.BASEFONT:case B.BGSOUND:case B.LINK:case B.META:e._appendElement(t,L.HTML),t.ackSelfClosing=!0;break;case B.TITLE:e._switchToTextParsing(t,U.RCDATA);break;case B.NOSCRIPT:e.options.scriptingEnabled?e._switchToTextParsing(t,U.RAWTEXT):(e._insertElement(t,L.HTML),e.insertionMode=Y.IN_HEAD_NO_SCRIPT);break;case B.NOFRAMES:case B.STYLE:e._switchToTextParsing(t,U.RAWTEXT);break;case B.SCRIPT:e._switchToTextParsing(t,U.SCRIPT_DATA);break;case B.TEMPLATE:e._insertTemplate(t),e.activeFormattingElements.insertMarker(),e.framesetOk=!1,e.insertionMode=Y.IN_TEMPLATE,e.tmplInsertionModeStack.push(Y.IN_TEMPLATE);break;case B.HEAD:e._err(t,E.misplacedStartTagForHeadElement);break;default:In(e,t)}}function Pn(e,t){switch(t.tagID){case B.HEAD:e.openElements.pop(),e.insertionMode=Y.AFTER_HEAD;break;case B.BODY:case B.BR:case B.HTML:In(e,t);break;case B.TEMPLATE:Fn(e,t);break;default:e._err(t,E.endTagWithoutMatchingOpenElement)}}function Fn(e,t){e.openElements.tmplCount>0?(e.openElements.generateImpliedEndTagsThoroughly(),e.openElements.currentTagId!==B.TEMPLATE&&e._err(t,E.closingOfElementWithOpenChildElements),e.openElements.popUntilTagNamePopped(B.TEMPLATE),e.activeFormattingElements.clearToLastMarker(),e.tmplInsertionModeStack.pop(),e._resetInsertionMode()):e._err(t,E.endTagWithoutMatchingOpenElement)}function In(e,t){e.openElements.pop(),e.insertionMode=Y.AFTER_HEAD,e._processToken(t)}function Ln(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.BASEFONT:case B.BGSOUND:case B.HEAD:case B.LINK:case B.META:case B.NOFRAMES:case B.STYLE:X(e,t);break;case B.NOSCRIPT:e._err(t,E.nestedNoscriptInHead);break;default:zn(e,t)}}function Rn(e,t){switch(t.tagID){case B.NOSCRIPT:e.openElements.pop(),e.insertionMode=Y.IN_HEAD;break;case B.BR:zn(e,t);break;default:e._err(t,E.endTagWithoutMatchingOpenElement)}}function zn(e,t){let n=t.type===O.EOF?E.openElementsLeftAfterEof:E.disallowedContentInNoscriptInHead;e._err(t,n),e.openElements.pop(),e.insertionMode=Y.IN_HEAD,e._processToken(t)}function Bn(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.BODY:e._insertElement(t,L.HTML),e.framesetOk=!1,e.insertionMode=Y.IN_BODY;break;case B.FRAMESET:e._insertElement(t,L.HTML),e.insertionMode=Y.IN_FRAMESET;break;case B.BASE:case B.BASEFONT:case B.BGSOUND:case B.LINK:case B.META:case B.NOFRAMES:case B.SCRIPT:case B.STYLE:case B.TEMPLATE:case B.TITLE:e._err(t,E.abandonedHeadElementChild),e.openElements.push(e.headElement,B.HEAD),X(e,t),e.openElements.remove(e.headElement);break;case B.HEAD:e._err(t,E.misplacedStartTagForHeadElement);break;default:Hn(e,t)}}function Vn(e,t){switch(t.tagID){case B.BODY:case B.HTML:case B.BR:Hn(e,t);break;case B.TEMPLATE:Fn(e,t);break;default:e._err(t,E.endTagWithoutMatchingOpenElement)}}function Hn(e,t){e._insertFakeElement(z.BODY,B.BODY),e.insertionMode=Y.IN_BODY,Un(e,t)}function Un(e,t){switch(t.type){case O.CHARACTER:Gn(e,t);break;case O.WHITESPACE_CHARACTER:Wn(e,t);break;case O.COMMENT:Sn(e,t);break;case O.START_TAG:Z(e,t);break;case O.END_TAG:Fr(e,t);break;case O.EOF:Ir(e,t)}}function Wn(e,t){e._reconstructActiveFormattingElements(),e._insertCharacters(t)}function Gn(e,t){e._reconstructActiveFormattingElements(),e._insertCharacters(t),e.framesetOk=!1}function Kn(e,t){e.openElements.tmplCount===0&&e.treeAdapter.adoptAttributes(e.openElements.items[0],t.attrs)}function qn(e,t){let n=e.openElements.tryPeekProperlyNestedBodyElement();n&&e.openElements.tmplCount===0&&(e.framesetOk=!1,e.treeAdapter.adoptAttributes(n,t.attrs))}function Jn(e,t){let n=e.openElements.tryPeekProperlyNestedBodyElement();e.framesetOk&&n&&(e.treeAdapter.detachNode(n),e.openElements.popAllUpToHtmlElement(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_FRAMESET)}function Yn(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML)}function Xn(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e.openElements.currentTagId!==void 0&&$e.has(e.openElements.currentTagId)&&e.openElements.pop(),e._insertElement(t,L.HTML)}function Zn(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML),e.skipNextNewLine=!0,e.framesetOk=!1}function Qn(e,t){let n=e.openElements.tmplCount>0;(!e.formElement||n)&&(e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML),n||(e.formElement=e.openElements.current))}function $n(e,t){e.framesetOk=!1;let n=t.tagID===B.LI?e.openElements.indexOfTopmost(B.LI):Math.max(e.openElements.indexOfTopmost(B.DD),e.openElements.indexOfTopmost(B.DT));if(n!==-1&&!e.openElements.hasListItemBoundaryAbove(n)){let t=e.openElements.tagIDs[n];e.openElements.generateImpliedEndTagsWithExclusion(t),e.openElements.popUntilTagNamePopped(t)}e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML)}function er(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML),e.tokenizer.state=U.PLAINTEXT}function tr(e,t){e.openElements.hasInScope(B.BUTTON)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(B.BUTTON)),e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML),e.framesetOk=!1}function nr(e,t){let n=e.activeFormattingElements.getElementEntryInScopeWithTagName(z.A);n&&(xn(e,t),e.openElements.remove(n.element),e.activeFormattingElements.removeEntry(n)),e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML),e.activeFormattingElements.pushElement(e.openElements.current,t)}function rr(e,t){e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML),e.activeFormattingElements.pushElement(e.openElements.current,t)}function ir(e,t){e._reconstructActiveFormattingElements(),e.openElements.hasInScope(B.NOBR)&&(xn(e,t),e._reconstructActiveFormattingElements()),e._insertElement(t,L.HTML),e.activeFormattingElements.pushElement(e.openElements.current,t)}function ar(e,t){e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML),e.activeFormattingElements.insertMarker(),e.framesetOk=!1}function or(e,t){e.treeAdapter.getDocumentMode(e.document)!==R.QUIRKS&&e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML),e.framesetOk=!1,e.insertionMode=Y.IN_TABLE}function sr(e,t){e._reconstructActiveFormattingElements(),e._appendElement(t,L.HTML),e.framesetOk=!1,t.ackSelfClosing=!0}function cr(e){let t=k(e,Ye.TYPE);return t!=null&&t.toLowerCase()===sn}function lr(e,t){e._reconstructActiveFormattingElements(),e._appendElement(t,L.HTML),cr(t)||(e.framesetOk=!1),t.ackSelfClosing=!0}function ur(e,t){e._appendElement(t,L.HTML),t.ackSelfClosing=!0}function dr(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._appendElement(t,L.HTML),e.framesetOk=!1,t.ackSelfClosing=!0}function fr(e,t){t.tagName=z.IMG,t.tagID=B.IMG,sr(e,t)}function pr(e,t){e._insertElement(t,L.HTML),e.skipNextNewLine=!0,e.tokenizer.state=U.RCDATA,e.originalInsertionMode=e.insertionMode,e.framesetOk=!1,e.insertionMode=Y.TEXT}function mr(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._reconstructActiveFormattingElements(),e.framesetOk=!1,e._switchToTextParsing(t,U.RAWTEXT)}function hr(e,t){e.framesetOk=!1,e._switchToTextParsing(t,U.RAWTEXT)}function gr(e,t){e._switchToTextParsing(t,U.RAWTEXT)}function _r(e,t){e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML),e.framesetOk=!1,e.insertionMode=e.insertionMode===Y.IN_TABLE||e.insertionMode===Y.IN_CAPTION||e.insertionMode===Y.IN_TABLE_BODY||e.insertionMode===Y.IN_ROW||e.insertionMode===Y.IN_CELL?Y.IN_SELECT_IN_TABLE:Y.IN_SELECT}function vr(e,t){e.openElements.currentTagId===B.OPTION&&e.openElements.pop(),e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML)}function yr(e,t){e.openElements.hasInScope(B.RUBY)&&e.openElements.generateImpliedEndTags(),e._insertElement(t,L.HTML)}function br(e,t){e.openElements.hasInScope(B.RUBY)&&e.openElements.generateImpliedEndTagsWithExclusion(B.RTC),e._insertElement(t,L.HTML)}function xr(e,t){e._reconstructActiveFormattingElements(),Qt(t),en(t),t.selfClosing?e._appendElement(t,L.MATHML):e._insertElement(t,L.MATHML),t.ackSelfClosing=!0}function Sr(e,t){e._reconstructActiveFormattingElements(),$t(t),en(t),t.selfClosing?e._appendElement(t,L.SVG):e._insertElement(t,L.SVG),t.ackSelfClosing=!0}function Cr(e,t){e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML)}function Z(e,t){switch(t.tagID){case B.I:case B.S:case B.B:case B.U:case B.EM:case B.TT:case B.BIG:case B.CODE:case B.FONT:case B.SMALL:case B.STRIKE:case B.STRONG:rr(e,t);break;case B.A:nr(e,t);break;case B.H1:case B.H2:case B.H3:case B.H4:case B.H5:case B.H6:Xn(e,t);break;case B.P:case B.DL:case B.OL:case B.UL:case B.DIV:case B.DIR:case B.NAV:case B.MAIN:case B.MENU:case B.ASIDE:case B.CENTER:case B.FIGURE:case B.FOOTER:case B.HEADER:case B.HGROUP:case B.DIALOG:case B.DETAILS:case B.ADDRESS:case B.ARTICLE:case B.SEARCH:case B.SECTION:case B.SUMMARY:case B.FIELDSET:case B.BLOCKQUOTE:case B.FIGCAPTION:Yn(e,t);break;case B.LI:case B.DD:case B.DT:$n(e,t);break;case B.BR:case B.IMG:case B.WBR:case B.AREA:case B.EMBED:case B.KEYGEN:sr(e,t);break;case B.HR:dr(e,t);break;case B.RB:case B.RTC:yr(e,t);break;case B.RT:case B.RP:br(e,t);break;case B.PRE:case B.LISTING:Zn(e,t);break;case B.XMP:mr(e,t);break;case B.SVG:Sr(e,t);break;case B.HTML:Kn(e,t);break;case B.BASE:case B.LINK:case B.META:case B.STYLE:case B.TITLE:case B.SCRIPT:case B.BGSOUND:case B.BASEFONT:case B.TEMPLATE:X(e,t);break;case B.BODY:qn(e,t);break;case B.FORM:Qn(e,t);break;case B.NOBR:ir(e,t);break;case B.MATH:xr(e,t);break;case B.TABLE:or(e,t);break;case B.INPUT:lr(e,t);break;case B.PARAM:case B.TRACK:case B.SOURCE:ur(e,t);break;case B.IMAGE:fr(e,t);break;case B.BUTTON:tr(e,t);break;case B.APPLET:case B.OBJECT:case B.MARQUEE:ar(e,t);break;case B.IFRAME:hr(e,t);break;case B.SELECT:_r(e,t);break;case B.OPTION:case B.OPTGROUP:vr(e,t);break;case B.NOEMBED:case B.NOFRAMES:gr(e,t);break;case B.FRAMESET:Jn(e,t);break;case B.TEXTAREA:pr(e,t);break;case B.NOSCRIPT:e.options.scriptingEnabled?gr(e,t):Cr(e,t);break;case B.PLAINTEXT:er(e,t);break;case B.COL:case B.TH:case B.TD:case B.TR:case B.HEAD:case B.FRAME:case B.TBODY:case B.TFOOT:case B.THEAD:case B.CAPTION:case B.COLGROUP:break;default:Cr(e,t)}}function wr(e,t){if(e.openElements.hasInScope(B.BODY)&&(e.insertionMode=Y.AFTER_BODY,e.options.sourceCodeLocationInfo)){let n=e.openElements.tryPeekProperlyNestedBodyElement();n&&e._setEndLocation(n,t)}}function Tr(e,t){e.openElements.hasInScope(B.BODY)&&(e.insertionMode=Y.AFTER_BODY,bi(e,t))}function Er(e,t){let n=t.tagID;e.openElements.hasInScope(n)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(n))}function Dr(e){let t=e.openElements.tmplCount>0,{formElement:n}=e;t||(e.formElement=null),(n||t)&&e.openElements.hasInScope(B.FORM)&&(e.openElements.generateImpliedEndTags(),t?e.openElements.popUntilTagNamePopped(B.FORM):n&&e.openElements.remove(n))}function Or(e){e.openElements.hasInButtonScope(B.P)||e._insertFakeElement(z.P,B.P),e._closePElement()}function kr(e){e.openElements.hasInListItemScope(B.LI)&&(e.openElements.generateImpliedEndTagsWithExclusion(B.LI),e.openElements.popUntilTagNamePopped(B.LI))}function Ar(e,t){let n=t.tagID;e.openElements.hasInScope(n)&&(e.openElements.generateImpliedEndTagsWithExclusion(n),e.openElements.popUntilTagNamePopped(n))}function jr(e){e.openElements.hasNumberedHeaderInScope()&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilNumberedHeaderPopped())}function Mr(e,t){let n=t.tagID;e.openElements.hasInScope(n)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(n),e.activeFormattingElements.clearToLastMarker())}function Nr(e){e._reconstructActiveFormattingElements(),e._insertFakeElement(z.BR,B.BR),e.openElements.pop(),e.framesetOk=!1}function Pr(e,t){let n=t.tagID,r=n===B.UNKNOWN?e.openElements.indexOfTopmostByName(L.HTML,t.tagName):e.openElements.indexOfTopmost(n);r>0&&!e.openElements.hasSpecialElementAbove(r)&&(e.openElements.generateImpliedEndTagsWithExclusion(n),e.openElements.stackTop>=r&&e.openElements.shortenToLength(r))}function Fr(e,t){switch(t.tagID){case B.A:case B.B:case B.I:case B.S:case B.U:case B.EM:case B.TT:case B.BIG:case B.CODE:case B.FONT:case B.NOBR:case B.SMALL:case B.STRIKE:case B.STRONG:xn(e,t);break;case B.P:Or(e);break;case B.DL:case B.UL:case B.OL:case B.DIR:case B.DIV:case B.NAV:case B.PRE:case B.MAIN:case B.MENU:case B.ASIDE:case B.BUTTON:case B.CENTER:case B.FIGURE:case B.FOOTER:case B.HEADER:case B.HGROUP:case B.DIALOG:case B.ADDRESS:case B.ARTICLE:case B.DETAILS:case B.SEARCH:case B.SECTION:case B.SUMMARY:case B.LISTING:case B.FIELDSET:case B.BLOCKQUOTE:case B.FIGCAPTION:Er(e,t);break;case B.LI:kr(e);break;case B.DD:case B.DT:Ar(e,t);break;case B.H1:case B.H2:case B.H3:case B.H4:case B.H5:case B.H6:jr(e);break;case B.BR:Nr(e);break;case B.BODY:wr(e,t);break;case B.HTML:Tr(e,t);break;case B.FORM:Dr(e);break;case B.APPLET:case B.OBJECT:case B.MARQUEE:Mr(e,t);break;case B.TEMPLATE:Fn(e,t);break;default:Pr(e,t)}}function Ir(e,t){e.tmplInsertionModeStack.length>0?vi(e,t):Tn(e,t)}function Lr(e,t){var n;t.tagID===B.SCRIPT&&((n=e.scriptHandler)==null||n.call(e,e.openElements.current)),e.openElements.pop(),e.insertionMode=e.originalInsertionMode}function Rr(e,t){e._err(t,E.eofInElementThatCanContainOnlyText),e.openElements.pop(),e.insertionMode=e.originalInsertionMode,e.onEof(t)}function zr(e,t){if(e.openElements.currentTagId!==void 0&&fn.has(e.openElements.currentTagId))switch(e.pendingCharacterTokens.length=0,e.hasNonWhitespacePendingCharacterToken=!1,e.originalInsertionMode=e.insertionMode,e.insertionMode=Y.IN_TABLE_TEXT,t.type){case O.CHARACTER:Qr(e,t);break;case O.WHITESPACE_CHARACTER:Zr(e,t)}else Xr(e,t)}function Br(e,t){e.openElements.clearBackToTableContext(),e.activeFormattingElements.insertMarker(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_CAPTION}function Vr(e,t){e.openElements.clearBackToTableContext(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_COLUMN_GROUP}function Hr(e,t){e.openElements.clearBackToTableContext(),e._insertFakeElement(z.COLGROUP,B.COLGROUP),e.insertionMode=Y.IN_COLUMN_GROUP,ri(e,t)}function Ur(e,t){e.openElements.clearBackToTableContext(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_TABLE_BODY}function Wr(e,t){e.openElements.clearBackToTableContext(),e._insertFakeElement(z.TBODY,B.TBODY),e.insertionMode=Y.IN_TABLE_BODY,oi(e,t)}function Gr(e,t){e.openElements.hasInTableScope(B.TABLE)&&(e.openElements.popUntilTagNamePopped(B.TABLE),e._resetInsertionMode(),e._processStartTag(t))}function Kr(e,t){cr(t)?e._appendElement(t,L.HTML):Xr(e,t),t.ackSelfClosing=!0}function qr(e,t){!e.formElement&&e.openElements.tmplCount===0&&(e._insertElement(t,L.HTML),e.formElement=e.openElements.current,e.openElements.pop())}function Jr(e,t){switch(t.tagID){case B.TD:case B.TH:case B.TR:Wr(e,t);break;case B.STYLE:case B.SCRIPT:case B.TEMPLATE:X(e,t);break;case B.COL:Hr(e,t);break;case B.FORM:qr(e,t);break;case B.TABLE:Gr(e,t);break;case B.TBODY:case B.TFOOT:case B.THEAD:Ur(e,t);break;case B.INPUT:Kr(e,t);break;case B.CAPTION:Br(e,t);break;case B.COLGROUP:Vr(e,t);break;default:Xr(e,t)}}function Yr(e,t){switch(t.tagID){case B.TABLE:e.openElements.hasInTableScope(B.TABLE)&&(e.openElements.popUntilTagNamePopped(B.TABLE),e._resetInsertionMode());break;case B.TEMPLATE:Fn(e,t);break;case B.BODY:case B.CAPTION:case B.COL:case B.COLGROUP:case B.HTML:case B.TBODY:case B.TD:case B.TFOOT:case B.TH:case B.THEAD:case B.TR:break;default:Xr(e,t)}}function Xr(e,t){let n=e.fosterParentingEnabled;e.fosterParentingEnabled=!0,Un(e,t),e.fosterParentingEnabled=n}function Zr(e,t){e.pendingCharacterTokens.push(t)}function Qr(e,t){e.pendingCharacterTokens.push(t),e.hasNonWhitespacePendingCharacterToken=!0}function $r(e,t){let n=0;if(e.hasNonWhitespacePendingCharacterToken)for(;n<e.pendingCharacterTokens.length;n++)Xr(e,e.pendingCharacterTokens[n]);else for(;n<e.pendingCharacterTokens.length;n++)e._insertCharacters(e.pendingCharacterTokens[n]);e.insertionMode=e.originalInsertionMode,e._processToken(t)}var ei=new Set([B.CAPTION,B.COL,B.COLGROUP,B.TBODY,B.TD,B.TFOOT,B.TH,B.THEAD,B.TR]);function ti(e,t){let n=t.tagID;ei.has(n)?e.openElements.hasInTableScope(B.CAPTION)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(B.CAPTION),e.activeFormattingElements.clearToLastMarker(),e.insertionMode=Y.IN_TABLE,Jr(e,t)):Z(e,t)}function ni(e,t){let n=t.tagID;switch(n){case B.CAPTION:case B.TABLE:e.openElements.hasInTableScope(B.CAPTION)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(B.CAPTION),e.activeFormattingElements.clearToLastMarker(),e.insertionMode=Y.IN_TABLE,n===B.TABLE&&Yr(e,t));break;case B.BODY:case B.COL:case B.COLGROUP:case B.HTML:case B.TBODY:case B.TD:case B.TFOOT:case B.TH:case B.THEAD:case B.TR:break;default:Fr(e,t)}}function ri(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.COL:e._appendElement(t,L.HTML),t.ackSelfClosing=!0;break;case B.TEMPLATE:X(e,t);break;default:ai(e,t)}}function ii(e,t){switch(t.tagID){case B.COLGROUP:e.openElements.currentTagId===B.COLGROUP&&(e.openElements.pop(),e.insertionMode=Y.IN_TABLE);break;case B.TEMPLATE:Fn(e,t);break;case B.COL:break;default:ai(e,t)}}function ai(e,t){e.openElements.currentTagId===B.COLGROUP&&(e.openElements.pop(),e.insertionMode=Y.IN_TABLE,e._processToken(t))}function oi(e,t){switch(t.tagID){case B.TR:e.openElements.clearBackToTableBodyContext(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_ROW;break;case B.TH:case B.TD:e.openElements.clearBackToTableBodyContext(),e._insertFakeElement(z.TR,B.TR),e.insertionMode=Y.IN_ROW,ci(e,t);break;case B.CAPTION:case B.COL:case B.COLGROUP:case B.TBODY:case B.TFOOT:case B.THEAD:e.openElements.hasTableBodyContextInTableScope()&&(e.openElements.clearBackToTableBodyContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE,Jr(e,t));break;default:Jr(e,t)}}function si(e,t){let n=t.tagID;switch(t.tagID){case B.TBODY:case B.TFOOT:case B.THEAD:e.openElements.hasInTableScope(n)&&(e.openElements.clearBackToTableBodyContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE);break;case B.TABLE:e.openElements.hasTableBodyContextInTableScope()&&(e.openElements.clearBackToTableBodyContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE,Yr(e,t));break;case B.BODY:case B.CAPTION:case B.COL:case B.COLGROUP:case B.HTML:case B.TD:case B.TH:case B.TR:break;default:Yr(e,t)}}function ci(e,t){switch(t.tagID){case B.TH:case B.TD:e.openElements.clearBackToTableRowContext(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_CELL,e.activeFormattingElements.insertMarker();break;case B.CAPTION:case B.COL:case B.COLGROUP:case B.TBODY:case B.TFOOT:case B.THEAD:case B.TR:e.openElements.hasInTableScope(B.TR)&&(e.openElements.clearBackToTableRowContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE_BODY,oi(e,t));break;default:Jr(e,t)}}function li(e,t){switch(t.tagID){case B.TR:e.openElements.hasInTableScope(B.TR)&&(e.openElements.clearBackToTableRowContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE_BODY);break;case B.TABLE:e.openElements.hasInTableScope(B.TR)&&(e.openElements.clearBackToTableRowContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE_BODY,si(e,t));break;case B.TBODY:case B.TFOOT:case B.THEAD:(e.openElements.hasInTableScope(t.tagID)||e.openElements.hasInTableScope(B.TR))&&(e.openElements.clearBackToTableRowContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE_BODY,si(e,t));break;case B.BODY:case B.CAPTION:case B.COL:case B.COLGROUP:case B.HTML:case B.TD:case B.TH:break;default:Yr(e,t)}}function ui(e,t){let n=t.tagID;ei.has(n)?(e.openElements.hasInTableScope(B.TD)||e.openElements.hasInTableScope(B.TH))&&(e._closeTableCell(),ci(e,t)):Z(e,t)}function di(e,t){let n=t.tagID;switch(n){case B.TD:case B.TH:e.openElements.hasInTableScope(n)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(n),e.activeFormattingElements.clearToLastMarker(),e.insertionMode=Y.IN_ROW);break;case B.TABLE:case B.TBODY:case B.TFOOT:case B.THEAD:case B.TR:e.openElements.hasInTableScope(n)&&(e._closeTableCell(),li(e,t));break;case B.BODY:case B.CAPTION:case B.COL:case B.COLGROUP:case B.HTML:break;default:Fr(e,t)}}function fi(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.OPTION:e.openElements.currentTagId===B.OPTION&&e.openElements.pop(),e._insertElement(t,L.HTML);break;case B.OPTGROUP:e.openElements.currentTagId===B.OPTION&&e.openElements.pop(),e.openElements.currentTagId===B.OPTGROUP&&e.openElements.pop(),e._insertElement(t,L.HTML);break;case B.HR:e.openElements.currentTagId===B.OPTION&&e.openElements.pop(),e.openElements.currentTagId===B.OPTGROUP&&e.openElements.pop(),e._appendElement(t,L.HTML),t.ackSelfClosing=!0;break;case B.INPUT:case B.KEYGEN:case B.TEXTAREA:case B.SELECT:e.openElements.hasInSelectScope(B.SELECT)&&(e.openElements.popUntilTagNamePopped(B.SELECT),e._resetInsertionMode(),t.tagID!==B.SELECT&&e._processStartTag(t));break;case B.SCRIPT:case B.TEMPLATE:X(e,t)}}function pi(e,t){switch(t.tagID){case B.OPTGROUP:e.openElements.stackTop>0&&e.openElements.currentTagId===B.OPTION&&e.openElements.tagIDs[e.openElements.slotBelow(e.openElements.stackTop)]===B.OPTGROUP&&e.openElements.pop(),e.openElements.currentTagId===B.OPTGROUP&&e.openElements.pop();break;case B.OPTION:e.openElements.currentTagId===B.OPTION&&e.openElements.pop();break;case B.SELECT:e.openElements.hasInSelectScope(B.SELECT)&&(e.openElements.popUntilTagNamePopped(B.SELECT),e._resetInsertionMode());break;case B.TEMPLATE:Fn(e,t)}}function mi(e,t){let n=t.tagID;n===B.CAPTION||n===B.TABLE||n===B.TBODY||n===B.TFOOT||n===B.THEAD||n===B.TR||n===B.TD||n===B.TH?(e.openElements.popUntilTagNamePopped(B.SELECT),e._resetInsertionMode(),e._processStartTag(t)):fi(e,t)}function hi(e,t){let n=t.tagID;n===B.CAPTION||n===B.TABLE||n===B.TBODY||n===B.TFOOT||n===B.THEAD||n===B.TR||n===B.TD||n===B.TH?e.openElements.hasInTableScope(n)&&(e.openElements.popUntilTagNamePopped(B.SELECT),e._resetInsertionMode(),e.onEndTag(t)):pi(e,t)}function gi(e,t){switch(t.tagID){case B.BASE:case B.BASEFONT:case B.BGSOUND:case B.LINK:case B.META:case B.NOFRAMES:case B.SCRIPT:case B.STYLE:case B.TEMPLATE:case B.TITLE:X(e,t);break;case B.CAPTION:case B.COLGROUP:case B.TBODY:case B.TFOOT:case B.THEAD:e.tmplInsertionModeStack[e.tmplInsertionModeStack.length-1]=Y.IN_TABLE,e.insertionMode=Y.IN_TABLE,Jr(e,t);break;case B.COL:e.tmplInsertionModeStack[e.tmplInsertionModeStack.length-1]=Y.IN_COLUMN_GROUP,e.insertionMode=Y.IN_COLUMN_GROUP,ri(e,t);break;case B.TR:e.tmplInsertionModeStack[e.tmplInsertionModeStack.length-1]=Y.IN_TABLE_BODY,e.insertionMode=Y.IN_TABLE_BODY,oi(e,t);break;case B.TD:case B.TH:e.tmplInsertionModeStack[e.tmplInsertionModeStack.length-1]=Y.IN_ROW,e.insertionMode=Y.IN_ROW,ci(e,t);break;default:e.tmplInsertionModeStack[e.tmplInsertionModeStack.length-1]=Y.IN_BODY,e.insertionMode=Y.IN_BODY,Z(e,t)}}function _i(e,t){t.tagID===B.TEMPLATE&&Fn(e,t)}function vi(e,t){if(e.openElements.tmplCount>0){do e.openElements.popUntilTagNamePopped(B.TEMPLATE),e.activeFormattingElements.clearToLastMarker(),e.tmplInsertionModeStack.pop();while(e.openElements.tmplCount>0);e._resetInsertionMode(),e.onEof(t)}else Tn(e,t)}function yi(e,t){t.tagID===B.HTML?Z(e,t):xi(e,t)}function bi(e,t){if(t.tagID===B.HTML){if(e.fragmentContext||(e.insertionMode=Y.AFTER_AFTER_BODY),e.options.sourceCodeLocationInfo&&e.openElements.tagIDs[0]===B.HTML){e._setEndLocation(e.openElements.items[0],t);let n=e.openElements.items[1];n&&!e.treeAdapter.getNodeSourceCodeLocation(n)?.endTag&&e._setEndLocation(n,t)}}else xi(e,t)}function xi(e,t){e.insertionMode=Y.IN_BODY,Un(e,t)}function Si(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.FRAMESET:e._insertElement(t,L.HTML);break;case B.FRAME:e._appendElement(t,L.HTML),t.ackSelfClosing=!0;break;case B.NOFRAMES:X(e,t)}}function Ci(e,t){t.tagID===B.FRAMESET&&!e.openElements.isRootHtmlElementCurrent()&&(e.openElements.pop(),!e.fragmentContext&&e.openElements.currentTagId!==B.FRAMESET&&(e.insertionMode=Y.AFTER_FRAMESET))}function wi(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.NOFRAMES:X(e,t)}}function Ti(e,t){t.tagID===B.HTML&&(e.insertionMode=Y.AFTER_AFTER_FRAMESET)}function Ei(e,t){t.tagID===B.HTML?Z(e,t):Di(e,t)}function Di(e,t){e.insertionMode=Y.IN_BODY,Un(e,t)}function Oi(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.NOFRAMES:X(e,t)}}function ki(e,t){t.chars=`�`,e._insertCharacters(t)}function Ai(e,t){e._insertCharacters(t),e.framesetOk=!1}function ji(e){for(;e.treeAdapter.getNamespaceURI(e.openElements.current)!==L.HTML&&e.openElements.currentTagId!==void 0&&!e._isIntegrationPoint(e.openElements.currentTagId,e.openElements.current);)e.openElements.pop()}function Mi(e,t){if(Zt(t))ji(e),e._startTagOutsideForeignContent(t);else{let n=e._getAdjustedCurrentElement(),r=e.treeAdapter.getNamespaceURI(n);r===L.MATHML?Qt(t):r===L.SVG&&(tn(t),$t(t)),en(t),t.selfClosing?e._appendElement(t,r):e._insertElement(t,r),t.ackSelfClosing=!0}}function Ni(e,t){if(t.tagID===B.P||t.tagID===B.BR){ji(e),e._endTagOutsideForeignContent(t);return}if(e.openElements.stackTop===0)return;let{tagName:n}=t,r=Yt.get(n),i=e.fragmentContext?e.treeAdapter.getNamespaceURI(e.fragmentContext):L.HTML,a=Math.max(e.openElements.indexOfTopmostByName(L.SVG,n),e.openElements.indexOfTopmostByName(L.MATHML,n),r===void 0?-1:e.openElements.indexOfTopmostByName(L.SVG,r),i===L.HTML||i===L.SVG||i===L.MATHML?-1:e.openElements.indexOfTopmostByName(i,n));a>e.openElements.indexOfTopmostHtmlElement()?(t.tagName=e.treeAdapter.getTagName(e.openElements.items[a]),e.openElements.shortenToLength(a)):e._endTagOutsideForeignContent(t)}z.AREA,z.BASE,z.BASEFONT,z.BGSOUND,z.BR,z.COL,z.EMBED,z.FRAME,z.HR,z.IMG,z.INPUT,z.KEYGEN,z.LINK,z.META,z.PARAM,z.SOURCE,z.TRACK,z.WBR;function Pi(e,t){return mn.parse(e,t)}var Fi=`data-rh-loc`,Ii=new Set([`script`,`style`,`textarea`,`title`,`xmp`,`iframe`,`noembed`,`noframes`,`noscript`,`plaintext`]),Li=`http://www.w3.org/1999/xhtml`;function Ri(e){return Pi(e.startsWith(`﻿`)?` `+e.slice(1):e,{sourceCodeLocationInfo:!0})}var zi=e=>(e.tagName===`template`&&e.content?e.content.childNodes:e.childNodes)||[];function Bi(e,t=Ri(e)){let n=new Map,r=[],i=[],a=[[t,null,0]];for(;a.length;){let[e,t,o]=a.pop(),s=e.sourceCodeLocation,c=t;if(e.tagName&&s?.startTag&&n.has(s.startTag.startOffset)?i.push({loc:s.startTag.startOffset,node:e}):e.tagName&&s?.startTag&&(c={loc:s.startTag.startOffset,tag:e.tagName,node:e,start:s.startOffset,end:s.endOffset,tagEnd:s.startTag.endOffset,innerStart:s.startTag.endOffset,innerEnd:s.endTag?s.endTag.startOffset:null,parent:t?.loc??null,depth:o},n.set(c.loc,c),r.push(c)),e.tagName===`template`&&e.content)continue;let l=e.childNodes||[];for(let e=l.length-1;e>=0;e--)l[e].tagName&&a.push([l[e],c,o+1])}return{doc:t,byLoc:n,list:r,copies:i}}function Vi(e,t){let n=t.sourceCodeLocation.startTag,r=n.endOffset;return e[r-2]===`/`&&!Object.values(n.attrs||{}).some(e=>e.endOffset===r-1)?r-2:r-1}function Hi(e,t){return/[ \t\n\f\r]/.test(e[t-1])?``:` `}function Ui(e,t,n=0){let r=t.node.sourceCodeLocation.startTag.attrs?.[Fi],i=Fi+`="`+t.loc+`"`;if(r)return[r.startOffset-n,i,r.endOffset-n];let a=Vi(e,t.node);return[a-n,Hi(e,a)+i]}function Wi(e,{inject:t=``,index:n=Bi(e),root:r=``,noRefresh:i=!1}={}){let a=[];for(let t of n.list)Ii.has(t.tag)&&t.tag!==`iframe`&&t.tag!==`textarea`||a.push(Ui(e,t));if(r)for(let t of oa(e,n.doc))a.push([t,r]);if(i)for(let t of Gi(e,n))a.push([t,`x-rh-`]);return t&&a.push([sa(e,n),t]),ca(e,a)}function Gi(e,t){let n=[];for(let r of t.list){if(r.tag!==`meta`||r.node.namespaceURI!==Li||(r.node.attrs.find(e=>e.name===`http-equiv`)?.value)?.trim().toLowerCase()!==`refresh`)continue;let t=na(e,r.node.sourceCodeLocation.startTag.attrs[`http-equiv`]);t&&n.push(t[0])}return n}var Ki={a:[`href`],area:[`href`],base:[`href`],link:[`href`,`imagesrcset`],script:[`src`],img:[`src`,`srcset`],source:[`src`,`srcset`],iframe:[`src`],frame:[`src`],embed:[`src`],track:[`src`],audio:[`src`],video:[`src`,`poster`],input:[`src`],object:[`data`],body:[`background`],table:[`background`],td:[`background`],th:[`background`]},qi=[`href`,`xlink:href`],Ji=e=>/^[\x00-\x20]*\/(?![/\\])/.test(e.replace(/[\t\n\r]/g,``)),Yi=String.raw`"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'`,Xi=String.raw`\/\*[\s\S]*?(?:\*\/|$)`,Zi=String.raw`[\t\n\f\r ]`,Qi=String.raw`(?<![\w\u0080-\uFFFF@#\\-])`,$i=new RegExp([String.raw`${Qi}url\(${Zi}*(?<url>${Yi}|(?:\\[\s\S]|[^()\t\n\f\r "'\\])+)${Zi}*\)`,`${Qi}@import(?:${Zi}|${Xi})*(?<import>${Yi})`,Yi,Xi].join(`|`),`dgi`);function ea(e,t=0){let n=[];for(let r of e.matchAll($i)){let e=r.groups.url??r.groups.import;if(!e)continue;let i=e[0]===`"`||e[0]===`'`?e.slice(1,-1):e;if(i.includes(`\\`)||!Ji(i))continue;let[a]=r.indices.groups.url??r.indices.groups.import;n.push(t+a+e.indexOf(`/`))}return n}function ta(e,t){return ca(e,ea(e).map(e=>[e,t]))}function na(e,t){let n=e.slice(t.startOffset,t.endOffset),r=n.indexOf(`=`);if(r<0)return null;let i=r+1;for(;i<n.length&&/[\t\n\f\r ]/.test(n[i]);)i++;let a=n.length;return(n[i]===`"`||n[i]===`'`)&&n.length-1>i&&n[n.length-1]===n[i]&&(i++,a--),[t.startOffset+i,t.startOffset+a]}function ra(e,t,n){if(!e.includes(`&`))return n(e).map(e=>t+e);let r=``,i=0,a=``,o=[],s=new b(u,e=>{a+=String.fromCodePoint(e)});for(let t=e.indexOf(`&`);t>=0;t=e.indexOf(`&`,t+1)){s.startEntity(y.Attribute),a=``;let n=s.write(e,t+1);n<0&&(n=s.end()),n!==0&&(r+=e.slice(i,t)+a,i=t+n,o.push([r.length,i-r.length]),t=i-1)}r+=e.slice(i);let c=0,l=[];for(let i of n(r)){for(;c<o.length&&o[c][0]<=i;)c++;let n=i+(o[c-1]?.[1]??0);e[n]===`/`&&l.push(t+n)}return l}function ia(e,t,n){if(!Ji(x(e.slice(t,n))))return null;let r=t;for(;r<n&&/[\t\n\f\r ]/.test(e[r]);)r++;return e[r]===`/`?r:null}function aa(e){let t=[],n=e.length,r=0;for(;r<n;){for(;r<n&&/[\t\n\f\r ,]/.test(e[r]);)r++;let i=r;for(;r<n&&!/[\t\n\f\r ]/.test(e[r]);)r++;if(r===i)break;if(e[i]===`/`&&Ji(e.slice(i,r))&&t.push(i),e[r-1]!==`,`)for(let t=0;r<n&&(e[r]!==`,`||t);r++)e[r]===`(`?t++:e[r]===`)`&&(t=Math.max(0,t-1))}return t}function oa(e,t,n=0,r=e.length){let i=[],a=new Set,o=[t];for(;o.length;){let t=o.pop(),s=zi(t);for(let e=s.length-1;e>=0;e--)s[e].tagName&&o.push(s[e]);let c=t.sourceCodeLocation,l=c?.startTag;if(!t.tagName||!l||a.has(l.startOffset)||l.startOffset<n||l.endOffset>r)continue;a.add(l.startOffset);let u=t.namespaceURI===Li?Ki[t.tagName]||[]:t.namespaceURI===`http://www.w3.org/2000/svg`?qi:[];for(let[t,n]of Object.entries(l.attrs||{})){let r=(u.includes(t)||t===`style`)&&na(e,n);if(!r)continue;let a=t===`style`?ea:t===`srcset`||t===`imagesrcset`?aa:null;if(a){let[t,n]=r;for(let r of ra(e.slice(t,n),t,a))i.push(r)}else{let t=ia(e,r[0],r[1]);t!=null&&i.push(t)}}if(t.tagName===`style`){let t=c.endTag?c.endTag.startOffset:c.endOffset;t<=r&&i.push(...ea(e.slice(l.endOffset,t),l.endOffset))}}return i}function sa(e,t){let n=t.list.find(e=>e.tag===`head`);if(n)return n.tagEnd;let r=t.list.find(e=>e.tag===`html`);return r?r.tagEnd:t.doc.childNodes.find(e=>e.nodeName===`#documentType`)?.sourceCodeLocation?.endOffset??+!!e.startsWith(`﻿`)}function ca(e,t){t.sort((e,t)=>e[0]-t[0]);let n=``,r=0;for(let[i,a,o=i]of t)i<r||(n+=e.slice(r,i)+a,r=o);return n+e.slice(r)}var la=`// RightHTML preview runtime. Injected at the top of <head> of the page being
+`),this.runStart=t.pos+1;else{let n=t.pos-Number(e>65535);n!==this.runEnd&&(this._flushRun(``),this.runStart=n)}this.runEnd=t.pos+1}_extendRunWith(e,t){let{preprocessor:n}=this,r=n.codePointStart+1+t-e.length;r>=0&&n.html.startsWith(e,r)?r!==this.runEnd&&(this._flushRun(``),this.runStart=r):(this._flushRun(e),this.runStart=r+e.length),this.runEnd=r+e.length}prepareToken(e){this._emitCurrentCharacterToken(e.location),this.currentToken=null,e.location&&(e.location.endLine=this.preprocessor.line,e.location.endCol=this.preprocessor.col+1,e.location.endOffset=this.preprocessor.offset+1),this.currentLocation=this.getCurrentLocation(-1)}emitCurrentTagToken(){let e=this.currentToken;this.currentAttrNames=null,this.prepareToken(e),e.tagID=Ze(e.tagName),e.type===O.START_TAG?(this.lastStartTagName=e.tagName,this.handler.onStartTag(e)):(e.attrs.length>0&&this._err(E.endTagWithAttributes),e.selfClosing&&this._err(E.endTagWithTrailingSolidus),this.handler.onEndTag(e)),this.preprocessor.dropParsedChunk()}emitCurrentComment(e){this.prepareToken(e),this.handler.onComment(e),this.preprocessor.dropParsedChunk()}emitCurrentDoctype(e){this.prepareToken(e),this.handler.onDoctype(e),this.preprocessor.dropParsedChunk()}_emitCurrentCharacterToken(e){if(this._flushRun(``),this.currentCharacterToken){switch(e&&this.currentCharacterToken.location&&(this.currentCharacterToken.location.endLine=e.startLine,this.currentCharacterToken.location.endCol=e.startCol,this.currentCharacterToken.location.endOffset=e.startOffset),this.currentCharacterToken.type){case O.CHARACTER:this.handler.onCharacter(this.currentCharacterToken);break;case O.NULL_CHARACTER:this.handler.onNullCharacter(this.currentCharacterToken);break;case O.WHITESPACE_CHARACTER:this.handler.onWhitespaceCharacter(this.currentCharacterToken)}this.currentCharacterToken=null}}_emitEOFToken(){let e=this.getCurrentLocation(0);e&&(e.endLine=e.startLine,e.endCol=e.startCol,e.endOffset=e.startOffset),this._emitCurrentCharacterToken(this.currentToken?.location??e),this.handler.onEof({type:O.EOF,location:e}),this.active=!1}_ensureCharacterToken(e){if(this.currentCharacterToken){if(this.currentCharacterToken.type===e)return;this.currentLocation=this.getCurrentLocation(0),this._emitCurrentCharacterToken(this.currentLocation),this.preprocessor.dropParsedChunk()}this._createCharacterToken(e)}_emitCodePoint(e){let t=ot(e)?O.WHITESPACE_CHARACTER:e===S.NULL?O.NULL_CHARACTER:O.CHARACTER,n=this.currentCharacterToken;(n===null||n.type!==t)&&this._ensureCharacterToken(t),this._extendRun(e)}_emitChars(e,t=0){this.options.sourceCodeLocationInfo&&t!==0&&this.currentCharacterToken&&this.currentCharacterToken.type!==O.CHARACTER?(this.currentLocation=this.getCurrentLocation(e.length-1-t),this._emitCurrentCharacterToken(this.currentLocation),this._createCharacterToken(O.CHARACTER)):this._ensureCharacterToken(O.CHARACTER),this._extendRunWith(e,t)}_startCharacterReference(){this.returnState=this.state,this.state=H.CHARACTER_REFERENCE,this.entityStartPos=this.preprocessor.pos,this.entityDecoder.startEntity(this._isCharacterReferenceInAttribute()?I.Attribute:I.Legacy)}_isCharacterReferenceInAttribute(){return this.returnState===H.ATTRIBUTE_VALUE_DOUBLE_QUOTED||this.returnState===H.ATTRIBUTE_VALUE_SINGLE_QUOTED||this.returnState===H.ATTRIBUTE_VALUE_UNQUOTED}_flushCodePointConsumedAsCharacterReference(e){this._isCharacterReferenceInAttribute()?this._extendRun(e):this._emitCodePoint(e)}_callState(e){switch(this.state){case H.DATA:this._stateData(e);break;case H.RCDATA:this._stateRcdata(e);break;case H.RAWTEXT:this._stateRawtext(e);break;case H.SCRIPT_DATA:this._stateScriptData(e);break;case H.PLAINTEXT:this._statePlaintext(e);break;case H.TAG_OPEN:this._stateTagOpen(e);break;case H.END_TAG_OPEN:this._stateEndTagOpen(e);break;case H.TAG_NAME:this._stateTagName(e);break;case H.RCDATA_LESS_THAN_SIGN:this._stateRcdataLessThanSign(e);break;case H.RCDATA_END_TAG_OPEN:this._stateRcdataEndTagOpen(e);break;case H.RCDATA_END_TAG_NAME:this._stateRcdataEndTagName(e);break;case H.RAWTEXT_LESS_THAN_SIGN:this._stateRawtextLessThanSign(e);break;case H.RAWTEXT_END_TAG_OPEN:this._stateRawtextEndTagOpen(e);break;case H.RAWTEXT_END_TAG_NAME:this._stateRawtextEndTagName(e);break;case H.SCRIPT_DATA_LESS_THAN_SIGN:this._stateScriptDataLessThanSign(e);break;case H.SCRIPT_DATA_END_TAG_OPEN:this._stateScriptDataEndTagOpen(e);break;case H.SCRIPT_DATA_END_TAG_NAME:this._stateScriptDataEndTagName(e);break;case H.SCRIPT_DATA_ESCAPE_START:this._stateScriptDataEscapeStart(e);break;case H.SCRIPT_DATA_ESCAPE_START_DASH:this._stateScriptDataEscapeStartDash(e);break;case H.SCRIPT_DATA_ESCAPED:this._stateScriptDataEscaped(e);break;case H.SCRIPT_DATA_ESCAPED_DASH:this._stateScriptDataEscapedDash(e);break;case H.SCRIPT_DATA_ESCAPED_DASH_DASH:this._stateScriptDataEscapedDashDash(e);break;case H.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN:this._stateScriptDataEscapedLessThanSign(e);break;case H.SCRIPT_DATA_ESCAPED_END_TAG_OPEN:this._stateScriptDataEscapedEndTagOpen(e);break;case H.SCRIPT_DATA_ESCAPED_END_TAG_NAME:this._stateScriptDataEscapedEndTagName(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPE_START:this._stateScriptDataDoubleEscapeStart(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPED:this._stateScriptDataDoubleEscaped(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPED_DASH:this._stateScriptDataDoubleEscapedDash(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPED_DASH_DASH:this._stateScriptDataDoubleEscapedDashDash(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN:this._stateScriptDataDoubleEscapedLessThanSign(e);break;case H.SCRIPT_DATA_DOUBLE_ESCAPE_END:this._stateScriptDataDoubleEscapeEnd(e);break;case H.BEFORE_ATTRIBUTE_NAME:this._stateBeforeAttributeName(e);break;case H.ATTRIBUTE_NAME:this._stateAttributeName(e);break;case H.AFTER_ATTRIBUTE_NAME:this._stateAfterAttributeName(e);break;case H.BEFORE_ATTRIBUTE_VALUE:this._stateBeforeAttributeValue(e);break;case H.ATTRIBUTE_VALUE_DOUBLE_QUOTED:this._stateAttributeValueDoubleQuoted(e);break;case H.ATTRIBUTE_VALUE_SINGLE_QUOTED:this._stateAttributeValueSingleQuoted(e);break;case H.ATTRIBUTE_VALUE_UNQUOTED:this._stateAttributeValueUnquoted(e);break;case H.AFTER_ATTRIBUTE_VALUE_QUOTED:this._stateAfterAttributeValueQuoted(e);break;case H.SELF_CLOSING_START_TAG:this._stateSelfClosingStartTag(e);break;case H.BOGUS_COMMENT:this._stateBogusComment(e);break;case H.MARKUP_DECLARATION_OPEN:this._stateMarkupDeclarationOpen(e);break;case H.COMMENT_START:this._stateCommentStart(e);break;case H.COMMENT_START_DASH:this._stateCommentStartDash(e);break;case H.COMMENT:this._stateComment(e);break;case H.COMMENT_LESS_THAN_SIGN:this._stateCommentLessThanSign(e);break;case H.COMMENT_LESS_THAN_SIGN_BANG:this._stateCommentLessThanSignBang(e);break;case H.COMMENT_LESS_THAN_SIGN_BANG_DASH:this._stateCommentLessThanSignBangDash(e);break;case H.COMMENT_LESS_THAN_SIGN_BANG_DASH_DASH:this._stateCommentLessThanSignBangDashDash(e);break;case H.COMMENT_END_DASH:this._stateCommentEndDash(e);break;case H.COMMENT_END:this._stateCommentEnd(e);break;case H.COMMENT_END_BANG:this._stateCommentEndBang(e);break;case H.DOCTYPE:this._stateDoctype(e);break;case H.BEFORE_DOCTYPE_NAME:this._stateBeforeDoctypeName(e);break;case H.DOCTYPE_NAME:this._stateDoctypeName(e);break;case H.AFTER_DOCTYPE_NAME:this._stateAfterDoctypeName(e);break;case H.AFTER_DOCTYPE_PUBLIC_KEYWORD:this._stateAfterDoctypePublicKeyword(e);break;case H.BEFORE_DOCTYPE_PUBLIC_IDENTIFIER:this._stateBeforeDoctypePublicIdentifier(e);break;case H.DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED:this._stateDoctypePublicIdentifierDoubleQuoted(e);break;case H.DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED:this._stateDoctypePublicIdentifierSingleQuoted(e);break;case H.AFTER_DOCTYPE_PUBLIC_IDENTIFIER:this._stateAfterDoctypePublicIdentifier(e);break;case H.BETWEEN_DOCTYPE_PUBLIC_AND_SYSTEM_IDENTIFIERS:this._stateBetweenDoctypePublicAndSystemIdentifiers(e);break;case H.AFTER_DOCTYPE_SYSTEM_KEYWORD:this._stateAfterDoctypeSystemKeyword(e);break;case H.BEFORE_DOCTYPE_SYSTEM_IDENTIFIER:this._stateBeforeDoctypeSystemIdentifier(e);break;case H.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED:this._stateDoctypeSystemIdentifierDoubleQuoted(e);break;case H.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED:this._stateDoctypeSystemIdentifierSingleQuoted(e);break;case H.AFTER_DOCTYPE_SYSTEM_IDENTIFIER:this._stateAfterDoctypeSystemIdentifier(e);break;case H.BOGUS_DOCTYPE:this._stateBogusDoctype(e);break;case H.CDATA_SECTION:this._stateCdataSection(e);break;case H.CDATA_SECTION_BRACKET:this._stateCdataSectionBracket(e);break;case H.CDATA_SECTION_END:this._stateCdataSectionEnd(e);break;case H.CHARACTER_REFERENCE:this._stateCharacterReference();break;case H.AMBIGUOUS_AMPERSAND:this._stateAmbiguousAmpersand(e);break;default:throw Error(`Unknown state`)}}_stateData(e){switch(e){case S.LESS_THAN_SIGN:this.state=H.TAG_OPEN;break;case S.AMPERSAND:this._startCharacterReference();break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitCodePoint(e);break;case S.EOF:this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateRcdata(e){switch(e){case S.AMPERSAND:this._startCharacterReference();break;case S.LESS_THAN_SIGN:this.state=H.RCDATA_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateRawtext(e){switch(e){case S.LESS_THAN_SIGN:this.state=H.RAWTEXT_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateScriptData(e){switch(e){case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._emitEOFToken();break;default:this._emitCodePoint(e)}}_statePlaintext(e){switch(e){case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateTagOpen(e){if(W(e))this._createStartTagToken(),this.state=H.TAG_NAME,this._stateTagName(e);else switch(e){case S.EXCLAMATION_MARK:this.state=H.MARKUP_DECLARATION_OPEN;break;case S.SOLIDUS:this.state=H.END_TAG_OPEN;break;case S.QUESTION_MARK:this._err(E.unexpectedQuestionMarkInsteadOfTagName),this._createCommentToken(1),this.state=H.BOGUS_COMMENT,this._stateBogusComment(e);break;case S.EOF:this._err(E.eofBeforeTagName),this._emitChars(`<`,-1),this._emitEOFToken();break;default:this._err(E.invalidFirstCharacterOfTagName),this._emitChars(`<`,-1),this.state=H.DATA,this._stateData(e)}}_stateEndTagOpen(e){if(W(e))this._createEndTagToken(),this.state=H.TAG_NAME,this._stateTagName(e);else switch(e){case S.GREATER_THAN_SIGN:this._err(E.missingEndTagName),this.state=H.DATA;break;case S.EOF:this._err(E.eofBeforeTagName),this._emitChars(`</`,-1),this._emitEOFToken();break;default:this._err(E.invalidFirstCharacterOfTagName),this._createCommentToken(2),this.state=H.BOGUS_COMMENT,this._stateBogusComment(e)}}_stateTagName(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.BEFORE_ATTRIBUTE_NAME;break;case S.SOLIDUS:this.state=H.SELF_CLOSING_START_TAG;break;case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentTagToken();break;case S.NULL:this._err(E.unexpectedNullCharacter),t.tagName+=`�`;break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:t.tagName+=String.fromCodePoint(nt(e)?at(e):e)}}_stateRcdataLessThanSign(e){e===S.SOLIDUS?this.state=H.RCDATA_END_TAG_OPEN:(this._emitChars(`<`,-1),this.state=H.RCDATA,this._stateRcdata(e))}_stateRcdataEndTagOpen(e){W(e)?(this.state=H.RCDATA_END_TAG_NAME,this._stateRcdataEndTagName(e)):(this._emitChars(`</`,-1),this.state=H.RCDATA,this._stateRcdata(e))}handleSpecialEndTag(e){if(!this.preprocessor.startsWith(this.lastStartTagName,!1))return!this._ensureHibernation();this._createEndTagToken();let t=this.currentToken;switch(t.tagName=this.lastStartTagName,this.preprocessor.peek(this.lastStartTagName.length)){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:return this._advanceBy(this.lastStartTagName.length),this.state=H.BEFORE_ATTRIBUTE_NAME,!1;case S.SOLIDUS:return this._advanceBy(this.lastStartTagName.length),this.state=H.SELF_CLOSING_START_TAG,!1;case S.GREATER_THAN_SIGN:return this._advanceBy(this.lastStartTagName.length),this.emitCurrentTagToken(),this.state=H.DATA,!1;default:return this.currentToken=null,!this._ensureHibernation()}}_stateRcdataEndTagName(e){this.handleSpecialEndTag(e)&&(this._emitChars(`</`,-1),this.state=H.RCDATA,this._stateRcdata(e))}_stateRawtextLessThanSign(e){e===S.SOLIDUS?this.state=H.RAWTEXT_END_TAG_OPEN:(this._emitChars(`<`,-1),this.state=H.RAWTEXT,this._stateRawtext(e))}_stateRawtextEndTagOpen(e){W(e)?(this.state=H.RAWTEXT_END_TAG_NAME,this._stateRawtextEndTagName(e)):(this._emitChars(`</`,-1),this.state=H.RAWTEXT,this._stateRawtext(e))}_stateRawtextEndTagName(e){this.handleSpecialEndTag(e)&&(this._emitChars(`</`,-1),this.state=H.RAWTEXT,this._stateRawtext(e))}_stateScriptDataLessThanSign(e){switch(e){case S.SOLIDUS:this.state=H.SCRIPT_DATA_END_TAG_OPEN;break;case S.EXCLAMATION_MARK:this.state=H.SCRIPT_DATA_ESCAPE_START,this._emitChars(`<!`);break;default:this._emitChars(`<`,-1),this.state=H.SCRIPT_DATA,this._stateScriptData(e)}}_stateScriptDataEndTagOpen(e){W(e)?(this.state=H.SCRIPT_DATA_END_TAG_NAME,this._stateScriptDataEndTagName(e)):(this._emitChars(`</`,-1),this.state=H.SCRIPT_DATA,this._stateScriptData(e))}_stateScriptDataEndTagName(e){this.handleSpecialEndTag(e)&&(this._emitChars(`</`,-1),this.state=H.SCRIPT_DATA,this._stateScriptData(e))}_stateScriptDataEscapeStart(e){e===S.HYPHEN_MINUS?(this.state=H.SCRIPT_DATA_ESCAPE_START_DASH,this._emitChars(`-`)):(this.state=H.SCRIPT_DATA,this._stateScriptData(e))}_stateScriptDataEscapeStartDash(e){e===S.HYPHEN_MINUS?(this.state=H.SCRIPT_DATA_ESCAPED_DASH_DASH,this._emitChars(`-`)):(this.state=H.SCRIPT_DATA,this._stateScriptData(e))}_stateScriptDataEscaped(e){switch(e){case S.HYPHEN_MINUS:this.state=H.SCRIPT_DATA_ESCAPED_DASH,this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateScriptDataEscapedDash(e){switch(e){case S.HYPHEN_MINUS:this.state=H.SCRIPT_DATA_ESCAPED_DASH_DASH,this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this.state=H.SCRIPT_DATA_ESCAPED,this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this.state=H.SCRIPT_DATA_ESCAPED,this._emitCodePoint(e)}}_stateScriptDataEscapedDashDash(e){switch(e){case S.HYPHEN_MINUS:this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_ESCAPED_LESS_THAN_SIGN;break;case S.GREATER_THAN_SIGN:this.state=H.SCRIPT_DATA,this._emitChars(`>`);break;case S.NULL:this._err(E.unexpectedNullCharacter),this.state=H.SCRIPT_DATA_ESCAPED,this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this.state=H.SCRIPT_DATA_ESCAPED,this._emitCodePoint(e)}}_stateScriptDataEscapedLessThanSign(e){e===S.SOLIDUS?this.state=H.SCRIPT_DATA_ESCAPED_END_TAG_OPEN:W(e)?(this._emitChars(`<`,-1),this.state=H.SCRIPT_DATA_DOUBLE_ESCAPE_START,this._stateScriptDataDoubleEscapeStart(e)):(this._emitChars(`<`,-1),this.state=H.SCRIPT_DATA_ESCAPED,this._stateScriptDataEscaped(e))}_stateScriptDataEscapedEndTagOpen(e){W(e)?(this.state=H.SCRIPT_DATA_ESCAPED_END_TAG_NAME,this._stateScriptDataEscapedEndTagName(e)):(this._emitChars(`</`,-1),this.state=H.SCRIPT_DATA_ESCAPED,this._stateScriptDataEscaped(e))}_stateScriptDataEscapedEndTagName(e){this.handleSpecialEndTag(e)&&(this._emitChars(`</`,-1),this.state=H.SCRIPT_DATA_ESCAPED,this._stateScriptDataEscaped(e))}_stateScriptDataDoubleEscapeStart(e){if(this.preprocessor.startsWith(C.SCRIPT,!1)&&st(this.preprocessor.peek(C.SCRIPT.length))){this._emitCodePoint(e);for(let e=0;e<C.SCRIPT.length;e++)this._emitCodePoint(this._consume());this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED}else this._ensureHibernation()||(this.state=H.SCRIPT_DATA_ESCAPED,this._stateScriptDataEscaped(e))}_stateScriptDataDoubleEscaped(e){switch(e){case S.HYPHEN_MINUS:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED_DASH,this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN,this._emitChars(`<`);break;case S.NULL:this._err(E.unexpectedNullCharacter),this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateScriptDataDoubleEscapedDash(e){switch(e){case S.HYPHEN_MINUS:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED_DASH_DASH,this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN,this._emitChars(`<`);break;case S.NULL:this._err(E.unexpectedNullCharacter),this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._emitCodePoint(e)}}_stateScriptDataDoubleEscapedDashDash(e){switch(e){case S.HYPHEN_MINUS:this._emitChars(`-`);break;case S.LESS_THAN_SIGN:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED_LESS_THAN_SIGN,this._emitChars(`<`);break;case S.GREATER_THAN_SIGN:this.state=H.SCRIPT_DATA,this._emitChars(`>`);break;case S.NULL:this._err(E.unexpectedNullCharacter),this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._emitChars(`�`);break;case S.EOF:this._err(E.eofInScriptHtmlCommentLikeText),this._emitEOFToken();break;default:this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._emitCodePoint(e)}}_stateScriptDataDoubleEscapedLessThanSign(e){e===S.SOLIDUS?(this.state=H.SCRIPT_DATA_DOUBLE_ESCAPE_END,this._emitChars(`/`)):(this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._stateScriptDataDoubleEscaped(e))}_stateScriptDataDoubleEscapeEnd(e){if(this.preprocessor.startsWith(C.SCRIPT,!1)&&st(this.preprocessor.peek(C.SCRIPT.length))){this._emitCodePoint(e);for(let e=0;e<C.SCRIPT.length;e++)this._emitCodePoint(this._consume());this.state=H.SCRIPT_DATA_ESCAPED}else this._ensureHibernation()||(this.state=H.SCRIPT_DATA_DOUBLE_ESCAPED,this._stateScriptDataDoubleEscaped(e))}_stateBeforeAttributeName(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.SOLIDUS:case S.GREATER_THAN_SIGN:case S.EOF:this.state=H.AFTER_ATTRIBUTE_NAME,this._stateAfterAttributeName(e);break;case S.EQUALS_SIGN:this._err(E.unexpectedEqualsSignBeforeAttributeName),this._createAttr(`=`),this.state=H.ATTRIBUTE_NAME;break;default:this._createAttr(``),this.state=H.ATTRIBUTE_NAME,this._stateAttributeName(e)}}_stateAttributeName(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:case S.SOLIDUS:case S.GREATER_THAN_SIGN:case S.EOF:this._leaveAttrName(),this.state=H.AFTER_ATTRIBUTE_NAME,this._stateAfterAttributeName(e);break;case S.EQUALS_SIGN:this._leaveAttrName(),this.state=H.BEFORE_ATTRIBUTE_VALUE;break;case S.QUOTATION_MARK:case S.APOSTROPHE:case S.LESS_THAN_SIGN:this._err(E.unexpectedCharacterInAttributeName),this.currentAttr.name+=String.fromCodePoint(e);break;case S.NULL:this._err(E.unexpectedNullCharacter),this.currentAttr.name+=`�`;break;default:this.currentAttr.name+=String.fromCodePoint(nt(e)?at(e):e)}}_stateAfterAttributeName(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.SOLIDUS:this.state=H.SELF_CLOSING_START_TAG;break;case S.EQUALS_SIGN:this.state=H.BEFORE_ATTRIBUTE_VALUE;break;case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentTagToken();break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._createAttr(``),this.state=H.ATTRIBUTE_NAME,this._stateAttributeName(e)}}_stateBeforeAttributeValue(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.QUOTATION_MARK:this.state=H.ATTRIBUTE_VALUE_DOUBLE_QUOTED;break;case S.APOSTROPHE:this.state=H.ATTRIBUTE_VALUE_SINGLE_QUOTED;break;case S.GREATER_THAN_SIGN:this._err(E.missingAttributeValue),this.state=H.DATA,this.emitCurrentTagToken();break;default:this.state=H.ATTRIBUTE_VALUE_UNQUOTED,this._stateAttributeValueUnquoted(e)}}_stateAttributeValueDoubleQuoted(e){switch(e){case S.QUOTATION_MARK:this.state=H.AFTER_ATTRIBUTE_VALUE_QUOTED;break;case S.AMPERSAND:this._startCharacterReference();break;case S.NULL:this._err(E.unexpectedNullCharacter),this._extendRunWith(`�`,0);break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._extendRun(e)}}_stateAttributeValueSingleQuoted(e){switch(e){case S.APOSTROPHE:this.state=H.AFTER_ATTRIBUTE_VALUE_QUOTED;break;case S.AMPERSAND:this._startCharacterReference();break;case S.NULL:this._err(E.unexpectedNullCharacter),this._extendRunWith(`�`,0);break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._extendRun(e)}}_stateAttributeValueUnquoted(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this._leaveAttrValue(),this.state=H.BEFORE_ATTRIBUTE_NAME;break;case S.AMPERSAND:this._startCharacterReference();break;case S.GREATER_THAN_SIGN:this._leaveAttrValue(),this.state=H.DATA,this.emitCurrentTagToken();break;case S.NULL:this._err(E.unexpectedNullCharacter),this._extendRunWith(`�`,0);break;case S.QUOTATION_MARK:case S.APOSTROPHE:case S.LESS_THAN_SIGN:case S.EQUALS_SIGN:case S.GRAVE_ACCENT:this._err(E.unexpectedCharacterInUnquotedAttributeValue),this._extendRun(e);break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._extendRun(e)}}_stateAfterAttributeValueQuoted(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this._leaveAttrValue(),this.state=H.BEFORE_ATTRIBUTE_NAME;break;case S.SOLIDUS:this._leaveAttrValue(),this.state=H.SELF_CLOSING_START_TAG;break;case S.GREATER_THAN_SIGN:this._leaveAttrValue(),this.state=H.DATA,this.emitCurrentTagToken();break;case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._err(E.missingWhitespaceBetweenAttributes),this._leaveAttrValue(),this.state=H.BEFORE_ATTRIBUTE_NAME,this._stateBeforeAttributeName(e)}}_stateSelfClosingStartTag(e){switch(e){case S.GREATER_THAN_SIGN:{let e=this.currentToken;e.selfClosing=!0,this.state=H.DATA,this.emitCurrentTagToken();break}case S.EOF:this._err(E.eofInTag),this._emitEOFToken();break;default:this._err(E.unexpectedSolidusInTag),this.state=H.BEFORE_ATTRIBUTE_NAME,this._stateBeforeAttributeName(e)}}_stateBogusComment(e){let t=this.currentToken;switch(e){case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentComment(t);break;case S.EOF:this.emitCurrentComment(t),this._emitEOFToken();break;case S.NULL:this._err(E.unexpectedNullCharacter),this._extendRunWith(`�`,0);break;default:this._extendRun(e)}}_stateMarkupDeclarationOpen(e){this._consumeSequenceIfMatch(C.DASH_DASH,!0)?(this._createCommentToken(C.DASH_DASH.length+1),this.state=H.COMMENT_START):this._consumeSequenceIfMatch(C.DOCTYPE,!1)?(this.currentLocation=this.getCurrentLocation(C.DOCTYPE.length+1),this.state=H.DOCTYPE):this._consumeSequenceIfMatch(C.CDATA_START,!0)?this.inForeignNode?this.state=H.CDATA_SECTION:(this._err(E.cdataInHtmlContent),this._createCommentToken(C.CDATA_START.length+1),this.currentToken.data=`[CDATA[`,this.state=H.BOGUS_COMMENT):this._ensureHibernation()||(this._err(E.incorrectlyOpenedComment),this._createCommentToken(2),this.state=H.BOGUS_COMMENT,this._stateBogusComment(e))}_stateCommentStart(e){switch(e){case S.HYPHEN_MINUS:this.state=H.COMMENT_START_DASH;break;case S.GREATER_THAN_SIGN:{this._err(E.abruptClosingOfEmptyComment),this.state=H.DATA;let e=this.currentToken;this.emitCurrentComment(e);break}default:this.state=H.COMMENT,this._stateComment(e)}}_stateCommentStartDash(e){let t=this.currentToken;switch(e){case S.HYPHEN_MINUS:this.state=H.COMMENT_END;break;case S.GREATER_THAN_SIGN:this._err(E.abruptClosingOfEmptyComment),this.state=H.DATA,this.emitCurrentComment(t);break;case S.EOF:this._err(E.eofInComment),this.emitCurrentComment(t),this._emitEOFToken();break;default:this._extendRunWith(`-`,-1),this.state=H.COMMENT,this._stateComment(e)}}_stateComment(e){let t=this.currentToken;switch(e){case S.HYPHEN_MINUS:this.state=H.COMMENT_END_DASH;break;case S.LESS_THAN_SIGN:this._extendRunWith(`<`,0),this.state=H.COMMENT_LESS_THAN_SIGN;break;case S.NULL:this._err(E.unexpectedNullCharacter),this._extendRunWith(`�`,0);break;case S.EOF:this._err(E.eofInComment),this.emitCurrentComment(t),this._emitEOFToken();break;default:this._extendRun(e)}}_stateCommentLessThanSign(e){switch(e){case S.EXCLAMATION_MARK:this._extendRunWith(`!`,0),this.state=H.COMMENT_LESS_THAN_SIGN_BANG;break;case S.LESS_THAN_SIGN:this._extendRunWith(`<`,0);break;default:this.state=H.COMMENT,this._stateComment(e)}}_stateCommentLessThanSignBang(e){e===S.HYPHEN_MINUS?this.state=H.COMMENT_LESS_THAN_SIGN_BANG_DASH:(this.state=H.COMMENT,this._stateComment(e))}_stateCommentLessThanSignBangDash(e){e===S.HYPHEN_MINUS?this.state=H.COMMENT_LESS_THAN_SIGN_BANG_DASH_DASH:(this.state=H.COMMENT_END_DASH,this._stateCommentEndDash(e))}_stateCommentLessThanSignBangDashDash(e){e!==S.GREATER_THAN_SIGN&&e!==S.EOF&&this._err(E.nestedComment),this.state=H.COMMENT_END,this._stateCommentEnd(e)}_stateCommentEndDash(e){let t=this.currentToken;switch(e){case S.HYPHEN_MINUS:this.state=H.COMMENT_END;break;case S.EOF:this._err(E.eofInComment),this.emitCurrentComment(t),this._emitEOFToken();break;default:this._extendRunWith(`-`,-1),this.state=H.COMMENT,this._stateComment(e)}}_stateCommentEnd(e){let t=this.currentToken;switch(e){case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentComment(t);break;case S.EXCLAMATION_MARK:this.state=H.COMMENT_END_BANG;break;case S.HYPHEN_MINUS:this._extendRunWith(`-`,-2);break;case S.EOF:this._err(E.eofInComment),this.emitCurrentComment(t),this._emitEOFToken();break;default:this._extendRunWith(`--`,-1),this.state=H.COMMENT,this._stateComment(e)}}_stateCommentEndBang(e){let t=this.currentToken;switch(e){case S.HYPHEN_MINUS:this._extendRunWith(`--!`,-1),this.state=H.COMMENT_END_DASH;break;case S.GREATER_THAN_SIGN:this._err(E.incorrectlyClosedComment),this.state=H.DATA,this.emitCurrentComment(t);break;case S.EOF:this._err(E.eofInComment),this.emitCurrentComment(t),this._emitEOFToken();break;default:this._extendRunWith(`--!`,-1),this.state=H.COMMENT,this._stateComment(e)}}_stateDoctype(e){switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.BEFORE_DOCTYPE_NAME;break;case S.GREATER_THAN_SIGN:this.state=H.BEFORE_DOCTYPE_NAME,this._stateBeforeDoctypeName(e);break;case S.EOF:{this._err(E.eofInDoctype),this._createDoctypeToken(null);let e=this.currentToken;e.forceQuirks=!0,this.emitCurrentDoctype(e),this._emitEOFToken();break}default:this._err(E.missingWhitespaceBeforeDoctypeName),this.state=H.BEFORE_DOCTYPE_NAME,this._stateBeforeDoctypeName(e)}}_stateBeforeDoctypeName(e){if(nt(e))this._createDoctypeToken(String.fromCharCode(at(e))),this.state=H.DOCTYPE_NAME;else switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.NULL:this._err(E.unexpectedNullCharacter),this._createDoctypeToken(`�`),this.state=H.DOCTYPE_NAME;break;case S.GREATER_THAN_SIGN:{this._err(E.missingDoctypeName),this._createDoctypeToken(null);let e=this.currentToken;e.forceQuirks=!0,this.emitCurrentDoctype(e),this.state=H.DATA;break}case S.EOF:{this._err(E.eofInDoctype),this._createDoctypeToken(null);let e=this.currentToken;e.forceQuirks=!0,this.emitCurrentDoctype(e),this._emitEOFToken();break}default:this._createDoctypeToken(String.fromCodePoint(e)),this.state=H.DOCTYPE_NAME}}_stateDoctypeName(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.AFTER_DOCTYPE_NAME;break;case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.NULL:this._err(E.unexpectedNullCharacter),t.name+=`�`;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:t.name+=String.fromCodePoint(nt(e)?at(e):e)}}_stateAfterDoctypeName(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._consumeSequenceIfMatch(C.PUBLIC,!1)?this.state=H.AFTER_DOCTYPE_PUBLIC_KEYWORD:this._consumeSequenceIfMatch(C.SYSTEM,!1)?this.state=H.AFTER_DOCTYPE_SYSTEM_KEYWORD:this._ensureHibernation()||(this._err(E.invalidCharacterSequenceAfterDoctypeName),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e))}}_stateAfterDoctypePublicKeyword(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.BEFORE_DOCTYPE_PUBLIC_IDENTIFIER;break;case S.QUOTATION_MARK:this._err(E.missingWhitespaceAfterDoctypePublicKeyword),t.publicId=``,this.state=H.DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:this._err(E.missingWhitespaceAfterDoctypePublicKeyword),t.publicId=``,this.state=H.DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED;break;case S.GREATER_THAN_SIGN:this._err(E.missingDoctypePublicIdentifier),t.forceQuirks=!0,this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypePublicIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateBeforeDoctypePublicIdentifier(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.QUOTATION_MARK:t.publicId=``,this.state=H.DOCTYPE_PUBLIC_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:t.publicId=``,this.state=H.DOCTYPE_PUBLIC_IDENTIFIER_SINGLE_QUOTED;break;case S.GREATER_THAN_SIGN:this._err(E.missingDoctypePublicIdentifier),t.forceQuirks=!0,this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypePublicIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateDoctypePublicIdentifierDoubleQuoted(e){let t=this.currentToken;switch(e){case S.QUOTATION_MARK:this.state=H.AFTER_DOCTYPE_PUBLIC_IDENTIFIER;break;case S.NULL:this._err(E.unexpectedNullCharacter),t.publicId+=`�`;break;case S.GREATER_THAN_SIGN:this._err(E.abruptDoctypePublicIdentifier),t.forceQuirks=!0,this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:t.publicId+=String.fromCodePoint(e)}}_stateDoctypePublicIdentifierSingleQuoted(e){let t=this.currentToken;switch(e){case S.APOSTROPHE:this.state=H.AFTER_DOCTYPE_PUBLIC_IDENTIFIER;break;case S.NULL:this._err(E.unexpectedNullCharacter),t.publicId+=`�`;break;case S.GREATER_THAN_SIGN:this._err(E.abruptDoctypePublicIdentifier),t.forceQuirks=!0,this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:t.publicId+=String.fromCodePoint(e)}}_stateAfterDoctypePublicIdentifier(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.BETWEEN_DOCTYPE_PUBLIC_AND_SYSTEM_IDENTIFIERS;break;case S.GREATER_THAN_SIGN:this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.QUOTATION_MARK:this._err(E.missingWhitespaceBetweenDoctypePublicAndSystemIdentifiers),t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:this._err(E.missingWhitespaceBetweenDoctypePublicAndSystemIdentifiers),t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateBetweenDoctypePublicAndSystemIdentifiers(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.GREATER_THAN_SIGN:this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.QUOTATION_MARK:t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateAfterDoctypeSystemKeyword(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:this.state=H.BEFORE_DOCTYPE_SYSTEM_IDENTIFIER;break;case S.QUOTATION_MARK:this._err(E.missingWhitespaceAfterDoctypeSystemKeyword),t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:this._err(E.missingWhitespaceAfterDoctypeSystemKeyword),t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;break;case S.GREATER_THAN_SIGN:this._err(E.missingDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateBeforeDoctypeSystemIdentifier(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.QUOTATION_MARK:t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_DOUBLE_QUOTED;break;case S.APOSTROPHE:t.systemId=``,this.state=H.DOCTYPE_SYSTEM_IDENTIFIER_SINGLE_QUOTED;break;case S.GREATER_THAN_SIGN:this._err(E.missingDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.DATA,this.emitCurrentDoctype(t);break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.missingQuoteBeforeDoctypeSystemIdentifier),t.forceQuirks=!0,this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateDoctypeSystemIdentifierDoubleQuoted(e){let t=this.currentToken;switch(e){case S.QUOTATION_MARK:this.state=H.AFTER_DOCTYPE_SYSTEM_IDENTIFIER;break;case S.NULL:this._err(E.unexpectedNullCharacter),t.systemId+=`�`;break;case S.GREATER_THAN_SIGN:this._err(E.abruptDoctypeSystemIdentifier),t.forceQuirks=!0,this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:t.systemId+=String.fromCodePoint(e)}}_stateDoctypeSystemIdentifierSingleQuoted(e){let t=this.currentToken;switch(e){case S.APOSTROPHE:this.state=H.AFTER_DOCTYPE_SYSTEM_IDENTIFIER;break;case S.NULL:this._err(E.unexpectedNullCharacter),t.systemId+=`�`;break;case S.GREATER_THAN_SIGN:this._err(E.abruptDoctypeSystemIdentifier),t.forceQuirks=!0,this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:t.systemId+=String.fromCodePoint(e)}}_stateAfterDoctypeSystemIdentifier(e){let t=this.currentToken;switch(e){case S.SPACE:case S.LINE_FEED:case S.TABULATION:case S.FORM_FEED:break;case S.GREATER_THAN_SIGN:this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.EOF:this._err(E.eofInDoctype),t.forceQuirks=!0,this.emitCurrentDoctype(t),this._emitEOFToken();break;default:this._err(E.unexpectedCharacterAfterDoctypeSystemIdentifier),this.state=H.BOGUS_DOCTYPE,this._stateBogusDoctype(e)}}_stateBogusDoctype(e){let t=this.currentToken;switch(e){case S.GREATER_THAN_SIGN:this.emitCurrentDoctype(t),this.state=H.DATA;break;case S.NULL:this._err(E.unexpectedNullCharacter);break;case S.EOF:this.emitCurrentDoctype(t),this._emitEOFToken()}}_stateCdataSection(e){switch(e){case S.RIGHT_SQUARE_BRACKET:this.state=H.CDATA_SECTION_BRACKET;break;case S.EOF:this._err(E.eofInCdata),this._emitEOFToken();break;default:this._emitCodePoint(e)}}_stateCdataSectionBracket(e){e===S.RIGHT_SQUARE_BRACKET?this.state=H.CDATA_SECTION_END:(this._emitChars(`]`,-1),this.state=H.CDATA_SECTION,this._stateCdataSection(e))}_stateCdataSectionEnd(e){switch(e){case S.GREATER_THAN_SIGN:this.state=H.DATA;break;case S.RIGHT_SQUARE_BRACKET:this._emitChars(`]`,-2);break;default:this._emitChars(`]]`,-1),this.state=H.CDATA_SECTION,this._stateCdataSection(e)}}_stateCharacterReference(){let e=this.entityDecoder.write(this.preprocessor.html,this.preprocessor.pos);if(e<0){if(this.preprocessor.lastChunkWritten)e=this.entityDecoder.end();else{this.active=!1,this.preprocessor.pos=this.preprocessor.html.length-1,this.consumedAfterSnapshot=0,this.preprocessor.endOfChunkHit=!0;return}}e===0?(this.preprocessor.pos=this.entityStartPos,this._flushCodePointConsumedAsCharacterReference(S.AMPERSAND),this.state=!this._isCharacterReferenceInAttribute()&&it(this.preprocessor.peek(1))?H.AMBIGUOUS_AMPERSAND:this.returnState):this.state=this.returnState}_stateAmbiguousAmpersand(e){it(e)?this._flushCodePointConsumedAsCharacterReference(e):(e===S.SEMICOLON&&this._err(E.unknownNamedCharacterReference),this.state=this.returnState,this._callState(e))}},ut=new Set([B.DD,B.DT,B.LI,B.OPTGROUP,B.OPTION,B.P,B.RB,B.RP,B.RT,B.RTC]),dt=new Set([...ut,B.CAPTION,B.COLGROUP,B.TBODY,B.TD,B.TFOOT,B.TH,B.THEAD,B.TR]),ft=64,pt=256,G=512,mt=768,ht=[B.H1,B.H2,B.H3,B.H4,B.H5,B.H6],gt=[B.TBODY,B.TFOOT,B.THEAD],_t=[B.TR,B.TEMPLATE,B.HTML],vt=[...gt,B.TEMPLATE,B.HTML],yt=[B.TABLE,B.TEMPLATE,B.HTML],bt=[B.TD,B.TH],xt=1,St=2,Ct=4,wt=8,Tt=16,Et=32,K=new Uint8Array(mt);for(let[e,t]of[[L.HTML,0],[L.SVG,pt],[L.MATHML,G]])for(let n of Qe[e])K[t+n]=e===L.HTML&&(n===B.ADDRESS||n===B.DIV||n===B.P)?xt:3;for(let e of[B.APPLET,B.CAPTION,B.HTML,B.MARQUEE,B.OBJECT,B.TABLE,B.TD,B.TEMPLATE,B.TH,pt+B.DESC,pt+B.FOREIGN_OBJECT,pt+B.TITLE,G+B.ANNOTATION_XML,G+B.MI,G+B.MN,G+B.MO,G+B.MS,G+B.MTEXT])K[e]|=28;K[B.OL]|=wt,K[B.UL]|=wt,K[B.BUTTON]|=Tt,K[B.TABLE]|=Et,K[B.HTML]|=Et;var Dt=new Uint8Array(mt);for(let e of[B.A,B.B,B.BIG,B.CODE,B.EM,B.FONT,B.I,B.NOBR,B.S,B.SMALL,B.STRIKE,B.STRONG,B.TT,B.U])Dt[e]=1;function Ot(e,t){if(t===B.UNKNOWN)return-1;switch(e){case L.HTML:return t;case L.SVG:return pt+t;case L.MATHML:return G+t;default:return-1}}var kt=class{get currentTmplContentOrNode(){return this._isInTemplate()?this.treeAdapter.getTemplateContent(this.current):this.current}constructor(e,t,n){this.treeAdapter=t,this.handler=n,this.items=[],this.tagIDs=[],this.stackTop=-1,this.depth=0,this.tmplCount=0,this.currentTagId=B.UNKNOWN,this.indexed=!1,this.below=[],this.above=[],this.keys=[],this.keyPrev=[],this.keyNext=[],this.keyTops=new Int32Array,this.specials=[],this.listItemBoundaries=[],this.scopeBoundaries=[],this.htmlSlots=[],this.formattingSlots=new Map,this.current=e}_indexOf(e){if(this.indexed){let t=this.formattingSlots.get(e);if(t!==void 0)return t;if(Dt[Ze(this.treeAdapter.getTagName(e))])return-1}return this.items.lastIndexOf(e,this.stackTop)}slotBelow(e){return this.indexed?this.below[e]:e-1}slotAbove(e){return this.indexed?this.above[e]:e===this.stackTop?-1:e+1}_isInTemplate(){return this.currentTagId===B.TEMPLATE&&this.treeAdapter.getNamespaceURI(this.current)===L.HTML}_updateCurrentElement(){this.current=this.items[this.stackTop],this.currentTagId=this.tagIDs[this.stackTop]}_nameKey(e,t,n){let r=`${e} ${t}`,i=this.nameKeys?.get(r);if(i===void 0&&n&&(this.nameKeys??=new Map,i=mt+this.nameKeys.size,this.nameKeys.set(r,i),i===this.keyTops.length)){let e=new Int32Array(2*i).fill(-1);e.set(this.keyTops),this.keyTops=e}return i??-1}_indexAll(){this.indexed=!0,this.keyTops=new Int32Array(mt).fill(-1);for(let e=0;e<=this.stackTop;e++)this._index(e,e-1)}_index(e,t){let n=this.items[e],r=this.tagIDs[e],i=this.treeAdapter.getNamespaceURI(n),a=Ot(i,r);a===-1&&(a=this._nameKey(i,this.treeAdapter.getTagName(n),!0));let o=this.keyTops[a];this.keys[e]=a,this.keyPrev[e]=o,this.keyNext[e]=-1,o!==-1&&(this.keyNext[o]=e),this.keyTops[a]=e,this.above[e]=-1,this._link(e,t,i===L.HTML),Dt[r]&&this.formattingSlots.set(n,e)}_link(e,t,n){let r=this.keys[e],i=r<mt?K[r]:0;this.below[e]=t,t===-1?(this.specials[e]=i&xt,this.listItemBoundaries[e]=(i&St)>>1,this.scopeBoundaries[e]=(i&Ct)>>2,this.htmlSlots[e]=n?e:-1):(this.above[t]=e,this.specials[e]=this.specials[t]+(i&xt),this.listItemBoundaries[e]=this.listItemBoundaries[t]+((i&St)>>1),this.scopeBoundaries[e]=this.scopeBoundaries[t]+((i&Ct)>>2),this.htmlSlots[e]=n?e:this.htmlSlots[t])}_unindex(e){let t=this.keys[e],n=this.keyPrev[e],r=this.keyNext[e];n!==-1&&(this.keyNext[n]=r),r===-1?this.keyTops[t]=n:this.keyPrev[r]=n,Dt[this.tagIDs[e]]&&this.formattingSlots.delete(this.items[e])}_move(e,t){let n=this.items[e],r=this.keys[e],i=this.keyPrev[e],a=this.keyNext[e];this.items[t]=n,this.tagIDs[t]=this.tagIDs[e],this.keys[t]=r,this.keyPrev[t]=i,this.keyNext[t]=a,i!==-1&&(this.keyNext[i]=t),a===-1?this.keyTops[r]=t:this.keyPrev[a]=t,Dt[this.tagIDs[t]]&&this.formattingSlots.set(n,t)}indexOfTopmost(e){if(this.indexed)return this.keyTops[e];for(let t=this.stackTop;t>=0;t--)if(this.tagIDs[t]===e&&this.treeAdapter.getNamespaceURI(this.items[t])===L.HTML)return t;return-1}indexOfTopmostOf(e){if(this.indexed){let t=-1;for(let n of e)this.keyTops[n]>t&&(t=this.keyTops[n]);return t}for(let t=this.stackTop;t>=0;t--)if(e.includes(this.tagIDs[t])&&this.treeAdapter.getNamespaceURI(this.items[t])===L.HTML)return t;return-1}indexOfTopmostByName(e,t){if(this.indexed){let n=Ot(e,Ze(t));return n===-1&&(n=this._nameKey(e,t,!1)),n===-1?-1:this.keyTops[n]}for(let n=this.stackTop;n>=0;n--){let r=this.items[n];if(this.treeAdapter.getTagName(r)===t&&this.treeAdapter.getNamespaceURI(r)===e)return n}return-1}indexOfTopmostHtmlElement(){if(this.indexed)return this.stackTop===-1?-1:this.htmlSlots[this.stackTop];let e=this.stackTop;for(;e>=0&&this.treeAdapter.getNamespaceURI(this.items[e])!==L.HTML;)e--;return e}_hasAbove(e,t){for(let n=this.stackTop;n>e;n--){let e=Ot(this.treeAdapter.getNamespaceURI(this.items[n]),this.tagIDs[n]);if(e!==-1&&K[e]&t)return!0}return!1}hasSpecialElementAbove(e){return this.indexed?this.specials[this.stackTop]!==this.specials[e]:this._hasAbove(e,xt)}hasListItemBoundaryAbove(e){return this.indexed?this.listItemBoundaries[this.stackTop]!==this.listItemBoundaries[e]:this._hasAbove(e,St)}push(e,t){let n=this.stackTop;this.stackTop++,this.depth++,this.items[this.stackTop]=e,this.current=e,this.tagIDs[this.stackTop]=t,this.currentTagId=t,this.indexed?this._index(this.stackTop,n):this.depth===ft&&this._indexAll(),this._isInTemplate()&&this.tmplCount++,this.handler.onItemPush(e,t,!0)}_popCurrent(){this.tmplCount>0&&this._isInTemplate()&&this.tmplCount--,this.indexed?(this._unindex(this.stackTop),this.stackTop=this.below[this.stackTop],this.stackTop!==-1&&(this.above[this.stackTop]=-1)):this.stackTop--,this.depth--,this._updateCurrentElement()}pop(){let e=this.current;this._popCurrent(),this.handler.onItemPop(e,!0)}replace(e,t){let n=this._indexOf(e);this.items[n]=t,this.indexed&&Dt[this.tagIDs[n]]&&(this.formattingSlots.delete(e),this.formattingSlots.set(t,n)),n===this.stackTop&&(this.current=t)}replaceFormattingElement(e,t,n,r){let i=this.items[e];if(!this.indexed){this.items.splice(e,1),this.tagIDs.splice(e,1),this.handler.onItemPop(i,!1),this.items.splice(t,0,n),this.tagIDs.splice(t,0,r),t===this.stackTop&&this._updateCurrentElement(),this.current&&this.currentTagId!==void 0&&this.handler.onItemPush(this.current,this.currentTagId,t===this.stackTop);return}let a=this.keys[e],o=this.below[e],s=this.above[t],c=[];for(let n=this.above[e];n!==t;n=this.above[n])c.push(n);let l=this.keyNext[e];this._unindex(e),this.items[e]=void 0,this.handler.onItemPop(i,!1);let u=t-1;for(;c.length>0&&c[c.length-1]===u;)c.pop(),u--;for(let e=u+1;e<=t;e++)this._move(e,e-1);let d=l===-1?this.keyTops[a]:this.keyPrev[l];this.items[t]=n,this.tagIDs[t]=r,this.keys[t]=a,this.keyPrev[t]=d,this.keyNext[t]=l,d!==-1&&(this.keyNext[d]=t),l===-1?this.keyTops[a]=t:this.keyPrev[l]=t,Dt[r]&&this.formattingSlots.set(n,t);let f=o;for(let e of c)this._link(e,f,!0),f=e;for(let e=u;e<t;e++)this._link(e,f,!0),f=e;this._link(t,f,!0),s===-1&&this._updateCurrentElement(),this.current&&this.currentTagId!==void 0&&this.handler.onItemPush(this.current,this.currentTagId,s===-1)}popUntilTagNamePopped(e){this.shortenToLength(Math.max(this.indexOfTopmost(e),0))}shortenToLength(e){for(;this.stackTop>=e;){let t=this.current;this._popCurrent(),this.handler.onItemPop(t,this.stackTop<e)}}popUntilElementPopped(e){let t=this._indexOf(e);this.shortenToLength(Math.max(t,0))}popUntilNumberedHeaderPopped(){this.shortenToLength(Math.max(this.indexOfTopmostOf(ht),0))}popUntilTableCellPopped(){this.shortenToLength(Math.max(this.indexOfTopmostOf(bt),0))}popAllUpToHtmlElement(){this.tmplCount=0,this.shortenToLength(1)}clearBackToTableContext(){this.shortenToLength(this.indexOfTopmostOf(yt)+1)}clearBackToTableBodyContext(){this.shortenToLength(this.indexOfTopmostOf(vt)+1)}clearBackToTableRowContext(){this.shortenToLength(this.indexOfTopmostOf(_t)+1)}remove(e){let t=this._indexOf(e);t!==-1&&this.removeAt(t)}removeAt(e){if(e===this.stackTop){this.pop();return}let t=this.items[e];if(this.depth--,this.indexed){let t=this.keys[e]<mt?K[this.keys[e]]:0,n=this.below[e],r=this.above[e];if(this._unindex(e),this.items[e]=void 0,this.below[r]=n,n!==-1&&(this.above[n]=r),t!==0)for(let e=r;e!==-1;e=this.above[e])this.specials[e]-=t&xt,this.listItemBoundaries[e]-=(t&St)>>1,this.scopeBoundaries[e]-=(t&Ct)>>2;let i=n===-1?-1:this.htmlSlots[n];for(let t=r;t!==-1&&this.htmlSlots[t]===e;t=this.above[t])this.htmlSlots[t]=i}else this.items.splice(e,1),this.tagIDs.splice(e,1),this.stackTop--,this._updateCurrentElement();this.handler.onItemPop(t,!1)}tryPeekProperlyNestedBodyElement(){return this.stackTop>=1&&this.tagIDs[1]===B.BODY?this.items[1]:null}contains(e){return this._indexOf(e)>-1}getCommonAncestor(e){let t=this._indexOf(e),n=t===-1?-1:this.slotBelow(t);return n===-1?null:this.items[n]}isRootHtmlElementCurrent(){return this.stackTop===0&&this.tagIDs[0]===B.HTML}_isInScope(e,t){let n=-1;switch(t){case wt:n=Math.max(this.keyTops[B.OL],this.keyTops[B.UL]);break;case Tt:n=this.keyTops[B.BUTTON];break;case Et:return n=Math.max(this.keyTops[B.TABLE],this.keyTops[B.HTML]),e===-1?n===-1:e>=n}return e===-1?n===-1&&(this.stackTop===-1||this.scopeBoundaries[this.stackTop]===0):e>=n&&this.scopeBoundaries[this.stackTop]===this.scopeBoundaries[e]}_scanScope(e,t,n,r){for(let i=this.stackTop;i>=0;i--){let a=Ot(this.treeAdapter.getNamespaceURI(this.items[i]),this.tagIDs[i]);if(a!==-1){if((t?t.includes(a):a===e)&&(!r||this.items[i]===r))return!0;if(K[a]&n)return!1}}return!0}hasInScope(e,t){return this.indexed?this._isInScope(t?this._indexOf(t):this.keyTops[e],Ct):this._scanScope(e,null,Ct,t)}hasInListItemScope(e){return this.indexed?this._isInScope(this.keyTops[e],wt):this._scanScope(e,null,wt)}hasInButtonScope(e){return this.indexed?this._isInScope(this.keyTops[e],Tt):this._scanScope(e,null,Tt)}hasNumberedHeaderInScope(){return this.indexed?this._isInScope(this.indexOfTopmostOf(ht),Ct):this._scanScope(B.UNKNOWN,ht,Ct)}hasInTableScope(e){return this.indexed?this._isInScope(this.keyTops[e],Et):this._scanScope(e,null,Et)}hasTableBodyContextInTableScope(){return this.indexed?this._isInScope(this.indexOfTopmostOf(gt),Et):this._scanScope(B.UNKNOWN,gt,Et)}hasInSelectScope(e){for(let t=this.stackTop;t>=0;t=this.slotBelow(t))if(this.treeAdapter.getNamespaceURI(this.items[t])===L.HTML)switch(this.tagIDs[t]){case e:return!0;case B.OPTION:case B.OPTGROUP:break;default:return!1}return!0}generateImpliedEndTags(){for(;this.currentTagId!==void 0&&ut.has(this.currentTagId)&&this.treeAdapter.getNamespaceURI(this.current)===L.HTML;)this.pop()}generateImpliedEndTagsThoroughly(){for(;this.currentTagId!==void 0&&dt.has(this.currentTagId)&&this.treeAdapter.getNamespaceURI(this.current)===L.HTML;)this.pop()}generateImpliedEndTagsWithExclusion(e){for(;this.currentTagId!==void 0&&this.currentTagId!==e&&dt.has(this.currentTagId)&&this.treeAdapter.getNamespaceURI(this.current)===L.HTML;)this.pop()}},At=3,q;(function(e){e[e.Marker=0]=`Marker`,e[e.Element=1]=`Element`})(q||={});var jt=class{constructor(){this.newest=null,this.bookmark=null,this.index=null,this.elementEntries=new Map}_insertElementEntry(e,t,n){let r=n===null?null:n.newer,i={type:q.Element,element:e,token:t,older:n,newer:r,ark:null,olderSameTag:null,newerSameTag:null};return r===null?this.newest=i:r.older=i,n!==null&&(n.newer=i),this.index===null?null:this._addToIndex(this.index,i)}_addToIndex(e,t){let{tagName:n,attrs:r}=t.token,i=n+r.map(({name:e,value:t})=>`\0${e}\0${t}`).sort().join(``),a=e.arks.get(i);a===void 0&&(a={entries:[],key:i},e.arks.set(i,a)),a.entries.push(t),t.ark=a,this.elementEntries.set(t.element,t);let o=e.tagNames.get(n);return o===void 0&&(o={olderSameTag:null},e.tagNames.set(n,o)),t.olderSameTag=o.olderSameTag,t.newerSameTag=o,o.olderSameTag!==null&&(o.olderSameTag.newerSameTag=t),o.olderSameTag=t,a}insertMarker(){if(this.index===null)for(let e=this.newest;e!==null&&e.type===q.Element;e=e.older)this.elementEntries.set(e.element,e);let e={type:q.Marker,older:this.newest,newer:null,outerIndex:this.index};this.newest!==null&&(this.newest.newer=e),this.newest=e,this.index=null}pushElement(e,t){if(this.index===null){let e=null,t=0;for(let n=this.newest;n!==null&&n.type===q.Element;n=n.older)e=n,t++;if(t>=At){this.index={arks:new Map,tagNames:new Map};for(let t=e;t!==null&&t.type===q.Element;t=t.newer)this._addToIndex(this.index,t)}}let n=this._insertElementEntry(e,t,this.newest);n!==null&&n.entries.length>At&&this.removeEntry(n.entries[0])}insertElementAfterBookmark(e,t){let{bookmark:n}=this;this.bookmark=null,this._insertElementEntry(e,t,n)}removeEntry(e){var t;if(!(e.newer===null?this.newest!==e:e.newer.older!==e)){if(this.elementEntries.delete(e.element),e.newer===null?this.newest=e.older:e.newer.older=e.older,e.older!==null&&(e.older.newer=e.newer),e.ark!==null){let{entries:n,key:r}=e.ark;n.splice(n.indexOf(e),1),n.length===0&&((t=this.index)==null||t.arks.delete(r))}e.newerSameTag!==null&&(e.newerSameTag.olderSameTag=e.olderSameTag,e.olderSameTag!==null&&(e.olderSameTag.newerSameTag=e.newerSameTag))}}replaceElement(e,t){this.elementEntries.delete(e.element)&&this.elementEntries.set(t,e),e.element=t}clearToLastMarker(){let e=this.newest;for(;e!==null&&e.type===q.Element;e=e.older)this.elementEntries.delete(e.element);this.newest=e===null?null:e.older,this.index=e===null?null:e.outerIndex,this.newest!==null&&(this.newest.newer=null)}getElementEntryInScopeWithTagName(e){if(this.index!==null)return this.index.tagNames.get(e)?.olderSameTag??null;for(let t=this.newest;t!==null&&t.type===q.Element;t=t.older)if(t.token.tagName===e)return t;return null}getElementEntry(e){if(this.index===null){for(let t=this.newest;t!==null&&t.type===q.Element;t=t.older)if(t.element===e)return t}return this.elementEntries.get(e)}},Mt=new WeakMap,J={createDocument(){return{nodeName:`#document`,mode:R.NO_QUIRKS,childNodes:[]}},createDocumentFragment(){return{nodeName:`#document-fragment`,childNodes:[]}},createElement(e,t,n){return{nodeName:e,tagName:e,attrs:n,namespaceURI:t,childNodes:[],parentNode:null}},createCommentNode(e){return{nodeName:`#comment`,data:e,parentNode:null}},createTextNode(e){return{nodeName:`#text`,value:e,parentNode:null}},appendChild(e,t){e.childNodes.push(t),t.parentNode=e},insertBefore(e,t,n){let{childNodes:r}=e,i=r[r.length-1]===n?r.length-1:r.indexOf(n);r.splice(i,0,t),t.parentNode=e},setTemplateContent(e,t){e.content=t},getTemplateContent(e){return e.content},setDocumentType(e,t,n,r){let i=e.childNodes.find(e=>e.nodeName===`#documentType`);if(i)i.name=t,i.publicId=n,i.systemId=r;else{let i={nodeName:`#documentType`,name:t,publicId:n,systemId:r,parentNode:null};J.appendChild(e,i)}},setDocumentMode(e,t){e.mode=t},getDocumentMode(e){return e.mode},detachNode(e){if(e.parentNode){let{childNodes:t}=e.parentNode,n=t[t.length-1]===e?t.length-1:t.indexOf(e);t.splice(n,1),e.parentNode=null}},insertText(e,t){if(e.childNodes.length>0){let n=e.childNodes[e.childNodes.length-1];if(J.isTextNode(n)){n.value+=t;return}}J.appendChild(e,J.createTextNode(t))},insertTextBefore(e,t,n){let{childNodes:r}=e,i=r[(r[r.length-1]===n?r.length-1:r.indexOf(n))-1];i&&J.isTextNode(i)?i.value+=t:J.insertBefore(e,J.createTextNode(t),n)},adoptAttributes(e,t){if(t.length===0||t===e.attrs)return;let n=Mt.get(e.attrs),r=n?.size===e.attrs.length&&t.every(({name:t})=>{let r=n.get(t);return r===void 0||e.attrs[r]?.name===t}),i=r?n:new Map;if(!r){for(let t=0;t<e.attrs.length;t++){let n=e.attrs[t];n!==void 0&&i.set(n.name,t)}Mt.set(e.attrs,i)}let a=e.attrs.length;for(let n=0;n<t.length;n++)i.has(t[n].name)||e.attrs.push(t[n]);for(let t=a;t<e.attrs.length;t++)i.set(e.attrs[t].name,t);i.size!==e.attrs.length&&Mt.delete(e.attrs)},getFirstChild(e){return e.childNodes[0]},getChildNodes(e){return e.childNodes},getParentNode(e){return e.parentNode},getAttrList(e){return e.attrs},getTagName(e){return e.tagName},getNamespaceURI(e){return e.namespaceURI},getTextNodeContent(e){return e.value},getCommentNodeContent(e){return e.data},getDocumentTypeNodeName(e){return e.name},getDocumentTypeNodePublicId(e){return e.publicId},getDocumentTypeNodeSystemId(e){return e.systemId},isTextNode(e){return e.nodeName===`#text`},isCommentNode(e){return e.nodeName===`#comment`},isDocumentTypeNode(e){return e.nodeName===`#documentType`},isElementNode(e){return Object.prototype.hasOwnProperty.call(e,`tagName`)},setNodeSourceCodeLocation(e,t){e.sourceCodeLocation=t},getNodeSourceCodeLocation(e){return e.sourceCodeLocation},updateNodeSourceCodeLocation(e,t){e.sourceCodeLocation={...e.sourceCodeLocation,...t}}},Nt=`html`,Pt=`about:legacy-compat`,Ft=`http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd`,It=`+//silmaril//dtd html pro v0r11 19970101//,-//as//dtd html 3.0 aswedit + extensions//,-//advasoft ltd//dtd html 3.0 aswedit + extensions//,-//ietf//dtd html 2.0 level 1//,-//ietf//dtd html 2.0 level 2//,-//ietf//dtd html 2.0 strict level 1//,-//ietf//dtd html 2.0 strict level 2//,-//ietf//dtd html 2.0 strict//,-//ietf//dtd html 2.0//,-//ietf//dtd html 2.1e//,-//ietf//dtd html 3.0//,-//ietf//dtd html 3.2 final//,-//ietf//dtd html 3.2//,-//ietf//dtd html 3//,-//ietf//dtd html level 0//,-//ietf//dtd html level 1//,-//ietf//dtd html level 2//,-//ietf//dtd html level 3//,-//ietf//dtd html strict level 0//,-//ietf//dtd html strict level 1//,-//ietf//dtd html strict level 2//,-//ietf//dtd html strict level 3//,-//ietf//dtd html strict//,-//ietf//dtd html//,-//metrius//dtd metrius presentational//,-//microsoft//dtd internet explorer 2.0 html strict//,-//microsoft//dtd internet explorer 2.0 html//,-//microsoft//dtd internet explorer 2.0 tables//,-//microsoft//dtd internet explorer 3.0 html strict//,-//microsoft//dtd internet explorer 3.0 html//,-//microsoft//dtd internet explorer 3.0 tables//,-//netscape comm. corp.//dtd html//,-//netscape comm. corp.//dtd strict html//,-//o'reilly and associates//dtd html 2.0//,-//o'reilly and associates//dtd html extended 1.0//,-//o'reilly and associates//dtd html extended relaxed 1.0//,-//sq//dtd html 2.0 hotmetal + extensions//,-//softquad software//dtd hotmetal pro 6.0::19990601::extensions to html 4.0//,-//softquad//dtd hotmetal pro 4.0::19971010::extensions to html 4.0//,-//spyglass//dtd html 2.0 extended//,-//sun microsystems corp.//dtd hotjava html//,-//sun microsystems corp.//dtd hotjava strict html//,-//w3c//dtd html 3 1995-03-24//,-//w3c//dtd html 3.2 draft//,-//w3c//dtd html 3.2 final//,-//w3c//dtd html 3.2//,-//w3c//dtd html 3.2s draft//,-//w3c//dtd html 4.0 frameset//,-//w3c//dtd html 4.0 transitional//,-//w3c//dtd html experimental 19960712//,-//w3c//dtd html experimental 970421//,-//w3c//dtd w3 html//,-//w3o//dtd w3 html 3.0//,-//webtechs//dtd mozilla html 2.0//,-//webtechs//dtd mozilla html//`.split(`,`),Lt=[...It,`-//w3c//dtd html 4.01 frameset//`,`-//w3c//dtd html 4.01 transitional//`],Rt=new Set([`-//w3o//dtd w3 html strict 3.0//en//`,`-/w3c/dtd html 4.0 transitional/en`,`html`]),zt=[`-//w3c//dtd xhtml 1.0 frameset//`,`-//w3c//dtd xhtml 1.0 transitional//`],Bt=[...zt,`-//w3c//dtd html 4.01 frameset//`,`-//w3c//dtd html 4.01 transitional//`];function Vt(e,t){return t.some(t=>e.startsWith(t))}function Ht(e){return e.name===Nt&&e.publicId===null&&(e.systemId===null||e.systemId===Pt)}function Ut(e){if(e.name!==Nt)return R.QUIRKS;let{systemId:t}=e;if(t&&t.toLowerCase()===Ft)return R.QUIRKS;let{publicId:n}=e;if(n!==null){if(n=n.toLowerCase(),Rt.has(n))return R.QUIRKS;let e=t===null?Lt:It;if(Vt(n,e))return R.QUIRKS;if(e=t===null?zt:Bt,Vt(n,e))return R.LIMITED_QUIRKS}return R.NO_QUIRKS}var Wt={TEXT_HTML:`text/html`,APPLICATION_XML:`application/xhtml+xml`},Gt=`definitionurl`,Kt=`definitionURL`,qt=new Map(`attributeName.attributeType.baseFrequency.baseProfile.calcMode.clipPathUnits.diffuseConstant.edgeMode.filterUnits.glyphRef.gradientTransform.gradientUnits.kernelMatrix.kernelUnitLength.keyPoints.keySplines.keyTimes.lengthAdjust.limitingConeAngle.markerHeight.markerUnits.markerWidth.maskContentUnits.maskUnits.numOctaves.pathLength.patternContentUnits.patternTransform.patternUnits.pointsAtX.pointsAtY.pointsAtZ.preserveAlpha.preserveAspectRatio.primitiveUnits.refX.refY.repeatCount.repeatDur.requiredExtensions.requiredFeatures.specularConstant.specularExponent.spreadMethod.startOffset.stdDeviation.stitchTiles.surfaceScale.systemLanguage.tableValues.targetX.targetY.textLength.viewBox.viewTarget.xChannelSelector.yChannelSelector.zoomAndPan`.split(`.`).map(e=>[e.toLowerCase(),e])),Jt=new Map([[`xlink:actuate`,{prefix:`xlink`,name:`actuate`,namespace:L.XLINK}],[`xlink:arcrole`,{prefix:`xlink`,name:`arcrole`,namespace:L.XLINK}],[`xlink:href`,{prefix:`xlink`,name:`href`,namespace:L.XLINK}],[`xlink:role`,{prefix:`xlink`,name:`role`,namespace:L.XLINK}],[`xlink:show`,{prefix:`xlink`,name:`show`,namespace:L.XLINK}],[`xlink:title`,{prefix:`xlink`,name:`title`,namespace:L.XLINK}],[`xlink:type`,{prefix:`xlink`,name:`type`,namespace:L.XLINK}],[`xml:lang`,{prefix:`xml`,name:`lang`,namespace:L.XML}],[`xml:space`,{prefix:`xml`,name:`space`,namespace:L.XML}],[`xmlns`,{prefix:``,name:`xmlns`,namespace:L.XMLNS}],[`xmlns:xlink`,{prefix:`xmlns`,name:`xlink`,namespace:L.XMLNS}]]),Yt=new Map(`altGlyph.altGlyphDef.altGlyphItem.animateColor.animateMotion.animateTransform.clipPath.feBlend.feColorMatrix.feComponentTransfer.feComposite.feConvolveMatrix.feDiffuseLighting.feDisplacementMap.feDistantLight.feFlood.feFuncA.feFuncB.feFuncG.feFuncR.feGaussianBlur.feImage.feMerge.feMergeNode.feMorphology.feOffset.fePointLight.feSpecularLighting.feSpotLight.feTile.feTurbulence.foreignObject.glyphRef.linearGradient.radialGradient.textPath`.split(`.`).map(e=>[e.toLowerCase(),e])),Xt=new Set([B.B,B.BIG,B.BLOCKQUOTE,B.BODY,B.BR,B.CENTER,B.CODE,B.DD,B.DIV,B.DL,B.DT,B.EM,B.EMBED,B.H1,B.H2,B.H3,B.H4,B.H5,B.H6,B.HEAD,B.HR,B.I,B.IMG,B.LI,B.LISTING,B.MENU,B.META,B.NOBR,B.OL,B.P,B.PRE,B.RUBY,B.S,B.SMALL,B.SPAN,B.STRONG,B.STRIKE,B.SUB,B.SUP,B.TABLE,B.TT,B.U,B.UL,B.VAR]);function Zt(e){let t=e.tagID;return t===B.FONT&&e.attrs.some(({name:e})=>e===Ye.COLOR||e===Ye.SIZE||e===Ye.FACE)||Xt.has(t)}function Qt(e){for(let t=0;t<e.attrs.length;t++)if(e.attrs[t].name===Gt){e.attrs[t].name=Kt;break}}function $t(e){for(let t=0;t<e.attrs.length;t++){let n=qt.get(e.attrs[t].name);n!=null&&(e.attrs[t].name=n)}}function en(e){for(let t=0;t<e.attrs.length;t++){let n=Jt.get(e.attrs[t].name);n&&(e.attrs[t].prefix=n.prefix,e.attrs[t].name=n.name,e.attrs[t].namespace=n.namespace)}}function tn(e){let t=Yt.get(e.tagName);t!=null&&(e.tagName=t,e.tagID=Ze(e.tagName))}function nn(e,t){return t===L.MATHML&&(e===B.MI||e===B.MO||e===B.MN||e===B.MS||e===B.MTEXT)}function rn(e,t,n){if(t===L.MATHML&&e===B.ANNOTATION_XML){for(let e=0;e<n.length;e++)if(n[e].name===Ye.ENCODING){let t=n[e].value.toLowerCase();return t===Wt.TEXT_HTML||t===Wt.APPLICATION_XML}}return t===L.SVG&&(e===B.FOREIGN_OBJECT||e===B.DESC||e===B.TITLE)}function an(e,t,n,r){return(!r||r===L.HTML)&&rn(e,t,n)||(!r||r===L.MATHML)&&nn(e,t)}var on=[B.TR,B.TBODY,B.THEAD,B.TFOOT,B.CAPTION,B.COLGROUP,B.TABLE,B.FRAMESET,B.SELECT,B.TEMPLATE,B.TD,B.TH,B.HEAD,B.BODY,B.HTML],sn=`hidden`,cn=[],ln=8,un=3,Y;(function(e){e[e.INITIAL=0]=`INITIAL`,e[e.BEFORE_HTML=1]=`BEFORE_HTML`,e[e.BEFORE_HEAD=2]=`BEFORE_HEAD`,e[e.IN_HEAD=3]=`IN_HEAD`,e[e.IN_HEAD_NO_SCRIPT=4]=`IN_HEAD_NO_SCRIPT`,e[e.AFTER_HEAD=5]=`AFTER_HEAD`,e[e.IN_BODY=6]=`IN_BODY`,e[e.TEXT=7]=`TEXT`,e[e.IN_TABLE=8]=`IN_TABLE`,e[e.IN_TABLE_TEXT=9]=`IN_TABLE_TEXT`,e[e.IN_CAPTION=10]=`IN_CAPTION`,e[e.IN_COLUMN_GROUP=11]=`IN_COLUMN_GROUP`,e[e.IN_TABLE_BODY=12]=`IN_TABLE_BODY`,e[e.IN_ROW=13]=`IN_ROW`,e[e.IN_CELL=14]=`IN_CELL`,e[e.IN_SELECT=15]=`IN_SELECT`,e[e.IN_SELECT_IN_TABLE=16]=`IN_SELECT_IN_TABLE`,e[e.IN_TEMPLATE=17]=`IN_TEMPLATE`,e[e.AFTER_BODY=18]=`AFTER_BODY`,e[e.IN_FRAMESET=19]=`IN_FRAMESET`,e[e.AFTER_FRAMESET=20]=`AFTER_FRAMESET`,e[e.AFTER_AFTER_BODY=21]=`AFTER_AFTER_BODY`,e[e.AFTER_AFTER_FRAMESET=22]=`AFTER_AFTER_FRAMESET`})(Y||={});var dn={startLine:-1,startCol:-1,startOffset:-1,endLine:-1,endCol:-1,endOffset:-1},fn=new Set([B.TABLE,B.TBODY,B.TFOOT,B.THEAD,B.TR]),pn={scriptingEnabled:!0,sourceCodeLocationInfo:!1,treeAdapter:J,onParseError:null},mn=class{constructor(e,t,n=null,r=null){this.fragmentContext=n,this.scriptHandler=r,this.currentToken=null,this.stopped=!1,this.insertionMode=Y.INITIAL,this.originalInsertionMode=Y.INITIAL,this.headElement=null,this.formElement=null,this.currentNotInHTML=!1,this.tmplInsertionModeStack=[],this.pendingCharacterTokens=[],this.hasNonWhitespacePendingCharacterToken=!1,this.framesetOk=!0,this.skipNextNewLine=!1,this.fosterParentingEnabled=!1,this.options={...pn,...e},this.treeAdapter=this.options.treeAdapter,this.onParseError=this.options.onParseError,this.onParseError&&(this.options.sourceCodeLocationInfo=!0),this.document=t??this.treeAdapter.createDocument(),this.tokenizer=new lt(this.options,this),this.activeFormattingElements=new jt,this.fragmentContextID=n?Ze(this.treeAdapter.getTagName(n)):B.UNKNOWN,this._setContextModes(n??this.document,this.fragmentContextID),this.openElements=new kt(this.document,this.treeAdapter,this)}static parse(e,t){let n=new this(t);return n.tokenizer.write(e,!0),n.document}static getFragmentParser(e,t){let n={...pn,...t};e??=n.treeAdapter.createElement(z.TEMPLATE,L.HTML,[]);let r=n.treeAdapter.createElement(`documentmock`,L.HTML,[]),i=new this(n,r,e);return i.fragmentContextID===B.TEMPLATE&&i.tmplInsertionModeStack.push(Y.IN_TEMPLATE),i._initTokenizerForFragmentParsing(),i._insertFakeRootElement(),i._resetInsertionMode(),i._findFormInFragmentContext(),i}getFragment(){let e=this.treeAdapter.getFirstChild(this.document),t=this.treeAdapter.createDocumentFragment();return this._adoptNodes(e,t),t}_err(e,t,n){if(!this.onParseError)return;let r=e.location??dn,i={code:t,startLine:r.startLine,startCol:r.startCol,startOffset:r.startOffset,endLine:n?r.startLine:r.endLine,endCol:n?r.startCol:r.endCol,endOffset:n?r.startOffset:r.endOffset};this.onParseError(i)}onItemPush(e,t,n){var r,i;(i=(r=this.treeAdapter).onItemPush)==null||i.call(r,e),n&&this.openElements.stackTop>0&&this._setContextModes(e,t)}onItemPop(e,t){var n,r,i;if(this.options.sourceCodeLocationInfo&&this._setEndLocation(e,this.currentToken),(r=(n=this.treeAdapter).onItemPop)==null||r.call(n,e,this.openElements.current),(i=this.annotationXmlIntegrationPoints)==null||i.delete(e),t){let e,t;this.openElements.stackTop===0&&this.fragmentContext?(e=this.fragmentContext,t=this.fragmentContextID):{current:e,currentTagId:t}=this.openElements,this._setContextModes(e,t)}}_setContextModes(e,t){let n=e===this.document||e&&this.treeAdapter.getNamespaceURI(e)===L.HTML;this.currentNotInHTML=!n,this.tokenizer.inForeignNode=!n&&e!==void 0&&t!==void 0&&!this._isIntegrationPoint(t,e)}_switchToTextParsing(e,t){this._insertElement(e,L.HTML),this.tokenizer.state=t,this.originalInsertionMode=this.insertionMode,this.insertionMode=Y.TEXT}switchToPlaintextParsing(){this.insertionMode=Y.TEXT,this.originalInsertionMode=Y.IN_BODY,this.tokenizer.state=U.PLAINTEXT}_getAdjustedCurrentElement(){return this.openElements.stackTop===0&&this.fragmentContext?this.fragmentContext:this.openElements.current}_findFormInFragmentContext(){let e=this.fragmentContext;for(;e;){if(this.treeAdapter.getTagName(e)===z.FORM&&this.treeAdapter.getNamespaceURI(e)===L.HTML){this.formElement=e;break}e=this.treeAdapter.getParentNode(e)}}_initTokenizerForFragmentParsing(){if(this.fragmentContext&&this.treeAdapter.getNamespaceURI(this.fragmentContext)===L.HTML)switch(this.fragmentContextID){case B.TITLE:case B.TEXTAREA:this.tokenizer.state=U.RCDATA;break;case B.STYLE:case B.XMP:case B.IFRAME:case B.NOEMBED:case B.NOFRAMES:case B.NOSCRIPT:this.tokenizer.state=U.RAWTEXT;break;case B.SCRIPT:this.tokenizer.state=U.SCRIPT_DATA;break;case B.PLAINTEXT:this.tokenizer.state=U.PLAINTEXT}}_setDocumentType(e){let t=e.name||``,n=e.publicId||``,r=e.systemId||``;if(this.treeAdapter.setDocumentType(this.document,t,n,r),e.location){let t=this.treeAdapter.getChildNodes(this.document).find(e=>this.treeAdapter.isDocumentTypeNode(e));t&&this.treeAdapter.setNodeSourceCodeLocation(t,e.location)}}_attachElementToTree(e,t,n){if(this.options.sourceCodeLocationInfo){let n=t&&{...t,startTag:t};this.treeAdapter.setNodeSourceCodeLocation(e,n)}n.beforeElement?this.treeAdapter.insertBefore(n.parent,e,n.beforeElement):this.treeAdapter.appendChild(n.parent,e)}_getInsertionLocation(){return this._shouldFosterParentOnInsertion()?this._findFosterParentingLocation():{parent:this.openElements.currentTmplContentOrNode??this.document,beforeElement:null}}_createElement(e,t,n,r){var i,a;let o=this.treeAdapter.createElement(e,t,n);return(a=(i=this.treeAdapter).onElementCreated)==null||a.call(i,o,{intendedParent:r,formElement:this.formElement,isInTemplate:this.openElements.tmplCount>0}),o}_appendElement(e,t){let n=this._getInsertionLocation(),r=this._createElement(e.tagName,t,e.attrs,n.parent);this._attachElementToTree(r,e.location,n)}_insertElement(e,t){let n=this._getInsertionLocation(),r=this._createElement(e.tagName,t,e.attrs,n.parent);this._attachElementToTree(r,e.location,n),this.openElements.push(r,e.tagID)}_insertFakeElement(e,t){let n=this._getInsertionLocation(),r=this._createElement(e,L.HTML,[],n.parent);this._attachElementToTree(r,null,n),this.openElements.push(r,t)}_insertTemplate(e){let t=this._getInsertionLocation(),n=this._createElement(e.tagName,L.HTML,e.attrs,t.parent),r=this.treeAdapter.createDocumentFragment();this.treeAdapter.setTemplateContent(n,r),this._attachElementToTree(n,e.location,t),this.openElements.push(n,e.tagID),this.options.sourceCodeLocationInfo&&this.treeAdapter.setNodeSourceCodeLocation(r,null)}_insertFakeRootElement(){let e=this._createElement(z.HTML,L.HTML,[],this.document);this.options.sourceCodeLocationInfo&&this.treeAdapter.setNodeSourceCodeLocation(e,null),this.treeAdapter.appendChild(this.document,e),this.openElements.push(e,B.HTML)}_appendCommentNode(e,t){let n=this.treeAdapter.createCommentNode(e.data);this.treeAdapter.appendChild(t,n),this.options.sourceCodeLocationInfo&&this.treeAdapter.setNodeSourceCodeLocation(n,e.location)}_insertCharacters(e){let t,n;if(this._shouldFosterParentOnInsertion()?({parent:t,beforeElement:n}=this._findFosterParentingLocation(),n?this.treeAdapter.insertTextBefore(t,e.chars,n):this.treeAdapter.insertText(t,e.chars)):(t=this.openElements.currentTmplContentOrNode,this.treeAdapter.insertText(t,e.chars)),!e.location)return;let r=this.treeAdapter.getChildNodes(t),i=r[(n?r.lastIndexOf(n):r.length)-1];if(this.treeAdapter.getNodeSourceCodeLocation(i)){let{endLine:t,endCol:n,endOffset:r}=e.location;this.treeAdapter.updateNodeSourceCodeLocation(i,{endLine:t,endCol:n,endOffset:r})}else this.options.sourceCodeLocationInfo&&this.treeAdapter.setNodeSourceCodeLocation(i,e.location)}_adoptNodes(e,t){let n=[...this.treeAdapter.getChildNodes(e)];for(let e=n.length-1;e>=0;e--)this.treeAdapter.detachNode(n[e]);for(let e of n)this.treeAdapter.appendChild(t,e)}_setEndLocation(e,t){if(this.treeAdapter.getNodeSourceCodeLocation(e)&&t.location){let n=t.location,r=this.treeAdapter.getTagName(e),i=t.type===O.END_TAG&&r===t.tagName?{endTag:{...n},endLine:n.endLine,endCol:n.endCol,endOffset:n.endOffset}:{endLine:n.startLine,endCol:n.startCol,endOffset:n.startOffset};this.treeAdapter.updateNodeSourceCodeLocation(e,i)}}shouldProcessStartTagTokenInForeignContent(e){if(!this.currentNotInHTML)return!1;let t,n;return this.openElements.stackTop===0&&this.fragmentContext?(t=this.fragmentContext,n=this.fragmentContextID):{current:t,currentTagId:n}=this.openElements,e.tagID===B.SVG&&this.treeAdapter.getTagName(t)===z.ANNOTATION_XML&&this.treeAdapter.getNamespaceURI(t)===L.MATHML?!1:this.tokenizer.inForeignNode||(e.tagID===B.MGLYPH||e.tagID===B.MALIGNMARK)&&n!==void 0&&!this._isIntegrationPoint(n,t,L.HTML)}_processToken(e){switch(e.type){case O.CHARACTER:this.onCharacter(e);break;case O.NULL_CHARACTER:this.onNullCharacter(e);break;case O.COMMENT:this.onComment(e);break;case O.DOCTYPE:this.onDoctype(e);break;case O.START_TAG:this._processStartTag(e);break;case O.END_TAG:this.onEndTag(e);break;case O.EOF:this.onEof(e);break;case O.WHITESPACE_CHARACTER:this.onWhitespaceCharacter(e)}}_isIntegrationPoint(e,t,n){let r=this.treeAdapter.getNamespaceURI(t);if(e===B.ANNOTATION_XML&&r===L.MATHML&&n!==L.MATHML){let n=this.annotationXmlIntegrationPoints??=new Map,i=n.get(t);return i===void 0&&(i=an(e,r,this.treeAdapter.getAttrList(t)),n.set(t,i)),i}return an(e,r,cn,n)}_reconstructActiveFormattingElements(){let e=null;for(let t=this.activeFormattingElements.newest;t!==null&&t.type===q.Element&&!this.openElements.contains(t.element);t=t.older)e=t;for(let t=e;t!==null&&t.type===q.Element;t=t.newer)this._insertElement(t.token,this.treeAdapter.getNamespaceURI(t.element)),this.activeFormattingElements.replaceElement(t,this.openElements.current)}_closeTableCell(){this.openElements.generateImpliedEndTags(),this.openElements.popUntilTableCellPopped(),this.activeFormattingElements.clearToLastMarker(),this.insertionMode=Y.IN_ROW}_closePElement(){this.openElements.generateImpliedEndTagsWithExclusion(B.P),this.openElements.popUntilTagNamePopped(B.P)}_resetInsertionMode(){let e=this.openElements.indexOfTopmostOf(on),t=e===0&&this.fragmentContext?this.fragmentContextID:this.openElements.tagIDs[e],n=e===0&&this.fragmentContext?this.fragmentContext:this.openElements.items[e];if(n!==void 0&&this.treeAdapter.getNamespaceURI(n)===L.HTML)switch(t){case B.TR:this.insertionMode=Y.IN_ROW;return;case B.TBODY:case B.THEAD:case B.TFOOT:this.insertionMode=Y.IN_TABLE_BODY;return;case B.CAPTION:this.insertionMode=Y.IN_CAPTION;return;case B.COLGROUP:this.insertionMode=Y.IN_COLUMN_GROUP;return;case B.TABLE:this.insertionMode=Y.IN_TABLE;return;case B.BODY:this.insertionMode=Y.IN_BODY;return;case B.FRAMESET:this.insertionMode=Y.IN_FRAMESET;return;case B.SELECT:this._resetInsertionModeForSelect(e);return;case B.TEMPLATE:this.insertionMode=this.tmplInsertionModeStack[this.tmplInsertionModeStack.length-1];return;case B.HTML:this.insertionMode=this.headElement?Y.AFTER_HEAD:Y.BEFORE_HEAD;return;case B.TD:case B.TH:if(e>0){this.insertionMode=Y.IN_CELL;return}break;case B.HEAD:if(e>0){this.insertionMode=Y.IN_HEAD;return}}this.insertionMode=Y.IN_BODY}_resetInsertionModeForSelect(e){if(e>0){let e=this.openElements.indexOfTopmost(B.TABLE);if(e>0&&e>this.openElements.indexOfTopmost(B.TEMPLATE)){this.insertionMode=Y.IN_SELECT_IN_TABLE;return}}this.insertionMode=Y.IN_SELECT}_isElementCausesFosterParenting(e){return fn.has(e)}_shouldFosterParentOnInsertion(){return this.fosterParentingEnabled&&this.openElements.currentTagId!==void 0&&this._isElementCausesFosterParenting(this.openElements.currentTagId)}_findFosterParentingLocation(){let{openElements:e}=this,t=e.indexOfTopmost(B.TABLE),n=e.indexOfTopmost(B.TEMPLATE);if(n>t)return{parent:this.treeAdapter.getTemplateContent(e.items[n]),beforeElement:null};if(t!==-1){let n=e.items[t],r=this.treeAdapter.getParentNode(n);return r?{parent:r,beforeElement:n}:{parent:e.items[e.slotBelow(t)],beforeElement:null}}return{parent:e.items[0],beforeElement:null}}_fosterParentElement(e){let t=this._findFosterParentingLocation();t.beforeElement?this.treeAdapter.insertBefore(t.parent,e,t.beforeElement):this.treeAdapter.appendChild(t.parent,e)}_isSpecialElement(e,t){return Qe[this.treeAdapter.getNamespaceURI(e)].has(t)}onCharacter(e){if(this.skipNextNewLine=!1,this.tokenizer.inForeignNode)Ai(this,e);else switch(this.insertionMode){case Y.INITIAL:Dn(this,e);break;case Y.BEFORE_HTML:An(this,e);break;case Y.BEFORE_HEAD:Nn(this,e);break;case Y.IN_HEAD:In(this,e);break;case Y.IN_HEAD_NO_SCRIPT:zn(this,e);break;case Y.AFTER_HEAD:Hn(this,e);break;case Y.IN_BODY:case Y.IN_CAPTION:case Y.IN_CELL:case Y.IN_TEMPLATE:Gn(this,e);break;case Y.TEXT:case Y.IN_SELECT:case Y.IN_SELECT_IN_TABLE:this._insertCharacters(e);break;case Y.IN_TABLE:case Y.IN_TABLE_BODY:case Y.IN_ROW:zr(this,e);break;case Y.IN_TABLE_TEXT:Qr(this,e);break;case Y.IN_COLUMN_GROUP:ai(this,e);break;case Y.AFTER_BODY:xi(this,e);break;case Y.AFTER_AFTER_BODY:Di(this,e)}}onNullCharacter(e){if(this.skipNextNewLine=!1,this.tokenizer.inForeignNode)ki(this,e);else switch(this.insertionMode){case Y.INITIAL:Dn(this,e);break;case Y.BEFORE_HTML:An(this,e);break;case Y.BEFORE_HEAD:Nn(this,e);break;case Y.IN_HEAD:In(this,e);break;case Y.IN_HEAD_NO_SCRIPT:zn(this,e);break;case Y.AFTER_HEAD:Hn(this,e);break;case Y.TEXT:this._insertCharacters(e);break;case Y.IN_TABLE:case Y.IN_TABLE_BODY:case Y.IN_ROW:zr(this,e);break;case Y.IN_COLUMN_GROUP:ai(this,e);break;case Y.AFTER_BODY:xi(this,e);break;case Y.AFTER_AFTER_BODY:Di(this,e)}}onComment(e){if(this.skipNextNewLine=!1,this.currentNotInHTML)Sn(this,e);else switch(this.insertionMode){case Y.INITIAL:case Y.BEFORE_HTML:case Y.BEFORE_HEAD:case Y.IN_HEAD:case Y.IN_HEAD_NO_SCRIPT:case Y.AFTER_HEAD:case Y.IN_BODY:case Y.IN_TABLE:case Y.IN_CAPTION:case Y.IN_COLUMN_GROUP:case Y.IN_TABLE_BODY:case Y.IN_ROW:case Y.IN_CELL:case Y.IN_SELECT:case Y.IN_SELECT_IN_TABLE:case Y.IN_TEMPLATE:case Y.IN_FRAMESET:case Y.AFTER_FRAMESET:Sn(this,e);break;case Y.IN_TABLE_TEXT:$r(this,e);break;case Y.AFTER_BODY:Cn(this,e);break;case Y.AFTER_AFTER_BODY:case Y.AFTER_AFTER_FRAMESET:wn(this,e)}}onDoctype(e){switch(this.skipNextNewLine=!1,this.insertionMode){case Y.INITIAL:En(this,e);break;case Y.BEFORE_HEAD:case Y.IN_HEAD:case Y.IN_HEAD_NO_SCRIPT:case Y.AFTER_HEAD:this._err(e,E.misplacedDoctype);break;case Y.IN_TABLE_TEXT:$r(this,e)}}onStartTag(e){this.skipNextNewLine=!1,this.currentToken=e,this._processStartTag(e),e.selfClosing&&!e.ackSelfClosing&&this._err(e,E.nonVoidHtmlElementStartTagWithTrailingSolidus)}_processStartTag(e){this.shouldProcessStartTagTokenInForeignContent(e)?Mi(this,e):this._startTagOutsideForeignContent(e)}_startTagOutsideForeignContent(e){switch(this.insertionMode){case Y.INITIAL:Dn(this,e);break;case Y.BEFORE_HTML:On(this,e);break;case Y.BEFORE_HEAD:jn(this,e);break;case Y.IN_HEAD:X(this,e);break;case Y.IN_HEAD_NO_SCRIPT:Ln(this,e);break;case Y.AFTER_HEAD:Bn(this,e);break;case Y.IN_BODY:Z(this,e);break;case Y.IN_TABLE:Jr(this,e);break;case Y.IN_TABLE_TEXT:$r(this,e);break;case Y.IN_CAPTION:ti(this,e);break;case Y.IN_COLUMN_GROUP:ri(this,e);break;case Y.IN_TABLE_BODY:oi(this,e);break;case Y.IN_ROW:ci(this,e);break;case Y.IN_CELL:ui(this,e);break;case Y.IN_SELECT:fi(this,e);break;case Y.IN_SELECT_IN_TABLE:mi(this,e);break;case Y.IN_TEMPLATE:gi(this,e);break;case Y.AFTER_BODY:yi(this,e);break;case Y.IN_FRAMESET:Si(this,e);break;case Y.AFTER_FRAMESET:wi(this,e);break;case Y.AFTER_AFTER_BODY:Ei(this,e);break;case Y.AFTER_AFTER_FRAMESET:Oi(this,e)}}onEndTag(e){this.skipNextNewLine=!1,this.currentToken=e,this.currentNotInHTML?Ni(this,e):this._endTagOutsideForeignContent(e)}_endTagOutsideForeignContent(e){switch(this.insertionMode){case Y.INITIAL:Dn(this,e);break;case Y.BEFORE_HTML:kn(this,e);break;case Y.BEFORE_HEAD:Mn(this,e);break;case Y.IN_HEAD:Pn(this,e);break;case Y.IN_HEAD_NO_SCRIPT:Rn(this,e);break;case Y.AFTER_HEAD:Vn(this,e);break;case Y.IN_BODY:Fr(this,e);break;case Y.TEXT:Lr(this,e);break;case Y.IN_TABLE:Yr(this,e);break;case Y.IN_TABLE_TEXT:$r(this,e);break;case Y.IN_CAPTION:ni(this,e);break;case Y.IN_COLUMN_GROUP:ii(this,e);break;case Y.IN_TABLE_BODY:si(this,e);break;case Y.IN_ROW:li(this,e);break;case Y.IN_CELL:di(this,e);break;case Y.IN_SELECT:pi(this,e);break;case Y.IN_SELECT_IN_TABLE:hi(this,e);break;case Y.IN_TEMPLATE:_i(this,e);break;case Y.AFTER_BODY:bi(this,e);break;case Y.IN_FRAMESET:Ci(this,e);break;case Y.AFTER_FRAMESET:Ti(this,e);break;case Y.AFTER_AFTER_BODY:Di(this,e)}}onEof(e){switch(this.insertionMode){case Y.INITIAL:Dn(this,e);break;case Y.BEFORE_HTML:An(this,e);break;case Y.BEFORE_HEAD:Nn(this,e);break;case Y.IN_HEAD:In(this,e);break;case Y.IN_HEAD_NO_SCRIPT:zn(this,e);break;case Y.AFTER_HEAD:Hn(this,e);break;case Y.IN_BODY:case Y.IN_TABLE:case Y.IN_CAPTION:case Y.IN_COLUMN_GROUP:case Y.IN_TABLE_BODY:case Y.IN_ROW:case Y.IN_CELL:case Y.IN_SELECT:case Y.IN_SELECT_IN_TABLE:Ir(this,e);break;case Y.TEXT:Rr(this,e);break;case Y.IN_TABLE_TEXT:$r(this,e);break;case Y.IN_TEMPLATE:vi(this,e);break;case Y.AFTER_BODY:case Y.IN_FRAMESET:case Y.AFTER_FRAMESET:case Y.AFTER_AFTER_BODY:case Y.AFTER_AFTER_FRAMESET:Tn(this,e)}}onWhitespaceCharacter(e){if(this.skipNextNewLine&&(this.skipNextNewLine=!1,e.chars.charCodeAt(0)===S.LINE_FEED)){if(e.chars.length===1)return;e.chars=e.chars.substr(1)}if(this.tokenizer.inForeignNode)this._insertCharacters(e);else switch(this.insertionMode){case Y.IN_HEAD:case Y.IN_HEAD_NO_SCRIPT:case Y.AFTER_HEAD:case Y.TEXT:case Y.IN_COLUMN_GROUP:case Y.IN_SELECT:case Y.IN_SELECT_IN_TABLE:case Y.IN_FRAMESET:case Y.AFTER_FRAMESET:this._insertCharacters(e);break;case Y.IN_BODY:case Y.IN_CAPTION:case Y.IN_CELL:case Y.IN_TEMPLATE:case Y.AFTER_BODY:case Y.AFTER_AFTER_BODY:case Y.AFTER_AFTER_FRAMESET:Wn(this,e);break;case Y.IN_TABLE:case Y.IN_TABLE_BODY:case Y.IN_ROW:zr(this,e);break;case Y.IN_TABLE_TEXT:Zr(this,e)}}};function hn(e,t){let n=e.activeFormattingElements.getElementEntryInScopeWithTagName(t.tagName);return n?e.openElements.contains(n.element)?e.openElements.hasInScope(t.tagID,n.element)||(n=null):(e.activeFormattingElements.removeEntry(n),n=null):Pr(e,t),n}function gn(e,t){let{openElements:n}=e,r=n._indexOf(t.element);for(let t=n.slotAbove(r);t!==-1;t=n.slotAbove(t))if(e._isSpecialElement(n.items[t],n.tagIDs[t]))return t;return n.shortenToLength(r),e.activeFormattingElements.removeEntry(t),-1}function _n(e,t,n){let r=e.openElements.items[t],i=r,a=e.openElements.slotBelow(t),o=e.openElements.getCommonAncestor(n);for(let t=0,s=a;e.openElements.items[s]!==n;t++,s=a){let n=e.openElements.items[s];a=e.openElements.slotBelow(s);let c=e.activeFormattingElements.getElementEntry(n),l=c&&t>=un;!c||l?(l&&e.activeFormattingElements.removeEntry(c),e.openElements.removeAt(s)):(n=vn(e,c,o),i===r&&(e.activeFormattingElements.bookmark=c),e.treeAdapter.detachNode(i),e.treeAdapter.appendChild(n,i),i=n)}return i}function vn(e,t,n){let r=e.treeAdapter.getNamespaceURI(t.element),i=e._createElement(t.token.tagName,r,t.token.attrs,n);return e.openElements.replace(t.element,i),e.activeFormattingElements.replaceElement(t,i),i}function yn(e,t,n){let r=Ze(e.treeAdapter.getTagName(t));if(e._isElementCausesFosterParenting(r))e._fosterParentElement(n);else{let i=e.treeAdapter.getNamespaceURI(t);r===B.TEMPLATE&&i===L.HTML&&(t=e.treeAdapter.getTemplateContent(t)),e.treeAdapter.appendChild(t,n)}}function bn(e,t,n){let r=e.treeAdapter.getNamespaceURI(n.element),{token:i}=n,a=e._createElement(i.tagName,r,i.attrs,t);e._adoptNodes(t,a),e.treeAdapter.appendChild(t,a),e.activeFormattingElements.insertElementAfterBookmark(a,i),e.activeFormattingElements.removeEntry(n);let o=e.openElements._indexOf(n.element),s=e.openElements.slotAbove(o);for(;e.openElements.items[s]!==t;)s=e.openElements.slotAbove(s);e.openElements.replaceFormattingElement(o,s,a,i.tagID)}function xn(e,t){let{current:n,currentTagId:r}=e.openElements;if(r===t.tagID&&e.treeAdapter.getNamespaceURI(n)===L.HTML&&!e.activeFormattingElements.getElementEntry(n))e.openElements.pop();else for(let n=0;n<ln;n++){let n=hn(e,t);if(!n)break;let r=gn(e,n);if(r===-1)break;let i=e.openElements.items[r];e.activeFormattingElements.bookmark=n;let a=_n(e,r,n.element),o=e.openElements.getCommonAncestor(n.element);e.treeAdapter.detachNode(a),o&&yn(e,o,a),bn(e,i,n)}}function Sn(e,t){e._appendCommentNode(t,e.openElements.currentTmplContentOrNode)}function Cn(e,t){e._appendCommentNode(t,e.openElements.items[0])}function wn(e,t){e._appendCommentNode(t,e.document)}function Tn(e,t){if(e.stopped=!0,t.location){let n=e.fragmentContext?0:2;for(let r=e.openElements.stackTop;r>=n;r=e.openElements.slotBelow(r))e._setEndLocation(e.openElements.items[r],t);if(!e.fragmentContext&&e.openElements.stackTop>=0){let n=e.openElements.items[0],r=e.treeAdapter.getNodeSourceCodeLocation(n);if(r&&!r.endTag&&(e._setEndLocation(n,t),e.openElements.stackTop>=1)){let n=e.openElements.items[1],r=e.treeAdapter.getNodeSourceCodeLocation(n);r&&!r.endTag&&e._setEndLocation(n,t)}}}}function En(e,t){e._setDocumentType(t);let n=t.forceQuirks?R.QUIRKS:Ut(t);Ht(t)||e._err(t,E.nonConformingDoctype),e.treeAdapter.setDocumentMode(e.document,n),e.insertionMode=Y.BEFORE_HTML}function Dn(e,t){e._err(t,E.missingDoctype,!0),e.treeAdapter.setDocumentMode(e.document,R.QUIRKS),e.insertionMode=Y.BEFORE_HTML,e._processToken(t)}function On(e,t){t.tagID===B.HTML?(e._insertElement(t,L.HTML),e.insertionMode=Y.BEFORE_HEAD):An(e,t)}function kn(e,t){let n=t.tagID;(n===B.HTML||n===B.HEAD||n===B.BODY||n===B.BR)&&An(e,t)}function An(e,t){e._insertFakeRootElement(),e.insertionMode=Y.BEFORE_HEAD,e._processToken(t)}function jn(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.HEAD:e._insertElement(t,L.HTML),e.headElement=e.openElements.current,e.insertionMode=Y.IN_HEAD;break;default:Nn(e,t)}}function Mn(e,t){let n=t.tagID;n===B.HEAD||n===B.BODY||n===B.HTML||n===B.BR?Nn(e,t):e._err(t,E.endTagWithoutMatchingOpenElement)}function Nn(e,t){e._insertFakeElement(z.HEAD,B.HEAD),e.headElement=e.openElements.current,e.insertionMode=Y.IN_HEAD,e._processToken(t)}function X(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.BASE:case B.BASEFONT:case B.BGSOUND:case B.LINK:case B.META:e._appendElement(t,L.HTML),t.ackSelfClosing=!0;break;case B.TITLE:e._switchToTextParsing(t,U.RCDATA);break;case B.NOSCRIPT:e.options.scriptingEnabled?e._switchToTextParsing(t,U.RAWTEXT):(e._insertElement(t,L.HTML),e.insertionMode=Y.IN_HEAD_NO_SCRIPT);break;case B.NOFRAMES:case B.STYLE:e._switchToTextParsing(t,U.RAWTEXT);break;case B.SCRIPT:e._switchToTextParsing(t,U.SCRIPT_DATA);break;case B.TEMPLATE:e._insertTemplate(t),e.activeFormattingElements.insertMarker(),e.framesetOk=!1,e.insertionMode=Y.IN_TEMPLATE,e.tmplInsertionModeStack.push(Y.IN_TEMPLATE);break;case B.HEAD:e._err(t,E.misplacedStartTagForHeadElement);break;default:In(e,t)}}function Pn(e,t){switch(t.tagID){case B.HEAD:e.openElements.pop(),e.insertionMode=Y.AFTER_HEAD;break;case B.BODY:case B.BR:case B.HTML:In(e,t);break;case B.TEMPLATE:Fn(e,t);break;default:e._err(t,E.endTagWithoutMatchingOpenElement)}}function Fn(e,t){e.openElements.tmplCount>0?(e.openElements.generateImpliedEndTagsThoroughly(),e.openElements.currentTagId!==B.TEMPLATE&&e._err(t,E.closingOfElementWithOpenChildElements),e.openElements.popUntilTagNamePopped(B.TEMPLATE),e.activeFormattingElements.clearToLastMarker(),e.tmplInsertionModeStack.pop(),e._resetInsertionMode()):e._err(t,E.endTagWithoutMatchingOpenElement)}function In(e,t){e.openElements.pop(),e.insertionMode=Y.AFTER_HEAD,e._processToken(t)}function Ln(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.BASEFONT:case B.BGSOUND:case B.HEAD:case B.LINK:case B.META:case B.NOFRAMES:case B.STYLE:X(e,t);break;case B.NOSCRIPT:e._err(t,E.nestedNoscriptInHead);break;default:zn(e,t)}}function Rn(e,t){switch(t.tagID){case B.NOSCRIPT:e.openElements.pop(),e.insertionMode=Y.IN_HEAD;break;case B.BR:zn(e,t);break;default:e._err(t,E.endTagWithoutMatchingOpenElement)}}function zn(e,t){let n=t.type===O.EOF?E.openElementsLeftAfterEof:E.disallowedContentInNoscriptInHead;e._err(t,n),e.openElements.pop(),e.insertionMode=Y.IN_HEAD,e._processToken(t)}function Bn(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.BODY:e._insertElement(t,L.HTML),e.framesetOk=!1,e.insertionMode=Y.IN_BODY;break;case B.FRAMESET:e._insertElement(t,L.HTML),e.insertionMode=Y.IN_FRAMESET;break;case B.BASE:case B.BASEFONT:case B.BGSOUND:case B.LINK:case B.META:case B.NOFRAMES:case B.SCRIPT:case B.STYLE:case B.TEMPLATE:case B.TITLE:e._err(t,E.abandonedHeadElementChild),e.openElements.push(e.headElement,B.HEAD),X(e,t),e.openElements.remove(e.headElement);break;case B.HEAD:e._err(t,E.misplacedStartTagForHeadElement);break;default:Hn(e,t)}}function Vn(e,t){switch(t.tagID){case B.BODY:case B.HTML:case B.BR:Hn(e,t);break;case B.TEMPLATE:Fn(e,t);break;default:e._err(t,E.endTagWithoutMatchingOpenElement)}}function Hn(e,t){e._insertFakeElement(z.BODY,B.BODY),e.insertionMode=Y.IN_BODY,Un(e,t)}function Un(e,t){switch(t.type){case O.CHARACTER:Gn(e,t);break;case O.WHITESPACE_CHARACTER:Wn(e,t);break;case O.COMMENT:Sn(e,t);break;case O.START_TAG:Z(e,t);break;case O.END_TAG:Fr(e,t);break;case O.EOF:Ir(e,t)}}function Wn(e,t){e._reconstructActiveFormattingElements(),e._insertCharacters(t)}function Gn(e,t){e._reconstructActiveFormattingElements(),e._insertCharacters(t),e.framesetOk=!1}function Kn(e,t){e.openElements.tmplCount===0&&e.treeAdapter.adoptAttributes(e.openElements.items[0],t.attrs)}function qn(e,t){let n=e.openElements.tryPeekProperlyNestedBodyElement();n&&e.openElements.tmplCount===0&&(e.framesetOk=!1,e.treeAdapter.adoptAttributes(n,t.attrs))}function Jn(e,t){let n=e.openElements.tryPeekProperlyNestedBodyElement();e.framesetOk&&n&&(e.treeAdapter.detachNode(n),e.openElements.popAllUpToHtmlElement(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_FRAMESET)}function Yn(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML)}function Xn(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e.openElements.currentTagId!==void 0&&$e.has(e.openElements.currentTagId)&&e.openElements.pop(),e._insertElement(t,L.HTML)}function Zn(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML),e.skipNextNewLine=!0,e.framesetOk=!1}function Qn(e,t){let n=e.openElements.tmplCount>0;(!e.formElement||n)&&(e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML),n||(e.formElement=e.openElements.current))}function $n(e,t){e.framesetOk=!1;let n=t.tagID===B.LI?e.openElements.indexOfTopmost(B.LI):Math.max(e.openElements.indexOfTopmost(B.DD),e.openElements.indexOfTopmost(B.DT));if(n!==-1&&!e.openElements.hasListItemBoundaryAbove(n)){let t=e.openElements.tagIDs[n];e.openElements.generateImpliedEndTagsWithExclusion(t),e.openElements.popUntilTagNamePopped(t)}e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML)}function er(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML),e.tokenizer.state=U.PLAINTEXT}function tr(e,t){e.openElements.hasInScope(B.BUTTON)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(B.BUTTON)),e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML),e.framesetOk=!1}function nr(e,t){let n=e.activeFormattingElements.getElementEntryInScopeWithTagName(z.A);n&&(xn(e,t),e.openElements.remove(n.element),e.activeFormattingElements.removeEntry(n)),e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML),e.activeFormattingElements.pushElement(e.openElements.current,t)}function rr(e,t){e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML),e.activeFormattingElements.pushElement(e.openElements.current,t)}function ir(e,t){e._reconstructActiveFormattingElements(),e.openElements.hasInScope(B.NOBR)&&(xn(e,t),e._reconstructActiveFormattingElements()),e._insertElement(t,L.HTML),e.activeFormattingElements.pushElement(e.openElements.current,t)}function ar(e,t){e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML),e.activeFormattingElements.insertMarker(),e.framesetOk=!1}function or(e,t){e.treeAdapter.getDocumentMode(e.document)!==R.QUIRKS&&e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._insertElement(t,L.HTML),e.framesetOk=!1,e.insertionMode=Y.IN_TABLE}function sr(e,t){e._reconstructActiveFormattingElements(),e._appendElement(t,L.HTML),e.framesetOk=!1,t.ackSelfClosing=!0}function cr(e){let t=k(e,Ye.TYPE);return t!=null&&t.toLowerCase()===sn}function lr(e,t){e._reconstructActiveFormattingElements(),e._appendElement(t,L.HTML),cr(t)||(e.framesetOk=!1),t.ackSelfClosing=!0}function ur(e,t){e._appendElement(t,L.HTML),t.ackSelfClosing=!0}function dr(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._appendElement(t,L.HTML),e.framesetOk=!1,t.ackSelfClosing=!0}function fr(e,t){t.tagName=z.IMG,t.tagID=B.IMG,sr(e,t)}function pr(e,t){e._insertElement(t,L.HTML),e.skipNextNewLine=!0,e.tokenizer.state=U.RCDATA,e.originalInsertionMode=e.insertionMode,e.framesetOk=!1,e.insertionMode=Y.TEXT}function mr(e,t){e.openElements.hasInButtonScope(B.P)&&e._closePElement(),e._reconstructActiveFormattingElements(),e.framesetOk=!1,e._switchToTextParsing(t,U.RAWTEXT)}function hr(e,t){e.framesetOk=!1,e._switchToTextParsing(t,U.RAWTEXT)}function gr(e,t){e._switchToTextParsing(t,U.RAWTEXT)}function _r(e,t){e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML),e.framesetOk=!1,e.insertionMode=e.insertionMode===Y.IN_TABLE||e.insertionMode===Y.IN_CAPTION||e.insertionMode===Y.IN_TABLE_BODY||e.insertionMode===Y.IN_ROW||e.insertionMode===Y.IN_CELL?Y.IN_SELECT_IN_TABLE:Y.IN_SELECT}function vr(e,t){e.openElements.currentTagId===B.OPTION&&e.openElements.pop(),e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML)}function yr(e,t){e.openElements.hasInScope(B.RUBY)&&e.openElements.generateImpliedEndTags(),e._insertElement(t,L.HTML)}function br(e,t){e.openElements.hasInScope(B.RUBY)&&e.openElements.generateImpliedEndTagsWithExclusion(B.RTC),e._insertElement(t,L.HTML)}function xr(e,t){e._reconstructActiveFormattingElements(),Qt(t),en(t),t.selfClosing?e._appendElement(t,L.MATHML):e._insertElement(t,L.MATHML),t.ackSelfClosing=!0}function Sr(e,t){e._reconstructActiveFormattingElements(),$t(t),en(t),t.selfClosing?e._appendElement(t,L.SVG):e._insertElement(t,L.SVG),t.ackSelfClosing=!0}function Cr(e,t){e._reconstructActiveFormattingElements(),e._insertElement(t,L.HTML)}function Z(e,t){switch(t.tagID){case B.I:case B.S:case B.B:case B.U:case B.EM:case B.TT:case B.BIG:case B.CODE:case B.FONT:case B.SMALL:case B.STRIKE:case B.STRONG:rr(e,t);break;case B.A:nr(e,t);break;case B.H1:case B.H2:case B.H3:case B.H4:case B.H5:case B.H6:Xn(e,t);break;case B.P:case B.DL:case B.OL:case B.UL:case B.DIV:case B.DIR:case B.NAV:case B.MAIN:case B.MENU:case B.ASIDE:case B.CENTER:case B.FIGURE:case B.FOOTER:case B.HEADER:case B.HGROUP:case B.DIALOG:case B.DETAILS:case B.ADDRESS:case B.ARTICLE:case B.SEARCH:case B.SECTION:case B.SUMMARY:case B.FIELDSET:case B.BLOCKQUOTE:case B.FIGCAPTION:Yn(e,t);break;case B.LI:case B.DD:case B.DT:$n(e,t);break;case B.BR:case B.IMG:case B.WBR:case B.AREA:case B.EMBED:case B.KEYGEN:sr(e,t);break;case B.HR:dr(e,t);break;case B.RB:case B.RTC:yr(e,t);break;case B.RT:case B.RP:br(e,t);break;case B.PRE:case B.LISTING:Zn(e,t);break;case B.XMP:mr(e,t);break;case B.SVG:Sr(e,t);break;case B.HTML:Kn(e,t);break;case B.BASE:case B.LINK:case B.META:case B.STYLE:case B.TITLE:case B.SCRIPT:case B.BGSOUND:case B.BASEFONT:case B.TEMPLATE:X(e,t);break;case B.BODY:qn(e,t);break;case B.FORM:Qn(e,t);break;case B.NOBR:ir(e,t);break;case B.MATH:xr(e,t);break;case B.TABLE:or(e,t);break;case B.INPUT:lr(e,t);break;case B.PARAM:case B.TRACK:case B.SOURCE:ur(e,t);break;case B.IMAGE:fr(e,t);break;case B.BUTTON:tr(e,t);break;case B.APPLET:case B.OBJECT:case B.MARQUEE:ar(e,t);break;case B.IFRAME:hr(e,t);break;case B.SELECT:_r(e,t);break;case B.OPTION:case B.OPTGROUP:vr(e,t);break;case B.NOEMBED:case B.NOFRAMES:gr(e,t);break;case B.FRAMESET:Jn(e,t);break;case B.TEXTAREA:pr(e,t);break;case B.NOSCRIPT:e.options.scriptingEnabled?gr(e,t):Cr(e,t);break;case B.PLAINTEXT:er(e,t);break;case B.COL:case B.TH:case B.TD:case B.TR:case B.HEAD:case B.FRAME:case B.TBODY:case B.TFOOT:case B.THEAD:case B.CAPTION:case B.COLGROUP:break;default:Cr(e,t)}}function wr(e,t){if(e.openElements.hasInScope(B.BODY)&&(e.insertionMode=Y.AFTER_BODY,e.options.sourceCodeLocationInfo)){let n=e.openElements.tryPeekProperlyNestedBodyElement();n&&e._setEndLocation(n,t)}}function Tr(e,t){e.openElements.hasInScope(B.BODY)&&(e.insertionMode=Y.AFTER_BODY,bi(e,t))}function Er(e,t){let n=t.tagID;e.openElements.hasInScope(n)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(n))}function Dr(e){let t=e.openElements.tmplCount>0,{formElement:n}=e;t||(e.formElement=null),(n||t)&&e.openElements.hasInScope(B.FORM)&&(e.openElements.generateImpliedEndTags(),t?e.openElements.popUntilTagNamePopped(B.FORM):n&&e.openElements.remove(n))}function Or(e){e.openElements.hasInButtonScope(B.P)||e._insertFakeElement(z.P,B.P),e._closePElement()}function kr(e){e.openElements.hasInListItemScope(B.LI)&&(e.openElements.generateImpliedEndTagsWithExclusion(B.LI),e.openElements.popUntilTagNamePopped(B.LI))}function Ar(e,t){let n=t.tagID;e.openElements.hasInScope(n)&&(e.openElements.generateImpliedEndTagsWithExclusion(n),e.openElements.popUntilTagNamePopped(n))}function jr(e){e.openElements.hasNumberedHeaderInScope()&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilNumberedHeaderPopped())}function Mr(e,t){let n=t.tagID;e.openElements.hasInScope(n)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(n),e.activeFormattingElements.clearToLastMarker())}function Nr(e){e._reconstructActiveFormattingElements(),e._insertFakeElement(z.BR,B.BR),e.openElements.pop(),e.framesetOk=!1}function Pr(e,t){let n=t.tagID,r=n===B.UNKNOWN?e.openElements.indexOfTopmostByName(L.HTML,t.tagName):e.openElements.indexOfTopmost(n);r>0&&!e.openElements.hasSpecialElementAbove(r)&&(e.openElements.generateImpliedEndTagsWithExclusion(n),e.openElements.stackTop>=r&&e.openElements.shortenToLength(r))}function Fr(e,t){switch(t.tagID){case B.A:case B.B:case B.I:case B.S:case B.U:case B.EM:case B.TT:case B.BIG:case B.CODE:case B.FONT:case B.NOBR:case B.SMALL:case B.STRIKE:case B.STRONG:xn(e,t);break;case B.P:Or(e);break;case B.DL:case B.UL:case B.OL:case B.DIR:case B.DIV:case B.NAV:case B.PRE:case B.MAIN:case B.MENU:case B.ASIDE:case B.BUTTON:case B.CENTER:case B.FIGURE:case B.FOOTER:case B.HEADER:case B.HGROUP:case B.DIALOG:case B.ADDRESS:case B.ARTICLE:case B.DETAILS:case B.SEARCH:case B.SECTION:case B.SUMMARY:case B.LISTING:case B.FIELDSET:case B.BLOCKQUOTE:case B.FIGCAPTION:Er(e,t);break;case B.LI:kr(e);break;case B.DD:case B.DT:Ar(e,t);break;case B.H1:case B.H2:case B.H3:case B.H4:case B.H5:case B.H6:jr(e);break;case B.BR:Nr(e);break;case B.BODY:wr(e,t);break;case B.HTML:Tr(e,t);break;case B.FORM:Dr(e);break;case B.APPLET:case B.OBJECT:case B.MARQUEE:Mr(e,t);break;case B.TEMPLATE:Fn(e,t);break;default:Pr(e,t)}}function Ir(e,t){e.tmplInsertionModeStack.length>0?vi(e,t):Tn(e,t)}function Lr(e,t){var n;t.tagID===B.SCRIPT&&((n=e.scriptHandler)==null||n.call(e,e.openElements.current)),e.openElements.pop(),e.insertionMode=e.originalInsertionMode}function Rr(e,t){e._err(t,E.eofInElementThatCanContainOnlyText),e.openElements.pop(),e.insertionMode=e.originalInsertionMode,e.onEof(t)}function zr(e,t){if(e.openElements.currentTagId!==void 0&&fn.has(e.openElements.currentTagId))switch(e.pendingCharacterTokens.length=0,e.hasNonWhitespacePendingCharacterToken=!1,e.originalInsertionMode=e.insertionMode,e.insertionMode=Y.IN_TABLE_TEXT,t.type){case O.CHARACTER:Qr(e,t);break;case O.WHITESPACE_CHARACTER:Zr(e,t)}else Xr(e,t)}function Br(e,t){e.openElements.clearBackToTableContext(),e.activeFormattingElements.insertMarker(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_CAPTION}function Vr(e,t){e.openElements.clearBackToTableContext(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_COLUMN_GROUP}function Hr(e,t){e.openElements.clearBackToTableContext(),e._insertFakeElement(z.COLGROUP,B.COLGROUP),e.insertionMode=Y.IN_COLUMN_GROUP,ri(e,t)}function Ur(e,t){e.openElements.clearBackToTableContext(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_TABLE_BODY}function Wr(e,t){e.openElements.clearBackToTableContext(),e._insertFakeElement(z.TBODY,B.TBODY),e.insertionMode=Y.IN_TABLE_BODY,oi(e,t)}function Gr(e,t){e.openElements.hasInTableScope(B.TABLE)&&(e.openElements.popUntilTagNamePopped(B.TABLE),e._resetInsertionMode(),e._processStartTag(t))}function Kr(e,t){cr(t)?e._appendElement(t,L.HTML):Xr(e,t),t.ackSelfClosing=!0}function qr(e,t){!e.formElement&&e.openElements.tmplCount===0&&(e._insertElement(t,L.HTML),e.formElement=e.openElements.current,e.openElements.pop())}function Jr(e,t){switch(t.tagID){case B.TD:case B.TH:case B.TR:Wr(e,t);break;case B.STYLE:case B.SCRIPT:case B.TEMPLATE:X(e,t);break;case B.COL:Hr(e,t);break;case B.FORM:qr(e,t);break;case B.TABLE:Gr(e,t);break;case B.TBODY:case B.TFOOT:case B.THEAD:Ur(e,t);break;case B.INPUT:Kr(e,t);break;case B.CAPTION:Br(e,t);break;case B.COLGROUP:Vr(e,t);break;default:Xr(e,t)}}function Yr(e,t){switch(t.tagID){case B.TABLE:e.openElements.hasInTableScope(B.TABLE)&&(e.openElements.popUntilTagNamePopped(B.TABLE),e._resetInsertionMode());break;case B.TEMPLATE:Fn(e,t);break;case B.BODY:case B.CAPTION:case B.COL:case B.COLGROUP:case B.HTML:case B.TBODY:case B.TD:case B.TFOOT:case B.TH:case B.THEAD:case B.TR:break;default:Xr(e,t)}}function Xr(e,t){let n=e.fosterParentingEnabled;e.fosterParentingEnabled=!0,Un(e,t),e.fosterParentingEnabled=n}function Zr(e,t){e.pendingCharacterTokens.push(t)}function Qr(e,t){e.pendingCharacterTokens.push(t),e.hasNonWhitespacePendingCharacterToken=!0}function $r(e,t){let n=0;if(e.hasNonWhitespacePendingCharacterToken)for(;n<e.pendingCharacterTokens.length;n++)Xr(e,e.pendingCharacterTokens[n]);else for(;n<e.pendingCharacterTokens.length;n++)e._insertCharacters(e.pendingCharacterTokens[n]);e.insertionMode=e.originalInsertionMode,e._processToken(t)}var ei=new Set([B.CAPTION,B.COL,B.COLGROUP,B.TBODY,B.TD,B.TFOOT,B.TH,B.THEAD,B.TR]);function ti(e,t){let n=t.tagID;ei.has(n)?e.openElements.hasInTableScope(B.CAPTION)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(B.CAPTION),e.activeFormattingElements.clearToLastMarker(),e.insertionMode=Y.IN_TABLE,Jr(e,t)):Z(e,t)}function ni(e,t){let n=t.tagID;switch(n){case B.CAPTION:case B.TABLE:e.openElements.hasInTableScope(B.CAPTION)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(B.CAPTION),e.activeFormattingElements.clearToLastMarker(),e.insertionMode=Y.IN_TABLE,n===B.TABLE&&Yr(e,t));break;case B.BODY:case B.COL:case B.COLGROUP:case B.HTML:case B.TBODY:case B.TD:case B.TFOOT:case B.TH:case B.THEAD:case B.TR:break;default:Fr(e,t)}}function ri(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.COL:e._appendElement(t,L.HTML),t.ackSelfClosing=!0;break;case B.TEMPLATE:X(e,t);break;default:ai(e,t)}}function ii(e,t){switch(t.tagID){case B.COLGROUP:e.openElements.currentTagId===B.COLGROUP&&(e.openElements.pop(),e.insertionMode=Y.IN_TABLE);break;case B.TEMPLATE:Fn(e,t);break;case B.COL:break;default:ai(e,t)}}function ai(e,t){e.openElements.currentTagId===B.COLGROUP&&(e.openElements.pop(),e.insertionMode=Y.IN_TABLE,e._processToken(t))}function oi(e,t){switch(t.tagID){case B.TR:e.openElements.clearBackToTableBodyContext(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_ROW;break;case B.TH:case B.TD:e.openElements.clearBackToTableBodyContext(),e._insertFakeElement(z.TR,B.TR),e.insertionMode=Y.IN_ROW,ci(e,t);break;case B.CAPTION:case B.COL:case B.COLGROUP:case B.TBODY:case B.TFOOT:case B.THEAD:e.openElements.hasTableBodyContextInTableScope()&&(e.openElements.clearBackToTableBodyContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE,Jr(e,t));break;default:Jr(e,t)}}function si(e,t){let n=t.tagID;switch(t.tagID){case B.TBODY:case B.TFOOT:case B.THEAD:e.openElements.hasInTableScope(n)&&(e.openElements.clearBackToTableBodyContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE);break;case B.TABLE:e.openElements.hasTableBodyContextInTableScope()&&(e.openElements.clearBackToTableBodyContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE,Yr(e,t));break;case B.BODY:case B.CAPTION:case B.COL:case B.COLGROUP:case B.HTML:case B.TD:case B.TH:case B.TR:break;default:Yr(e,t)}}function ci(e,t){switch(t.tagID){case B.TH:case B.TD:e.openElements.clearBackToTableRowContext(),e._insertElement(t,L.HTML),e.insertionMode=Y.IN_CELL,e.activeFormattingElements.insertMarker();break;case B.CAPTION:case B.COL:case B.COLGROUP:case B.TBODY:case B.TFOOT:case B.THEAD:case B.TR:e.openElements.hasInTableScope(B.TR)&&(e.openElements.clearBackToTableRowContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE_BODY,oi(e,t));break;default:Jr(e,t)}}function li(e,t){switch(t.tagID){case B.TR:e.openElements.hasInTableScope(B.TR)&&(e.openElements.clearBackToTableRowContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE_BODY);break;case B.TABLE:e.openElements.hasInTableScope(B.TR)&&(e.openElements.clearBackToTableRowContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE_BODY,si(e,t));break;case B.TBODY:case B.TFOOT:case B.THEAD:(e.openElements.hasInTableScope(t.tagID)||e.openElements.hasInTableScope(B.TR))&&(e.openElements.clearBackToTableRowContext(),e.openElements.pop(),e.insertionMode=Y.IN_TABLE_BODY,si(e,t));break;case B.BODY:case B.CAPTION:case B.COL:case B.COLGROUP:case B.HTML:case B.TD:case B.TH:break;default:Yr(e,t)}}function ui(e,t){let n=t.tagID;ei.has(n)?(e.openElements.hasInTableScope(B.TD)||e.openElements.hasInTableScope(B.TH))&&(e._closeTableCell(),ci(e,t)):Z(e,t)}function di(e,t){let n=t.tagID;switch(n){case B.TD:case B.TH:e.openElements.hasInTableScope(n)&&(e.openElements.generateImpliedEndTags(),e.openElements.popUntilTagNamePopped(n),e.activeFormattingElements.clearToLastMarker(),e.insertionMode=Y.IN_ROW);break;case B.TABLE:case B.TBODY:case B.TFOOT:case B.THEAD:case B.TR:e.openElements.hasInTableScope(n)&&(e._closeTableCell(),li(e,t));break;case B.BODY:case B.CAPTION:case B.COL:case B.COLGROUP:case B.HTML:break;default:Fr(e,t)}}function fi(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.OPTION:e.openElements.currentTagId===B.OPTION&&e.openElements.pop(),e._insertElement(t,L.HTML);break;case B.OPTGROUP:e.openElements.currentTagId===B.OPTION&&e.openElements.pop(),e.openElements.currentTagId===B.OPTGROUP&&e.openElements.pop(),e._insertElement(t,L.HTML);break;case B.HR:e.openElements.currentTagId===B.OPTION&&e.openElements.pop(),e.openElements.currentTagId===B.OPTGROUP&&e.openElements.pop(),e._appendElement(t,L.HTML),t.ackSelfClosing=!0;break;case B.INPUT:case B.KEYGEN:case B.TEXTAREA:case B.SELECT:e.openElements.hasInSelectScope(B.SELECT)&&(e.openElements.popUntilTagNamePopped(B.SELECT),e._resetInsertionMode(),t.tagID!==B.SELECT&&e._processStartTag(t));break;case B.SCRIPT:case B.TEMPLATE:X(e,t)}}function pi(e,t){switch(t.tagID){case B.OPTGROUP:e.openElements.stackTop>0&&e.openElements.currentTagId===B.OPTION&&e.openElements.tagIDs[e.openElements.slotBelow(e.openElements.stackTop)]===B.OPTGROUP&&e.openElements.pop(),e.openElements.currentTagId===B.OPTGROUP&&e.openElements.pop();break;case B.OPTION:e.openElements.currentTagId===B.OPTION&&e.openElements.pop();break;case B.SELECT:e.openElements.hasInSelectScope(B.SELECT)&&(e.openElements.popUntilTagNamePopped(B.SELECT),e._resetInsertionMode());break;case B.TEMPLATE:Fn(e,t)}}function mi(e,t){let n=t.tagID;n===B.CAPTION||n===B.TABLE||n===B.TBODY||n===B.TFOOT||n===B.THEAD||n===B.TR||n===B.TD||n===B.TH?(e.openElements.popUntilTagNamePopped(B.SELECT),e._resetInsertionMode(),e._processStartTag(t)):fi(e,t)}function hi(e,t){let n=t.tagID;n===B.CAPTION||n===B.TABLE||n===B.TBODY||n===B.TFOOT||n===B.THEAD||n===B.TR||n===B.TD||n===B.TH?e.openElements.hasInTableScope(n)&&(e.openElements.popUntilTagNamePopped(B.SELECT),e._resetInsertionMode(),e.onEndTag(t)):pi(e,t)}function gi(e,t){switch(t.tagID){case B.BASE:case B.BASEFONT:case B.BGSOUND:case B.LINK:case B.META:case B.NOFRAMES:case B.SCRIPT:case B.STYLE:case B.TEMPLATE:case B.TITLE:X(e,t);break;case B.CAPTION:case B.COLGROUP:case B.TBODY:case B.TFOOT:case B.THEAD:e.tmplInsertionModeStack[e.tmplInsertionModeStack.length-1]=Y.IN_TABLE,e.insertionMode=Y.IN_TABLE,Jr(e,t);break;case B.COL:e.tmplInsertionModeStack[e.tmplInsertionModeStack.length-1]=Y.IN_COLUMN_GROUP,e.insertionMode=Y.IN_COLUMN_GROUP,ri(e,t);break;case B.TR:e.tmplInsertionModeStack[e.tmplInsertionModeStack.length-1]=Y.IN_TABLE_BODY,e.insertionMode=Y.IN_TABLE_BODY,oi(e,t);break;case B.TD:case B.TH:e.tmplInsertionModeStack[e.tmplInsertionModeStack.length-1]=Y.IN_ROW,e.insertionMode=Y.IN_ROW,ci(e,t);break;default:e.tmplInsertionModeStack[e.tmplInsertionModeStack.length-1]=Y.IN_BODY,e.insertionMode=Y.IN_BODY,Z(e,t)}}function _i(e,t){t.tagID===B.TEMPLATE&&Fn(e,t)}function vi(e,t){if(e.openElements.tmplCount>0){do e.openElements.popUntilTagNamePopped(B.TEMPLATE),e.activeFormattingElements.clearToLastMarker(),e.tmplInsertionModeStack.pop();while(e.openElements.tmplCount>0);e._resetInsertionMode(),e.onEof(t)}else Tn(e,t)}function yi(e,t){t.tagID===B.HTML?Z(e,t):xi(e,t)}function bi(e,t){if(t.tagID===B.HTML){if(e.fragmentContext||(e.insertionMode=Y.AFTER_AFTER_BODY),e.options.sourceCodeLocationInfo&&e.openElements.tagIDs[0]===B.HTML){e._setEndLocation(e.openElements.items[0],t);let n=e.openElements.items[1];n&&!e.treeAdapter.getNodeSourceCodeLocation(n)?.endTag&&e._setEndLocation(n,t)}}else xi(e,t)}function xi(e,t){e.insertionMode=Y.IN_BODY,Un(e,t)}function Si(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.FRAMESET:e._insertElement(t,L.HTML);break;case B.FRAME:e._appendElement(t,L.HTML),t.ackSelfClosing=!0;break;case B.NOFRAMES:X(e,t)}}function Ci(e,t){t.tagID===B.FRAMESET&&!e.openElements.isRootHtmlElementCurrent()&&(e.openElements.pop(),!e.fragmentContext&&e.openElements.currentTagId!==B.FRAMESET&&(e.insertionMode=Y.AFTER_FRAMESET))}function wi(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.NOFRAMES:X(e,t)}}function Ti(e,t){t.tagID===B.HTML&&(e.insertionMode=Y.AFTER_AFTER_FRAMESET)}function Ei(e,t){t.tagID===B.HTML?Z(e,t):Di(e,t)}function Di(e,t){e.insertionMode=Y.IN_BODY,Un(e,t)}function Oi(e,t){switch(t.tagID){case B.HTML:Z(e,t);break;case B.NOFRAMES:X(e,t)}}function ki(e,t){t.chars=`�`,e._insertCharacters(t)}function Ai(e,t){e._insertCharacters(t),e.framesetOk=!1}function ji(e){for(;e.treeAdapter.getNamespaceURI(e.openElements.current)!==L.HTML&&e.openElements.currentTagId!==void 0&&!e._isIntegrationPoint(e.openElements.currentTagId,e.openElements.current);)e.openElements.pop()}function Mi(e,t){if(Zt(t))ji(e),e._startTagOutsideForeignContent(t);else{let n=e._getAdjustedCurrentElement(),r=e.treeAdapter.getNamespaceURI(n);r===L.MATHML?Qt(t):r===L.SVG&&(tn(t),$t(t)),en(t),t.selfClosing?e._appendElement(t,r):e._insertElement(t,r),t.ackSelfClosing=!0}}function Ni(e,t){if(t.tagID===B.P||t.tagID===B.BR){ji(e),e._endTagOutsideForeignContent(t);return}if(e.openElements.stackTop===0)return;let{tagName:n}=t,r=Yt.get(n),i=e.fragmentContext?e.treeAdapter.getNamespaceURI(e.fragmentContext):L.HTML,a=Math.max(e.openElements.indexOfTopmostByName(L.SVG,n),e.openElements.indexOfTopmostByName(L.MATHML,n),r===void 0?-1:e.openElements.indexOfTopmostByName(L.SVG,r),i===L.HTML||i===L.SVG||i===L.MATHML?-1:e.openElements.indexOfTopmostByName(i,n));a>e.openElements.indexOfTopmostHtmlElement()?(t.tagName=e.treeAdapter.getTagName(e.openElements.items[a]),e.openElements.shortenToLength(a)):e._endTagOutsideForeignContent(t)}z.AREA,z.BASE,z.BASEFONT,z.BGSOUND,z.BR,z.COL,z.EMBED,z.FRAME,z.HR,z.IMG,z.INPUT,z.KEYGEN,z.LINK,z.META,z.PARAM,z.SOURCE,z.TRACK,z.WBR;function Pi(e,t){return mn.parse(e,t)}var Fi=`data-rh-loc`,Ii=new Set([`script`,`style`,`textarea`,`title`,`xmp`,`iframe`,`noembed`,`noframes`,`noscript`,`plaintext`]),Li=`http://www.w3.org/1999/xhtml`;function Ri(e){return Pi(e.startsWith(`﻿`)?` `+e.slice(1):e,{sourceCodeLocationInfo:!0})}var zi=e=>(e.tagName===`template`&&e.content?e.content.childNodes:e.childNodes)||[];function Bi(e,t=Ri(e)){let n=new Map,r=[],i=[],a=[[t,null,0]];for(;a.length;){let[e,t,o]=a.pop(),s=e.sourceCodeLocation,c=t;if(e.tagName&&s?.startTag&&n.has(s.startTag.startOffset)?i.push({loc:s.startTag.startOffset,node:e}):e.tagName&&s?.startTag&&(c={loc:s.startTag.startOffset,tag:e.tagName,node:e,start:s.startOffset,end:s.endOffset,tagEnd:s.startTag.endOffset,innerStart:s.startTag.endOffset,innerEnd:s.endTag?s.endTag.startOffset:null,parent:t?.loc??null,depth:o},n.set(c.loc,c),r.push(c)),e.tagName===`template`&&e.content)continue;let l=e.childNodes||[];for(let e=l.length-1;e>=0;e--)l[e].tagName&&a.push([l[e],c,o+1])}return{doc:t,byLoc:n,list:r,copies:i}}function Vi(e,t){let n=t.sourceCodeLocation.startTag,r=n.endOffset;return e[r-2]===`/`&&!Object.values(n.attrs||{}).some(e=>e.endOffset===r-1)?r-2:r-1}function Hi(e,t){return/[ \t\n\f\r]/.test(e[t-1])?``:` `}function Ui(e,t,n=0){let r=t.node.sourceCodeLocation.startTag.attrs?.[Fi],i=Fi+`="`+t.loc+`"`;if(r)return[r.startOffset-n,i,r.endOffset-n];let a=Vi(e,t.node);return[a-n,Hi(e,a)+i]}function Wi(e,{inject:t=``,index:n=Bi(e),root:r=``,noRefresh:i=!1}={}){let a=[];for(let t of n.list)Ii.has(t.tag)&&t.tag!==`iframe`&&t.tag!==`textarea`||a.push(Ui(e,t));if(r)for(let t of oa(e,n.doc))a.push([t,r]);if(i)for(let t of Gi(e,n))a.push([t,`x-rh-`]);return t&&a.push([sa(e,n),t]),ca(e,a)}function Gi(e,t){let n=[];for(let r of t.list){if(r.tag!==`meta`||r.node.namespaceURI!==Li||(r.node.attrs.find(e=>e.name===`http-equiv`)?.value)?.trim().toLowerCase()!==`refresh`)continue;let t=na(e,r.node.sourceCodeLocation.startTag.attrs[`http-equiv`]);t&&n.push(t[0])}return n}var Ki={a:[`href`],area:[`href`],base:[`href`],link:[`href`,`imagesrcset`],script:[`src`],img:[`src`,`srcset`],source:[`src`,`srcset`],iframe:[`src`],frame:[`src`],embed:[`src`],track:[`src`],audio:[`src`],video:[`src`,`poster`],input:[`src`],object:[`data`],body:[`background`],table:[`background`],td:[`background`],th:[`background`]},qi=[`href`,`xlink:href`],Ji=e=>/^[\x00-\x20]*\/(?![/\\])/.test(e.replace(/[\t\n\r]/g,``)),Yi=String.raw`"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'`,Xi=String.raw`\/\*[\s\S]*?(?:\*\/|$)`,Zi=String.raw`[\t\n\f\r ]`,Qi=String.raw`(?<![\w\u0080-\uFFFF@#\\-])`,$i=new RegExp([String.raw`${Qi}url\(${Zi}*(?<url>${Yi}|(?:\\[\s\S]|[^()\t\n\f\r "'\\])+)${Zi}*\)`,`${Qi}@import(?:${Zi}|${Xi})*(?<import>${Yi})`,Yi,Xi].join(`|`),`dgi`);function ea(e,t=0){let n=[];for(let r of e.matchAll($i)){let e=r.groups.url??r.groups.import;if(!e)continue;let i=e[0]===`"`||e[0]===`'`?e.slice(1,-1):e;if(i.includes(`\\`)||!Ji(i))continue;let[a]=r.indices.groups.url??r.indices.groups.import;n.push(t+a+e.indexOf(`/`))}return n}function ta(e,t){return ca(e,ea(e).map(e=>[e,t]))}function na(e,t){let n=e.slice(t.startOffset,t.endOffset),r=n.indexOf(`=`);if(r<0)return null;let i=r+1;for(;i<n.length&&/[\t\n\f\r ]/.test(n[i]);)i++;let a=n.length;return(n[i]===`"`||n[i]===`'`)&&n.length-1>i&&n[n.length-1]===n[i]&&(i++,a--),[t.startOffset+i,t.startOffset+a]}function ra(e,t,n){if(!e.includes(`&`))return n(e).map(e=>t+e);let r=``,i=0,a=``,o=[],s=new b(u,e=>{a+=String.fromCodePoint(e)});for(let t=e.indexOf(`&`);t>=0;t=e.indexOf(`&`,t+1)){s.startEntity(y.Attribute),a=``;let n=s.write(e,t+1);n<0&&(n=s.end()),n!==0&&(r+=e.slice(i,t)+a,i=t+n,o.push([r.length,i-r.length]),t=i-1)}r+=e.slice(i);let c=0,l=[];for(let i of n(r)){for(;c<o.length&&o[c][0]<=i;)c++;let n=i+(o[c-1]?.[1]??0);e[n]===`/`&&l.push(t+n)}return l}function ia(e,t,n){if(!Ji(x(e.slice(t,n))))return null;let r=t;for(;r<n&&/[\t\n\f\r ]/.test(e[r]);)r++;return e[r]===`/`?r:null}function aa(e){let t=[],n=e.length,r=0;for(;r<n;){for(;r<n&&/[\t\n\f\r ,]/.test(e[r]);)r++;let i=r;for(;r<n&&!/[\t\n\f\r ]/.test(e[r]);)r++;if(r===i)break;if(e[i]===`/`&&Ji(e.slice(i,r))&&t.push(i),e[r-1]!==`,`)for(let t=0;r<n&&(e[r]!==`,`||t);r++)e[r]===`(`?t++:e[r]===`)`&&(t=Math.max(0,t-1))}return t}function oa(e,t,n=0,r=e.length){let i=[],a=new Set,o=[t];for(;o.length;){let t=o.pop(),s=zi(t);for(let e=s.length-1;e>=0;e--)s[e].tagName&&o.push(s[e]);let c=t.sourceCodeLocation,l=c?.startTag;if(!t.tagName||!l||a.has(l.startOffset)||l.startOffset<n||l.endOffset>r)continue;a.add(l.startOffset);let u=t.namespaceURI===Li?Ki[t.tagName]||[]:t.namespaceURI===`http://www.w3.org/2000/svg`?qi:[];for(let[t,n]of Object.entries(l.attrs||{})){let r=(u.includes(t)||t===`style`)&&na(e,n);if(!r)continue;let a=t===`style`?ea:t===`srcset`||t===`imagesrcset`?aa:null;if(a){let[t,n]=r;for(let r of ra(e.slice(t,n),t,a))i.push(r)}else{let t=ia(e,r[0],r[1]);t!=null&&i.push(t)}}if(t.tagName===`style`){let t=c.endTag?c.endTag.startOffset:c.endOffset;t<=r&&i.push(...ea(e.slice(l.endOffset,t),l.endOffset))}}return i}function sa(e,t){let n=t.list.find(e=>e.tag===`head`);if(n)return n.tagEnd;let r=t.list.find(e=>e.tag===`html`);return r?r.tagEnd:t.doc.childNodes.find(e=>e.nodeName===`#documentType`)?.sourceCodeLocation?.endOffset??+!!e.startsWith(`﻿`)}function ca(e,t){t.sort((e,t)=>e[0]-t[0]);let n=``,r=0;for(let[i,a,o=i]of t)i<r||(n+=e.slice(r,i)+a,r=o);return n+e.slice(r)}var la=[`marks.js`,`format-ui.js`,`runtime.js`];async function ua(e=new URL(`./`,import.meta.url)){return`;(() => {\n${(await Promise.all(la.map(t=>n.readFile(new URL(t,e),`utf8`)))).join(`
+`)}\n})()\n`}var da=`;(() => {
+// Inline marks (bold, italic, link, ...) on the element being edited.
+//
+// Not document.execCommand: it rewrites the author's own tags (<strong class=k>
+// becomes <span class=k>), and what the source keeps byte for byte must stay the
+// same element here. Every element under the edited root is one of:
+//   [LOC]   written in the source at that offset
+//   [COPY]  the other part of a source element that was split (same start tag)
+//   [MARK]  added by this file
+//   <br>    a line break
+// Anything else was put in by the browser while editing, and scrub() unwraps it.
+//
+// Places are counted in text positions: characters, plus one for each <br>. Marks
+// never change the text, so a selection taken as positions survives them.
+//
+// This file is concatenated with runtime.js (see bundle.mjs) and runs in its scope.
+// eslint-disable-next-line no-unused-vars
+function createMarks({ LOC, COPY, MARK, adopt }) {
+  const DEFS = {
+    bold: { tag: 'strong', tags: ['strong', 'b'], css: 'font-weight', seen: (cs) => (parseInt(cs.fontWeight, 10) || 400) >= 600 },
+    italic: { tag: 'em', tags: ['em', 'i'], css: 'font-style', seen: (cs) => cs.fontStyle !== 'normal' },
+    underline: { tag: 'u', tags: ['u'] },
+    strike: { tag: 's', tags: ['s', 'del'] },
+    code: { tag: 'code', tags: ['code'] },
+    link: { tag: 'a', tags: ['a'] },
+  }
+  const ids = new Map() // loc -> the id a split element had: its first part keeps it (reset for each edit)
+
+  const isText = (n) => n.nodeType === 3
+  const isBr = (n) => n.nodeType === 1 && n.tagName === 'BR'
+  const tagOf = (n) => n.tagName.toLowerCase()
+
+  // ---------- text positions ----------
+  function leaves(root) {
+    const out = []
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) if ((isText(n) && n.length) || isBr(n)) out.push(n)
+    return out
+  }
+  const sizeOf = (n) => (isText(n) ? n.length : 1)
+  const lengthOf = (root) => leaves(root).reduce((sum, n) => sum + sizeOf(n), 0)
+
+  function toPos(root, node, offset) {
+    let pos = 0
+    if (isText(node)) {
+      for (const n of leaves(root)) {
+        if (n === node) return pos + offset
+        if (node.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) return pos
+        pos += sizeOf(n)
+      }
+      return pos
+    }
+    const next = node.childNodes[offset]
+    for (const n of leaves(root)) {
+      const before = next
+        ? next.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING
+        : node.contains(n) || node.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING
+      if (!before) break
+      pos += sizeOf(n)
+    }
+    return pos
+  }
+
+  // The DOM point for a position. Between two leaves, \`ahead\` picks the start of the
+  // later one (where a selection starts) over the end of the earlier (where one ends,
+  // and where a caret goes on typing in the same mark).
+  function fromPos(root, pos, ahead = false) {
+    let at = 0
+    let last = null
+    for (const n of leaves(root)) {
+      const end = at + sizeOf(n)
+      if (pos < end || (pos === end && !ahead && isText(n))) {
+        if (isText(n)) return { node: n, offset: Math.max(0, pos - at) }
+        return { node: n.parentNode, offset: [...n.parentNode.childNodes].indexOf(n) }
+      }
+      last = n
+      at = end
+    }
+    if (!last) return { node: root, offset: 0 }
+    if (isText(last)) return { node: last, offset: last.length }
+    return { node: last.parentNode, offset: [...last.parentNode.childNodes].indexOf(last) + 1 }
+  }
+
+  function getSpan(root) {
+    const s = getSelection()
+    if (!s?.rangeCount) return null
+    const r = s.getRangeAt(0)
+    if (!root.contains(r.startContainer) || !root.contains(r.endContainer)) return null
+    return { start: toPos(root, r.startContainer, r.startOffset), end: toPos(root, r.endContainer, r.endOffset) }
+  }
+  function rangeOf(root, { start, end }) {
+    const r = document.createRange()
+    const a = fromPos(root, start, start !== end)
+    const b = start === end ? a : fromPos(root, end)
+    r.setStart(a.node, a.offset)
+    r.setEnd(b.node, b.offset)
+    return r
+  }
+  function setSpan(root, span) {
+    const s = getSelection()
+    if (!s || !span) return
+    s.removeAllRanges()
+    s.addRange(rangeOf(root, span))
+  }
+
+  // Without the spaces at either end: a double-click or a drag often takes one along.
+  function trim(root, { start, end }) {
+    const chars = leaves(root).map((n) => (isText(n) ? n.data : '\\n')).join('')
+    let a = start
+    let b = end
+    while (a < b && /\\s/.test(chars[a])) a++
+    while (b > a && /\\s/.test(chars[b - 1])) b--
+    return a < b ? { start: a, end: b } : { start, end }
+  }
+
+  // The leaves of [start, end), with text nodes cut at both ends.
+  function cut(root, { start, end }) {
+    const out = []
+    let pos = 0
+    for (const n of leaves(root)) {
+      const size = sizeOf(n)
+      const a = Math.max(start - pos, 0)
+      const b = Math.min(end - pos, size)
+      if (a < b) {
+        let part = n
+        if (isText(n)) {
+          if (b < size) n.splitText(b)
+          if (a > 0) part = n.splitText(a)
+        }
+        out.push(part)
+      }
+      pos += size
+    }
+    return out
+  }
+  function touched(root, { start, end }) {
+    let pos = 0
+    return leaves(root).filter((n) => {
+      const from = pos
+      pos += sizeOf(n)
+      return start === end ? from <= start && start <= pos : from < end && pos > start
+    })
+  }
+
+  // ---------- reading marks ----------
+  const carrier = (root, node, def) => {
+    for (let n = node.parentElement; n && n !== root; n = n.parentElement) if (def.tags.includes(tagOf(n))) return n
+    return null
+  }
+  // Bold and italic go by what the person sees: a heading's text is bold without a tag.
+  const has = (root, node, def) => !!carrier(root, node, def) || !!def.seen?.(getComputedStyle(node.parentElement))
+
+  // 'on', 'off' or 'mixed' for each mark, and the link the span sits in.
+  function state(root, span) {
+    // without the spaces at the ends: apply() leaves them out as well
+    let nodes = touched(root, span.start === span.end ? span : trim(root, span)).filter(isText)
+    if (span.start === span.end) nodes = nodes.slice(0, 1) // typing goes on in the text before the caret
+    const inked = nodes.filter((n) => /\\S/.test(n.data))
+    if (inked.length) nodes = inked
+    const out = {}
+    for (const [name, def] of Object.entries(DEFS)) {
+      const on = nodes.filter((n) => has(root, n, def)).length
+      out[name] = !on ? 'off' : on === nodes.length ? 'on' : 'mixed'
+    }
+    const links = new Set(nodes.map((n) => carrier(root, n, DEFS.link)))
+    out.href = links.size === 1 ? [...links][0]?.getAttribute('href') ?? null : null
+    return out
+  }
+
+  // Two marks are side by side only with nothing between them: an empty element of the
+  // page's own (an anchor, an icon) or a comment stays where it is.
+  const blank = (n) => (isText(n) ? !n.length : n.nodeType === 1 && (n.hasAttribute(MARK) || n.hasAttribute(COPY)) && !filled(n))
+
+  // ---------- splitting ----------
+  const filled = (n) => (isText(n) ? n.length > 0 : isBr(n) || leaves(n).length > 0)
+  const hasBefore = (n) => {
+    for (let x = n.previousSibling; x; x = x.previousSibling) if (filled(x)) return true
+    return false
+  }
+  const hasAfter = (n) => {
+    for (let x = n.nextSibling; x; x = x.nextSibling) if (filled(x)) return true
+    return false
+  }
+  // The same element again, empty: the other part of a split.
+  function shell(el) {
+    const c = el.cloneNode(false)
+    const loc = c.getAttribute(LOC)
+    if (loc != null) {
+      if (el.id) ids.set(loc, el.id)
+      c.setAttribute(COPY, loc)
+      c.removeAttribute(LOC)
+    }
+    c.removeAttribute('id')
+    return c
+  }
+  function moveRest(from, into) {
+    for (let x = from; x; ) {
+      const next = x.nextSibling
+      into.append(x)
+      x = next
+    }
+  }
+  // Split \`el\` around the leaves first..last inside it; returns the part holding them.
+  function isolate(el, first, last) {
+    let mid = el
+    for (let n = first; n !== el; ) {
+      const p = n.parentNode
+      if (hasBefore(n)) {
+        const right = shell(p)
+        moveRest(n, right)
+        p.after(right)
+        n = right
+        if (p === el) {
+          mid = right
+          break
+        }
+      } else n = p
+    }
+    for (let n = last; n !== mid; ) {
+      const p = n.parentNode
+      if (hasAfter(n)) {
+        const right = shell(p)
+        moveRest(n.nextSibling, right)
+        p.after(right)
+      }
+      n = p
+    }
+    return mid
+  }
+  const lift = (el) => el.replaceWith(...el.childNodes)
+
+  // ---------- changing marks ----------
+  // Consecutive leaves that share a carrier, as [carrier, first, last].
+  function runs(root, nodes, find) {
+    const out = []
+    for (const n of nodes) {
+      const c = find(n)
+      if (!c) continue
+      const prev = out.at(-1)
+      if (prev && prev[0] === c) prev[2] = n
+      else out.push([c, n, n])
+    }
+    return out
+  }
+
+  // Take the mark's tags off \`nodes\`. A class or style on the tag is not part of the
+  // mark: that element stays, as a <span>.
+  function takeOff(root, nodes, def) {
+    for (;;) {
+      const next = runs(root, nodes, (n) => carrier(root, n, def))[0]
+      if (!next) return
+      const el = isolate(next[0], next[1], next[2])
+      const own = [...el.attributes].some((a) => a.name === 'class' || a.name === 'style')
+      if (own && def.tag !== 'a') {
+        const span = document.createElement('span')
+        for (const a of el.attributes) span.setAttribute(a.name, a.value)
+        span.append(...el.childNodes)
+        el.replaceWith(span)
+        const loc = span.getAttribute(LOC)
+        if (loc != null) adopt(Number(loc), span)
+      } else lift(el)
+    }
+  }
+  // Take back our own "not bold" spans around \`nodes\`.
+  function takeOffNormal(root, nodes, def) {
+    const find = (node) => {
+      for (let n = node.parentElement; n && n !== root; n = n.parentElement) {
+        if (n.hasAttribute(MARK) && tagOf(n) === 'span' && n.style.getPropertyValue(def.css) === 'normal') return n
+      }
+      return null
+    }
+    for (;;) {
+      const next = runs(root, nodes, find)[0]
+      if (!next) return
+      const el = isolate(next[0], next[1], next[2])
+      el.style.removeProperty(def.css)
+      if (!el.style.length) lift(el)
+    }
+  }
+
+  // Wrap \`nodes\` in as few new elements as possible: whole subtrees rather than their
+  // text, neighbors together, never past the element that holds the whole selection.
+  function wrap(root, nodes, make) {
+    const inside = new Set(nodes)
+    const covered = (el) => leaves(el).every((n) => inside.has(n))
+    let base = nodes[0]?.parentNode
+    while (base && base !== root && !nodes.every((n) => base.contains(n))) base = base.parentNode
+    const tops = []
+    for (const n of nodes) {
+      let top = n
+      while (top.parentNode !== base && covered(top.parentNode)) top = top.parentNode
+      if (tops.at(-1) !== top) tops.push(top)
+    }
+    const groups = []
+    for (const top of tops) {
+      let prev = top.previousSibling
+      while (prev && blank(prev)) prev = prev.previousSibling
+      const group = groups.at(-1)
+      if (group && group.at(-1) === prev) group.push(top)
+      else groups.push([top])
+    }
+    for (const group of groups) {
+      if (!group.some((n) => /\\S/.test(n.textContent))) continue
+      const el = make()
+      el.setAttribute(MARK, '')
+      group[0].before(el)
+      el.append(...group)
+    }
+  }
+
+  const make = (def, href) => () => {
+    const el = document.createElement(def.tag)
+    if (href) el.setAttribute('href', href)
+    return el
+  }
+
+  // Set or clear a mark on a span of the root's text. Returns the span it covered.
+  function apply(root, span, name, on, href = null) {
+    const def = DEFS[name]
+    const at = trim(root, span)
+    const nodes = cut(root, at)
+    const texts = nodes.filter(isText)
+    const missing = () => texts.filter((n) => !has(root, n, def))
+    if (name === 'link') {
+      const links = new Set(texts.map((n) => carrier(root, n, def)))
+      const [link] = links
+      if (on && links.size === 1 && link) {
+        // inside one link already: it now points elsewhere, as a whole
+        link.setAttribute('href', href)
+      } else {
+        takeOff(root, nodes, def) // breaks too: a link around a <br> alone must not end up inside another
+        if (on) wrap(root, nodes, make(def, href))
+      }
+    } else if (on) {
+      if (def.css && missing().length) takeOffNormal(root, missing(), def)
+      const todo = new Set(missing())
+      if (todo.size) wrap(root, nodes.filter((n) => isBr(n) || todo.has(n)), make(def))
+    } else {
+      takeOff(root, nodes, def)
+      const still = def.seen ? texts.filter((n) => has(root, n, def)) : []
+      if (still.length) {
+        wrap(root, still, () => {
+          const el = document.createElement('span')
+          el.style.setProperty(def.css, 'normal')
+          return el
+        })
+      }
+    }
+    tidy(root)
+    return at
+  }
+
+  // ---------- keeping the tree clean ----------
+  const plain = (el) => [...el.attributes].every((a) => a.name === LOC || a.name === MARK || a.name === COPY || (a.name === 'style' && !a.value))
+  const originOf = (el) => el.getAttribute(LOC) ?? el.getAttribute(COPY)
+  function joinable(a, b) {
+    if (!a || !b || a.nodeType !== 1 || b.nodeType !== 1 || isBr(a) || a.tagName !== b.tagName) return false
+    const [x, y] = [originOf(a), originOf(b)]
+    if (x != null && x === y) return a.getAttribute('href') === b.getAttribute('href')
+    if (x != null && y != null) return false
+    if (a.tagName === 'A') return a.hasAttribute(MARK) && b.hasAttribute(MARK) && a.getAttribute('href') === b.getAttribute('href')
+    if (a.tagName === 'SPAN') return a.hasAttribute(MARK) && b.hasAttribute(MARK) && a.style.cssText === b.style.cssText
+    return plain(a) && plain(b)
+  }
+  function tidy(root) {
+    for (const el of [...root.querySelectorAll(\`[\${MARK}],[\${COPY}]\`)].reverse()) if (!filled(el)) el.remove()
+    for (const el of [...root.querySelectorAll('*')]) {
+      if (!el.isConnected) continue
+      let next = el.nextSibling
+      while (next && blank(next)) next = next.nextSibling
+      if (!joinable(el, next)) continue
+      // the element from the source keeps its place; the other one's content joins it
+      if (next.hasAttribute(LOC)) next.prepend(...el.childNodes), el.remove()
+      else el.append(...next.childNodes), next.remove()
+    }
+    // a split element whose first part is gone: the next part is it now
+    for (const el of root.querySelectorAll(\`[\${COPY}]\`)) {
+      const loc = el.getAttribute(COPY)
+      if (root.querySelector(\`[\${LOC}="\${loc}"]\`)) continue
+      el.removeAttribute(COPY)
+      el.setAttribute(LOC, loc)
+      if (ids.has(loc)) el.id = ids.get(loc)
+      adopt(Number(loc), el)
+    }
+    root.normalize()
+  }
+
+  // Unwrap what the browser put in (it keeps the look of deleted text with <font> and
+  // <span style>, and starts new lines with <div>). Returns whether anything went.
+  function scrub(root) {
+    const strays = [...root.querySelectorAll('*')].filter((el) => !isBr(el) && !el.hasAttribute(LOC) && !el.hasAttribute(COPY) && !el.hasAttribute(MARK))
+    if (!strays.length) return false
+    const span = getSpan(root)
+    for (const el of strays.reverse()) {
+      if (/^(DIV|P|LI|H[1-6]|BLOCKQUOTE|PRE)$/.test(el.tagName) && hasBefore(el)) el.before(document.createElement('br'))
+      lift(el)
+    }
+    root.normalize()
+    setSpan(root, span)
+    return true
+  }
+
+  // Before each edit: locations name other elements by then.
+  const reset = () => ids.clear()
+
+  return { names: Object.keys(DEFS), reset, lengthOf, getSpan, setSpan, rangeOf, state, apply, scrub, tidy }
+}
+
+// The formatting controls drawn over the page, in the runtime's shadow root: a bar on
+// selected text (bold, italic, ..., link), the selected element's label (a button), and
+// the properties panel it opens. They live in the page, not in the editor around it, so
+// the text selection and the open edit survive a click on them.
+//
+// This file only draws and reports what the person did. \`rt\` (runtime.js) edits the
+// text, asks the shell for every write and says what may be done. Handlers take trusted
+// events only: a page script can reach an open shadow root.
+//
+// This file is concatenated with runtime.js (see bundle.mjs) and runs in its scope.
+// eslint-disable-next-line no-unused-vars
+function createFormatUi(rt) {
+  let strings = {}
+  const t = (key) => strings[key] ?? key
+  const MAC = /Mac|iPhone|iPad/.test(navigator.platform)
+  const combo = (k, shift = false) => (MAC ? \`\${shift ? '⇧' : ''}⌘\${k}\` : \`Ctrl+\${shift ? 'Shift+' : ''}\${k}\`)
+
+  // ---------- small DOM helpers ----------
+  function h(tag, attrs = {}, ...kids) {
+    const el = document.createElement(tag)
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), (e) => e.isTrusted && v(e))
+      else el.setAttribute(k, v === true ? '' : v)
+    }
+    el.append(...kids.filter((x) => x != null && x !== false))
+    return el
+  }
+  const SVG = 'http://www.w3.org/2000/svg'
+  function icon(...paths) {
+    const s = document.createElementNS(SVG, 'svg')
+    for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) s.setAttribute(k, v)
+    for (const d of paths) {
+      const p = document.createElementNS(SVG, 'path')
+      p.setAttribute('d', d)
+      s.append(p)
+    }
+    return s
+  }
+  const ICONS = {
+    ai: ['M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z', 'M19 16v4M17 18h4'],
+    bold: ['M7 5h6a3.5 3.5 0 0 1 0 7H7z', 'M7 12h7a3.5 3.5 0 0 1 0 7H7z'],
+    italic: ['M10 5h8M6 19h8M14 5l-4 14'],
+    underline: ['M7 4v7a5 5 0 0 0 10 0V4', 'M5 20h14'],
+    strike: ['M4 12h16', 'M16.5 7.5C16 5.6 14.300 4.500 12 4.500c-2.600 0-4.500 1.300-4.500 3.400 0 1 .4 1.700 1.100 2.300', 'M7.500 16c.4 2.100 2.200 3.500 4.700 3.500 2.700 0 4.600-1.300 4.600-3.500 0-.6-.1-1-.3-1.500'],
+    code: ['M8 7l-5 5 5 5', 'M16 7l5 5-5 5'],
+    link: ['M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1', 'M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1'],
+    close: ['M6 6l12 12M18 6L6 18'],
+    reset: ['M4 5v5h5', 'M4.600 14a8 8 0 1 0 1.500-7.500L4 10'],
+    left: ['M4 6h16M4 12h10M4 18h13'],
+    center: ['M4 6h16M7 12h10M5.500 18h13'],
+    right: ['M4 6h16M10 12h10M7 18h13'],
+    up: ['M12 19V5M6 11l6-6 6 6'],
+    down: ['M12 5v14M6 13l6 6 6-6'],
+    copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
+    remove: ['M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13M10 11v5M14 11v5'],
+  }
+
+  const CSS = \`
+    .ui{position:fixed;inset:0;pointer-events:none;font:13px/1.4 -apple-system,BlinkMacSystemFont,'PingFang SC','Segoe UI',sans-serif;color:var(--fg,#1f2328);-webkit-user-select:none;user-select:none}
+    .ui *{box-sizing:border-box}
+    .ui [hidden]{display:none!important}
+    .pop{position:fixed;pointer-events:auto;background:var(--bg,#fff);border:1px solid var(--line,rgba(0,0,0,.14));box-shadow:0 8px 24px rgba(0,0,0,.18),0 1px 3px rgba(0,0,0,.12)}
+    button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
+    button:disabled{opacity:.38;cursor:default}
+    input{font:inherit;color:inherit;background:var(--bg,#fff);border:1px solid var(--line,rgba(0,0,0,.2));border-radius:6px;padding:0 8px;height:28px;min-width:0;width:100%;outline:none;-webkit-user-select:text;user-select:text}
+    :focus-visible{outline:2px solid var(--accent,#2563eb);outline-offset:1px}
+    input:focus{border-color:var(--accent,#2563eb);outline:1px solid var(--accent,#2563eb);outline-offset:0}
+
+    .bar{border-radius:9px;padding:3px;max-width:calc(100vw - 16px)}
+    .bar .row{display:flex;flex-wrap:wrap;align-items:center;gap:1px}
+    .bar button.m{width:30px;height:30px;border-radius:6px;display:grid;place-items:center;position:relative}
+    .bar button.m:not(:disabled):hover{background:var(--hover,rgba(0,0,0,.07))}
+    .bar button[aria-pressed=true]{background:var(--on,rgba(37,99,235,.16));color:var(--accent,#2563eb)}
+    .bar button[aria-pressed=mixed]::after{content:'';position:absolute;bottom:3px;width:10px;height:2px;border-radius:1px;background:var(--accent,#2563eb)}
+    .bar .ai{display:flex;align-items:center;gap:5px;height:30px;padding:0 9px;border-radius:6px;white-space:nowrap}
+    .bar .ai:hover{background:var(--hover,rgba(0,0,0,.07))}
+    .bar .sep{width:1px;height:18px;margin:0 4px;background:var(--line,rgba(0,0,0,.14))}
+    .bar .why{padding:0 10px 0 2px;color:var(--fg2,#667);font-size:12px;white-space:nowrap}
+    .bar .url{display:flex;gap:4px;padding:3px;width:min(300px,calc(100vw - 24px))}
+    .btn{height:28px;padding:0 10px;border-radius:6px;white-space:nowrap}
+    .btn.main{background:var(--action,#171717);color:var(--onAction,#fff)}
+    .btn:not(.main):hover{background:var(--hover,rgba(0,0,0,.07))}
+
+    .chip{border-radius:6px;height:24px;display:flex;align-items:center;gap:5px;padding:0 7px 0 8px;max-width:190px;background:var(--tint,#ea580c);color:#fff;border:0;font-size:12px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+    .chip.editing{--tint:#15803d}
+    .chip:hover,.chip[aria-expanded=true]{filter:brightness(1.12)}
+    .chip .id{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;opacity:.86;overflow:hidden;text-overflow:ellipsis}
+    .chip .car{font-size:11px;line-height:1}
+    .chip .next{font-weight:700;background:rgba(255,255,255,.24);border-radius:3px;padding:0 4px;line-height:16px}
+    .hint{border-radius:6px;padding:4px 9px;font-size:12px;white-space:nowrap;color:var(--fg2,#667)}
+
+    .panel{width:min(296px,calc(100vw - 16px));border-radius:11px;display:flex;flex-direction:column;overflow:hidden}
+    .panel:focus{outline:none}
+    .held{position:fixed;pointer-events:none;background:rgba(59,130,246,.28);border-radius:2px}
+    .panel header{display:flex;align-items:center;gap:8px;padding:8px 8px 4px 12px}
+    .panel header b{flex:1;font-weight:600}
+    .panel .x{width:24px;height:24px;border-radius:6px;display:grid;place-items:center}
+    .panel .x:hover,.panel .path button:hover,.panel .reset:hover{background:var(--hover,rgba(0,0,0,.07))}
+    .panel .path{display:flex;flex-wrap:wrap;align-items:center;padding:0 8px 8px;border-bottom:1px solid var(--line,rgba(0,0,0,.12));font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg2,#667)}
+    .panel .path button{padding:1px 4px;border-radius:4px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .panel .path button[aria-current]{color:var(--fg,#1f2328);font-weight:700}
+    .panel .body{overflow:auto;padding:4px 12px 12px;overscroll-behavior:contain}
+    .f{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:8px;min-height:34px;padding:3px 0}
+    .f>.l{color:var(--fg2,#667)}
+    .seg{display:flex;background:var(--hover,rgba(0,0,0,.06));border-radius:7px;padding:2px}
+    .seg button{flex:1;height:24px;border-radius:5px;display:grid;place-items:center;font-size:12px;padding:0 3px;white-space:nowrap}
+    .seg button[aria-pressed=true]{background:var(--bg,#fff);box-shadow:0 1px 2px rgba(0,0,0,.2);font-weight:600}
+    .v{display:flex;align-items:center;gap:6px;min-width:0}
+    .v .from{color:var(--fg2,#667);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .v .reset{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;flex:none;margin-left:auto}
+    .sw{width:22px;height:22px;border-radius:6px;border:1px solid rgba(128,128,128,.55);position:relative;overflow:hidden;flex:none;background-image:linear-gradient(45deg,#ccc 25%,transparent 25% 75%,#ccc 75%),linear-gradient(45deg,#ccc 25%,#fff 25% 75%,#ccc 75%);background-size:8px 8px;background-position:0 0,4px 4px}
+    .sw i{position:absolute;inset:0}
+    .sw input{position:absolute;inset:-4px;width:calc(100% + 8px);height:calc(100% + 8px);opacity:0;padding:0;border:0;cursor:pointer}
+    .sw:focus-within{outline:2px solid var(--accent,#2563eb);outline-offset:1px}
+    .pal{grid-column:2;display:flex;gap:5px;flex-wrap:wrap;padding-bottom:4px}
+    .pal button{width:18px;height:18px;border-radius:50%;border:1px solid rgba(128,128,128,.55)}
+    .pal button[aria-pressed=true]{outline:2px solid var(--accent,#2563eb);outline-offset:1px}
+    .step{display:flex;align-items:center;gap:2px}
+    .step button{width:26px;height:26px;border-radius:6px;background:var(--hover,rgba(0,0,0,.06))}
+    .step input{width:64px;text-align:center}
+    .note{color:var(--fg2,#667);font-size:11.5px;line-height:1.45;padding:4px 0 2px}
+    .note.warn{color:var(--warn,#9a5b00)}
+    .h{margin-top:6px;padding-top:6px;border-top:1px solid var(--line,rgba(0,0,0,.12))}
+    details{margin-top:6px;border-top:1px solid var(--line,rgba(0,0,0,.12))}
+    summary{cursor:pointer;padding:8px 0 4px;border-radius:4px}
+    .acts{display:flex;align-items:center;gap:2px;padding:6px 8px;border-top:1px solid var(--line,rgba(0,0,0,.12))}
+    .acts button{display:flex;align-items:center;justify-content:center;gap:5px;height:28px;min-width:28px;padding:0 6px;border-radius:6px;font-size:12px;color:var(--fg2,#667);white-space:nowrap}
+    .acts button:not(:disabled):hover{background:var(--hover,rgba(0,0,0,.07));color:var(--fg,#1f2328)}
+    .acts .remove{margin-left:auto}
+    .acts .remove:not(:disabled){color:var(--err,#c62828)}
+    .acts .remove:not(:disabled):hover{color:var(--err,#c62828)}
+    .acts svg{width:14px;height:14px}
+    label.ck{display:flex;align-items:center;gap:7px;min-height:28px;grid-column:2}
+    label.ck input{width:15px;height:15px;accent-color:var(--accent,#2563eb)}
+    @media (pointer:coarse){.bar button.m{width:44px;height:44px}.bar .ai,.chip{height:44px}.seg button,.step button,.v .reset,.panel .x,.acts button{min-width:36px;height:36px}.pal{gap:10px}.pal button{width:32px;height:32px}.sw{width:32px;height:32px}input,.btn{height:36px}.panel .path button{padding:7px 6px}}
+  \`
+
+  const ui = h('div', { class: 'ui' })
+  // Page listeners that wait for bubbling (slide keys, click-outside) must not see these.
+  for (const type of ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'keypress', 'input', 'change', 'wheel', 'touchstart', 'touchend', 'contextmenu', 'focusin', 'focusout']) {
+    ui.addEventListener(type, (e) => e.stopPropagation())
+  }
+  // A click on a control that takes no typing leaves the focus and the selection alone.
+  ui.addEventListener('mousedown', (e) => {
+    if (!e.composedPath().some((n) => n.tagName === 'INPUT' || n.tagName === 'LABEL')) e.preventDefault()
+  })
+
+  // ---------- selection bar ----------
+  const MARKS = [
+    ['bold', 'B'],
+    ['italic', 'I'],
+    ['underline', 'U'],
+    ['strike', 'X', true],
+    ['code'],
+    ['link', 'K'],
+  ]
+  let bar = null // { el, buttons, row, url }
+  let barAt = null // the selection's rectangles, or null while there is nothing to show
+  function buildBar() {
+    const buttons = {}
+    const row = h('div', { class: 'row', role: 'toolbar', 'aria-label': t('fmt.toolbar') })
+    row.append(
+      h('button', { class: 'ai', type: 'button', title: \`\${t('ai.edit')} (\${combo('L')})\`, onclick: () => rt.quote() }, icon(...ICONS.ai), t('ai.edit')),
+      h('span', { class: 'sep', 'aria-hidden': 'true' }),
+    )
+    for (const [name, key, shift] of MARKS) {
+      const label = t(\`fmt.\${name}\`)
+      buttons[name] = h(
+        'button',
+        { class: 'm', type: 'button', 'aria-label': label, title: key ? \`\${label} (\${combo(key, shift)})\` : label, onclick: () => (name === 'link' ? editLink() : rt.toggle(name)) },
+        icon(...ICONS[name]),
+      )
+      row.append(buttons[name])
+    }
+    const why = h('span', { class: 'why', hidden: true })
+    row.append(why)
+    // one stop in the tab order; the arrows move inside
+    row.addEventListener('keydown', (e) => {
+      const all = [...row.querySelectorAll('button:not(:disabled)')]
+      const at = all.indexOf(rt.focused())
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault()
+        all[(at + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length]?.focus()
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        rt.backToText()
+      } else if (e.altKey && e.key === 'F10' && !chip.hidden) {
+        e.preventDefault()
+        chip.focus()
+      }
+    })
+    const el = h('div', { class: 'pop bar', hidden: true }, row)
+    ui.append(el)
+    bar = { el, buttons, row, why, url: null }
+  }
+
+  // The link field takes the bar's place; the text selection waits.
+  function editLink() {
+    if (!rt.canFormat()) return rt.toggle('link')
+    const hold = rt.hold()
+    if (!hold) return
+    const { href } = rt.formatState()
+    const input = h('input', { type: 'text', value: href ?? '', placeholder: 'https://', 'aria-label': t('fmt.linkUrl'), spellcheck: 'false', autocomplete: 'off' })
+    const done = (value) => {
+      closeLink()
+      rt.release(hold, value === undefined ? null : () => rt.setLink(value))
+    }
+    const submit = () => {
+      const value = input.value.trim()
+      if (value === (href ?? '')) done()
+      else if (value) done(value)
+      else if (href != null) done(null)
+      else done()
+    }
+    const box = h(
+      'div',
+      { class: 'url', role: 'group', 'aria-label': t('fmt.link') },
+      input,
+      h('button', { class: 'btn main', type: 'button', onclick: submit }, t('fmt.linkApply')),
+      href != null ? h('button', { class: 'btn', type: 'button', onclick: () => done(null) }, t('fmt.linkRemove')) : null,
+    )
+    input.addEventListener('input', (e) => e.isTrusted && rt.linkTyped())
+    box.addEventListener('keydown', (e) => {
+      if (!e.isTrusted || e.isComposing) return
+      if (e.key === 'Enter' && e.target === input) e.preventDefault(), submit()
+      else if (e.key === 'Escape') e.preventDefault(), done()
+    })
+    bar.url = box
+    bar.row.hidden = true
+    bar.el.append(box)
+    bar.el.hidden = false
+    paint()
+    input.focus()
+    input.select()
+  }
+  function closeLink() {
+    bar?.url?.remove()
+    if (bar) (bar.url = null), (bar.row.hidden = false)
+  }
+
+  // ---------- the selected element's label ----------
+  const chip = h('button', { class: 'pop chip', type: 'button', hidden: true, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: () => (panel ? closePanel() : openPanel()) })
+  const hint = h('div', { class: 'pop hint', hidden: true })
+  chip.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !e.isTrusted || panel) return
+    e.preventDefault()
+    rt.backToText()
+  })
+  ui.append(chip, hint)
+  const typeName = (tag) => {
+    const name = strings[\`fmt.type.\${tag}\`]
+    return name || (/^h[1-6]$/.test(tag) ? \`\${t('fmt.type.h')} \${tag[1]}\` : '')
+  }
+  let chipKey = ''
+  function fillChip(target) {
+    const label = rt.label(target)
+    const tag = target.tagName.toLowerCase()
+    const next = rt.pendingMarks()
+    const editing = rt.isEditing()
+    const key = [label, editing, next.join(), Object.keys(strings).length].join('|')
+    if (key === chipKey) return
+    chipKey = key
+    const name = typeName(tag)
+    chip.classList.toggle('editing', editing)
+    chip.title = \`\${label}\\n\${t('fmt.openProps')}\`
+    chip.setAttribute('aria-label', \`\${name || tag} \${label}. \${t('fmt.openProps')}\`)
+    chip.replaceChildren(
+      ...(name ? [name] : []),
+      h('span', { class: 'id' }, label),
+      ...next.map((m) => h('span', { class: 'next' }, { bold: 'B', italic: 'I', underline: 'U', strike: 'S', code: '<>' }[m] ?? m)),
+      h('span', { class: 'car', 'aria-hidden': 'true' }, '▾'),
+    )
+  }
+  let hintLeft = 0
+  function showHint() {
+    if (!hintLeft) return
+    hint.textContent = t('fmt.hint')
+    hint.hidden = false
+    setTimeout(hideHint, 6000)
+  }
+  function hideHint() {
+    if (!hintLeft) return
+    hintLeft = 0
+    hint.hidden = true
+    rt.post('hint-seen')
+  }
+
+  // ---------- properties panel ----------
+  // { el, target, info, more, touched, typed, wide, write } while it is up. \`typed\`: the
+  // fields the person typed in and has not left yet; \`write\`: the last change, to wait for.
+  let panel = null
+  let opening = 0
+  async function openPanel(target = rt.selected()) {
+    if (!target) return
+    hideHint()
+    const seq = ++opening
+    const fresh = !panel
+    // An open text edit is written first, and goes on when the panel closes.
+    const info = await rt.blockInfo(target, { suspend: fresh })
+    if (seq !== opening) return
+    target = rt.selected() || target
+    if (!target.isConnected) return closePanel()
+    if (fresh) {
+      const el = h('div', { class: 'pop panel', role: 'dialog', 'aria-label': t('fmt.props'), tabindex: '-1' })
+      el.addEventListener('keydown', (e) => {
+        if (!e.isTrusted || e.isComposing || e.key !== 'Escape') return
+        e.preventDefault()
+        const field = e.target
+        if (isDraft(field)) (field.value = field.dataset.was), left(field)
+        else closePanel()
+      })
+      ui.append(el)
+      panel = { el, target, info, more: false, wide: false, touched: new Set(), typed: new Set(), write: null }
+      chip.setAttribute('aria-expanded', 'true')
+    } else Object.assign(panel, { target, info })
+    render()
+    paint()
+    if (fresh) panel.el.focus({ preventScroll: true })
+  }
+  function closePanel({ resume = true } = {}) {
+    opening++
+    if (!panel) return
+    const { el } = panel
+    // leaving a field writes it: do that while the panel still knows its element
+    if (el.contains(rt.focused())) rt.focused().blur()
+    if (panel.typed.size) rt.fieldTyped(false)
+    panel = null
+    el.remove()
+    chip.setAttribute('aria-expanded', 'false')
+    rt.setPreview(null)
+    rt.panelClosed(resume)
+    paint()
+  }
+  function change(changes, { loc = panel?.info?.loc, touched = [] } = {}) {
+    if (!panel || loc == null) return
+    flushField() // a click on a control leaves the focus where it was: write that field first
+    for (const name of touched) panel.touched.add(name)
+    panel.write = write(panel, loc, changes)
+  }
+  async function write(mine, loc, changes) {
+    const info = await rt.editBlock(loc, changes)
+    if (panel !== mine) return
+    if (info) mine.info = info.loc === mine.info.loc ? info : (await rt.blockInfo(rt.selected() || mine.target)) || mine.info
+    if (panel !== mine) return
+    mine.target = rt.selected() || mine.target
+    render()
+    paint()
+  }
+
+  const isDraft = (f) => f?.dataset?.was != null && f.value !== f.dataset.was
+  const flushField = () => {
+    const f = rt.focused()
+    if (panel?.el.contains(f) && isDraft(f)) f.blur()
+  }
+  // Only what the person typed is written: a page script can set a field's value and
+  // move the focus too. While a field holds an unwritten draft the editor knows of it.
+  function typing(input, commit) {
+    const { name } = input.dataset
+    input.addEventListener('input', (e) => {
+      if (!e.isTrusted || !panel) return
+      panel.typed.add(name)
+      rt.fieldTyped(true)
+    })
+    input.addEventListener('blur', () => commitField(input, commit))
+  }
+  function commitField(input, commit) {
+    if (!isDraft(input) || !panel?.typed.has(input.dataset.name)) return
+    input.dataset.was = input.value
+    commit(input.value)
+    left(input)
+  }
+  function left(input) {
+    if (panel?.typed.delete(input.dataset.name) && !panel.typed.size) rt.fieldTyped(false)
+  }
+  const field = (label, ...kids) => h('div', { class: 'f' }, h('span', { class: 'l' }, label), ...kids)
+  // \`data-key\`: a control's name across redraws, so the focus stays on it
+  function segments(label, options, current, pick) {
+    return h(
+      'div',
+      { class: 'seg', role: 'group', 'aria-label': label },
+      ...options.map(([value, face, title]) =>
+        h('button', { type: 'button', title: title ?? null, 'aria-label': title ?? null, 'aria-pressed': String(value === current), 'data-value': value ?? '', 'data-key': \`\${label}:\${value ?? ''}\`, onclick: () => value !== current && pick(value) }, face)),
+    )
+  }
+  // A text field: written on Enter or when left, once, and only if it changed.
+  function textField(label, name, value, write) {
+    const input = h('input', { type: 'text', value: value ?? '', 'aria-label': label, 'data-name': name, 'data-was': value ?? '', spellcheck: 'false', autocomplete: 'off' })
+    const commit = (typed) => write(typed.trim() === '' && name !== 'alt' ? null : typed)
+    input.addEventListener('keydown', (e) => {
+      if (e.isTrusted && e.key === 'Enter' && !e.isComposing) e.preventDefault(), commitField(input, commit)
+    })
+    typing(input, commit)
+    return field(label, input)
+  }
+
+  const styleOf = () => getComputedStyle(panel.target)
+  const fromCss = (value) => h('span', { class: 'from', title: value }, \`\${value} · \${t('fmt.pageCss')}\`)
+  const resetButton = (prop, also = {}) =>
+    h('button', { class: 'reset', type: 'button', title: t('fmt.reset'), 'aria-label': \`\${t('fmt.reset')}: \${prop}\`, 'data-key': \`\${prop}:reset\`, onclick: () => change({ style: { [prop]: null, ...also } }) }, icon(...ICONS.reset))
+
+  // Any CSS color as #rrggbb plus its opacity, through a canvas.
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 1
+  const pen = canvas.getContext('2d', { willReadFrequently: true })
+  function parseColor(css) {
+    if (!css || !pen) return null
+    pen.clearRect(0, 0, 1, 1)
+    pen.fillStyle = '#010203'
+    pen.fillStyle = css
+    if (pen.fillStyle === '#010203' && !/^#010203$/i.test(css)) return null
+    pen.fillRect(0, 0, 1, 1)
+    const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data
+    return { hex: \`#\${[r, g, b].map((x) => x.toString(16).padStart(2, '0')).join('')}\`, alpha: a / 255 }
+  }
+  // The colors this page uses, most used first.
+  function palette() {
+    const count = new Map()
+    const add = (css, weight) => {
+      const c = parseColor(css)
+      if (c && c.alpha > 0.99) count.set(c.hex, (count.get(c.hex) || 0) + weight)
+    }
+    let n = 0
+    for (const el of document.body.querySelectorAll('*')) {
+      if (++n > 600) break
+      const cs = getComputedStyle(el)
+      if ([...el.childNodes].some((x) => x.nodeType === 3 && x.data.trim())) add(cs.color, 2)
+      if (cs.backgroundColor !== 'rgba(0, 0, 0, 0)') add(cs.backgroundColor, 3)
+      if (parseFloat(cs.borderTopWidth) || parseFloat(cs.borderLeftWidth)) add(cs.borderLeftColor, 1)
+    }
+    return [...count].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([hex]) => hex)
+  }
+  function colorField(label, prop, colors) {
+    const own = panel.info.style[prop]
+    const css = styleOf().getPropertyValue(prop)
+    const now = parseColor(css)
+    const face = h('i')
+    face.style.background = now?.alpha ? css : 'transparent'
+    const input = h('input', { type: 'color', value: now?.hex ?? '#000000', 'aria-label': \`\${label}: \${t('fmt.custom')}\`, 'data-key': \`\${prop}:custom\` })
+    // dragging in the picker only previews; letting go writes once
+    input.addEventListener('input', () => {
+      face.style.background = input.value
+      rt.previewStyle(panel?.target, prop, input.value)
+    })
+    input.addEventListener('change', (e) => e.isTrusted && change({ style: { [prop]: input.value } }, { touched: [prop] }))
+    return h(
+      'div',
+      { class: 'f' },
+      h('span', { class: 'l' }, label),
+      h('div', { class: 'v' }, h('span', { class: 'sw', title: t('fmt.custom') }, face, input), own != null ? h('span', { class: 'from', title: own }, own) : fromCss(now?.alpha ? now.hex : t('fmt.none')), own != null ? resetButton(prop) : null),
+      h(
+        'div',
+        { class: 'pal', role: 'group', 'aria-label': \`\${label}: \${t('fmt.pageColors')}\` },
+        ...colors.map((hex) => {
+          const dot = h('button', { type: 'button', title: hex, 'aria-label': hex, 'aria-pressed': String(!!now?.alpha && now.hex === hex), 'data-color': hex, 'data-key': \`\${prop}:\${hex}\`, onclick: () => change({ style: { [prop]: hex } }, { touched: [prop] }) })
+          dot.style.background = hex
+          return dot
+        }),
+      ),
+    )
+  }
+
+  // A length: number, unit as written (px when there is none), - and +.
+  // \`more\`: written along with it; \`undo\`: taken out along with it on reset.
+  function sizeField(label, prop, { more = {}, undo = {} } = {}) {
+    const own = panel.info.style[prop]
+    const m = /^(-?[\\d.]+)(px|em|rem|%|pt|vw)$/.exec(own ?? '')
+    const px = Math.round(parseFloat(styleOf().getPropertyValue(prop)) * 10) / 10 || 0
+    const unit = m?.[2] ?? 'px'
+    const value = m ? Number(m[1]) : px
+    const step = unit === 'em' || unit === 'rem' ? 0.1 : 1
+    const write = (n) => {
+      const v = Math.max(step, Math.round(n * 100) / 100)
+      if (Number.isFinite(v)) void change({ style: { [prop]: \`\${v}\${unit}\`, ...more } }, { touched: [prop] })
+    }
+    const input = h('input', { type: 'text', inputmode: 'decimal', value: \`\${value}\${unit}\`, 'data-was': \`\${value}\${unit}\`, 'data-name': prop, 'aria-label': label })
+    const commit = (text) => {
+      const typed = /^\\s*([\\d.]+)\\s*(px|em|rem|%|pt|vw)?\\s*$/i.exec(text)
+      if (!typed || !Number(typed[1])) return render()
+      void change({ style: { [prop]: \`\${Number(typed[1])}\${(typed[2] || unit).toLowerCase()}\`, ...more } }, { touched: [prop] })
+    }
+    input.addEventListener('keydown', (e) => {
+      if (!e.isTrusted || e.isComposing) return
+      if (e.key === 'Enter') e.preventDefault(), commitField(input, commit)
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.preventDefault(), write(value + (e.key === 'ArrowUp' ? step : -step))
+    })
+    typing(input, commit)
+    return field(
+      label,
+      h(
+        'div',
+        { class: 'v' },
+        h(
+          'span',
+          { class: 'step' },
+          h('button', { type: 'button', 'aria-label': \`\${label} −\`, 'data-key': \`\${prop}:less\`, onclick: () => write(value - step) }, '−'),
+          input,
+          h('button', { type: 'button', 'aria-label': \`\${label} +\`, 'data-key': \`\${prop}:more\`, onclick: () => write(value + step) }, '+'),
+        ),
+        // a value like clamp() or var(): shown as it is, since a number here replaces it
+        own != null && !m ? h('span', { class: 'from', title: own }, own) : own == null ? h('span', { class: 'from' }, t('fmt.pageCss')) : null,
+        own != null ? resetButton(prop, undo) : null,
+      ),
+    )
+  }
+  // An image's width. Where its height attribute sets the height, a new width alone would
+  // stretch it: the height goes with it, and comes back on reset. A height written in its
+  // style is the author's own and stays (with a field of its own).
+  function imageSize(target, style) {
+    const fixed = parseFloat(target.getAttribute('height')) > 0 && Math.abs(parseFloat(styleOf().height) - parseFloat(target.getAttribute('height'))) < 1
+    const auto = style.height === 'auto'
+    return [
+      sizeField(t('fmt.width'), 'width', { more: style.height == null && fixed ? { height: 'auto' } : {}, undo: auto && target.hasAttribute('height') ? { height: null } : {} }),
+      style.height != null && !auto ? sizeField(t('fmt.height'), 'height') : null,
+    ].filter(Boolean)
+  }
+
+  function render() {
+    const { el, target, info } = panel
+    const at = el.querySelector('.body')?.scrollTop ?? 0
+    // the focus stays where it is, and so does what is being typed: any write redraws
+    const active = el.contains(rt.focused()) ? rt.focused() : null
+    const { name: focus, key } = active?.dataset ?? {}
+    const draft = focus && isDraft(active) ? active.value : null
+    const caret = focus ? active.selectionStart : null
+    const colors = info?.editable ? palette() : []
+    const parts = []
+    const note = (key, warn) => h('div', { class: warn ? 'note warn' : 'note' }, t(key))
+
+    if (!info) parts.push(note('fmt.generated'))
+    else if (!info.editable) parts.push(note('fmt.noProps'))
+    else {
+      if (info.readOnly) parts.push(note('file.readOnly', true))
+      else if (info.locked) parts.push(note('fmt.locked', true))
+      const { tag, attrs, style } = info
+      if (tag === 'img') {
+        parts.push(
+          textField(t('fmt.src'), 'src', attrs.src, (v) => change({ attrs: { src: v } })),
+          textField(t('fmt.alt'), 'alt', attrs.alt, (v) => change({ attrs: { alt: v } })),
+          ...imageSize(target, style),
+        )
+      }
+      if (tag === 'a') {
+        const blank = h('input', { type: 'checkbox', 'data-key': 'blank', onchange: (e) => change({ attrs: { target: e.target.checked ? '_blank' : null } }) })
+        blank.checked = attrs.target === '_blank'
+        parts.push(
+          textField(t('fmt.linkUrl'), 'href', attrs.href, (v) => change({ attrs: { href: v } })),
+          h('div', { class: 'f' }, h('label', { class: 'ck' }, blank, t('fmt.newTab'))),
+        )
+      }
+      if (info.turnInto.length) {
+        const tags = info.turnInto.includes(tag) ? info.turnInto : [tag, ...info.turnInto]
+        parts.push(
+          field(
+            t('fmt.turn'),
+            segments(t('fmt.turn'), tags.map((x) => [x, /^h\\d$/.test(x) ? x.toUpperCase() : typeName(x) || x, /^h\\d$/.test(x) ? typeName(x) : null]), tag, (to) => change({ tag: to }, { touched: ['tag'] })),
+          ),
+        )
+        if (panel.touched.has('tag') && (attrs.class || attrs.id)) parts.push(note('fmt.classNote'))
+      }
+      if (info.list) {
+        const seg = segments(t('fmt.list'), [['ul', t('fmt.ul')], ['ol', t('fmt.ol')]], info.list.tag, (to) => change({ tag: to }, { loc: info.list.loc }))
+        seg.addEventListener('mouseenter', () => rt.setPreview(target.closest('ul,ol')))
+        seg.addEventListener('mouseleave', () => rt.setPreview(null))
+        parts.push(field(t('fmt.list'), seg))
+        if (info.list.numbered && info.list.tag === 'ol') parts.push(note('fmt.numberNote'))
+      }
+      const inline = /^inline$/.test(styleOf().display)
+      if (tag !== 'img') {
+        if (!inline) {
+          parts.push(
+            field(
+              t('fmt.align'),
+              segments(
+                t('fmt.align'),
+                [[null, t('fmt.default'), t('fmt.pageCss')], ...['left', 'center', 'right'].map((v) => [v, icon(...ICONS[v]), t(\`fmt.\${v}\`)])],
+                style['text-align'],
+                (v) => change({ style: { 'text-align': v } }, { touched: ['text-align'] }),
+              ),
+            ),
+          )
+        }
+        parts.push(colorField(t('fmt.color'), 'color', colors), colorField(t('fmt.bg'), 'background-color', colors), sizeField(t('fmt.size'), 'font-size'))
+      }
+      if ([...panel.touched].some((p) => p !== 'tag' && style[p] != null && rt.overridden(target, p, style[p]))) parts.push(note('fmt.overridden', true))
+      parts.push(note(tag === 'img' ? 'fmt.widthNote' : 'fmt.styleNote'))
+      const more = h(
+        'details',
+        { open: panel.more },
+        h('summary', { 'data-key': 'attrs' }, t('fmt.attrs')),
+        ...['class', 'id', 'title'].map((name) => textField(name, name, attrs[name], (v) => change({ attrs: { [name]: v } }))),
+      )
+      more.addEventListener('toggle', () => {
+        if (panel && more.isConnected) panel.more = more.open
+        paint()
+      })
+      parts.push(more)
+    }
+    const body = h('div', { class: 'body' }, ...parts)
+    if (info?.readOnly) for (const x of body.querySelectorAll('button,input')) x.disabled = true
+    const swap = () =>
+      el.replaceChildren(
+        h('header', {}, h('b', {}, t('fmt.props')), h('button', { class: 'x', type: 'button', 'data-key': 'close', 'aria-label': t('close'), title: \`\${t('close')} (Esc)\`, onclick: () => closePanel() }, icon(...ICONS.close))),
+        crumbs(target),
+        body,
+        ...(info?.editable ? [actions(target, info)] : []),
+      )
+    swap()
+    body.scrollTop = at
+    if (!active) return
+    const again = focus || key ? [...el.querySelectorAll('[data-name],[data-key]')].find((x) => (focus ? x.dataset.name === focus : x.dataset.key === key)) : null
+    if (draft != null && again) again.value = draft
+    // a control that is gone (the reset button after a reset): the panel keeps the focus
+    ;(again && !again.disabled ? again : el).focus({ preventScroll: true })
+    if (again && caret != null) again.setSelectionRange(caret, caret)
+  }
+
+  // What can be done with the element as a whole. The same by key on a selected element.
+  function actions(target, { ops, readOnly }) {
+    const button = (action, keys, text = false) => {
+      const label = t(\`fmt.\${action}\`)
+      return h(
+        'button',
+        {
+          class: action === 'remove' ? 'remove' : null,
+          type: 'button',
+          title: \`\${label} (\${keys})\`,
+          'aria-label': \`\${label}: \${rt.label(target)}\`,
+          'data-key': \`act:\${action}\`,
+          disabled: readOnly || !ops[action],
+          onclick: async () => {
+            const mine = panel
+            flushField()
+            await mine.write
+            if (panel === mine) void rt.act(mine.target, action)
+          },
+        },
+        icon(...ICONS[action]),
+        text ? label : null,
+      )
+    }
+    const alt = MAC ? '⌥' : 'Alt+'
+    return h('div', { class: 'acts', role: 'group', 'aria-label': t('fmt.element') }, button('up', \`\${alt}↑\`), button('down', \`\${alt}↓\`), button('copy', combo('D'), true), button('remove', MAC ? '⌫' : 'Delete', true))
+  }
+
+  // The way from the page down to what was clicked: every step is an element to edit.
+  function crumbs(target) {
+    const chain = rt.path()
+    const shown = panel.wide ? chain : chain.slice(-4)
+    if (!shown.includes(target)) shown.unshift(target)
+    const hidden = chain.length - chain.filter((node) => shown.includes(node)).length
+    return h(
+      'nav',
+      { class: 'path', 'aria-label': t('fmt.path') },
+      ...(hidden
+        ? [
+            h('button', { type: 'button', 'data-key': 'path:more', title: t('fmt.pathMore'), 'aria-label': t('fmt.pathMore'), onclick: () => {
+              panel.wide = true
+              render()
+              panel.el.querySelector('.path button')?.focus({ preventScroll: true })
+              paint()
+            } }, '…'),
+            ' › ',
+          ]
+        : []),
+      ...shown.flatMap((node, i) => {
+        const b = h('button', { type: 'button', title: rt.label(node), 'data-key': \`path:\${chain.indexOf(node)}\`, 'aria-current': node === target ? 'true' : null, onclick: () => void go(node) }, rt.label(node))
+        b.addEventListener('mouseenter', () => rt.setPreview(node))
+        b.addEventListener('mouseleave', () => rt.setPreview(null))
+        return i ? [' › ', b] : [b]
+      }),
+    )
+  }
+
+  // To another element of the path. What is being typed belongs to this one: it is
+  // written first (which can put a new element in its place).
+  async function go(node) {
+    const mine = panel
+    const at = rt.path().indexOf(node)
+    flushField()
+    await mine.write
+    if (panel !== mine) return
+    const next = node.isConnected ? node : rt.path()[at]
+    if (!next) return
+    rt.setPreview(null)
+    rt.select(next)
+    void openPanel(next)
+  }
+
+  // The text a link is being typed for: the field has the focus, so the browser no
+  // longer shows it as selected.
+  const held = []
+  function paintHeld() {
+    const rects = bar?.url ? rt.heldRects() : []
+    while (held.length > rects.length) held.pop().remove()
+    rects.forEach((r, i) => {
+      if (!held[i]) ui.prepend((held[i] = h('div', { class: 'held' })))
+      Object.assign(held[i].style, { left: \`\${r.left}px\`, top: \`\${r.top}px\`, width: \`\${r.width}px\`, height: \`\${r.height}px\` })
+    })
+  }
+
+  // ---------- placing ----------
+  const GAP = 8
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, Math.max(lo, hi)))
+  const meets = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+  const put = (el, left, top) => {
+    el.style.left = \`\${Math.round(left)}px\`
+    el.style.top = \`\${Math.round(top)}px\`
+  }
+  const boxAt = (left, top, el) => ({ left, top, right: left + el.offsetWidth, bottom: top + el.offsetHeight })
+
+  function paint() {
+    const target = rt.mode() === 'edit' ? rt.selected() : null
+    if (panel && (!target || !target.isConnected)) return closePanel({ resume: false })
+    paintHeld()
+
+    // the bar goes above the first line selected, else under the last
+    const show = rt.mode() === 'edit' && !panel && (bar?.url || barAt)
+    if (show && !bar) buildBar()
+    let barBox = null
+    if (bar) {
+      bar.el.hidden = !show
+      const rects = rt.selectionRects() ?? barAt
+      if (show && rects?.length) {
+        barAt = rects
+        const first = rects[0]
+        const last = rects.at(-1)
+        const w = bar.el.offsetWidth
+        const tall = bar.el.offsetHeight
+        const above = first.top - tall - GAP
+        const below = last.bottom + GAP
+        const top = above >= GAP ? above : below + tall <= innerHeight - GAP ? below : GAP
+        const anchor = top === above ? first : last
+        const left = clamp((anchor.left + anchor.right) / 2 - w / 2, GAP, innerWidth - w - GAP)
+        put(bar.el, left, top)
+        barBox = boxAt(left, top, bar.el)
+      }
+    }
+
+    chip.hidden = !target
+    if (target) {
+      fillChip(target)
+      const r = target.getBoundingClientRect()
+      const seen = r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth
+      const w = chip.offsetWidth
+      const tall = chip.offsetHeight
+      const x = clamp(r.left, 2, innerWidth - w - 2)
+      const right = clamp(r.right - w, 2, innerWidth - w - 2)
+      const places = [
+        [x, r.top - tall - 4],
+        [right, r.top - tall - 4],
+        [x, r.bottom + 4],
+        [right, r.bottom + 4],
+        [r.right + 4, r.top],
+        // no room outside (a full-height section): in its corner, clear of the text
+        [right, Math.max(2, r.top + 4)],
+        [x, Math.max(2, r.top + 4)],
+      ].filter(([a, b]) => a + w <= innerWidth - 2 && b >= 2 && b + tall <= innerHeight - 2)
+      const free = places.filter(([a, b]) => !barBox || !meets(boxAt(a, b, chip), barBox))
+      const best = panel && panel.chipAt && free.find(([a, b]) => a === panel.chipAt[0] && b === panel.chipAt[1])
+        ? panel.chipAt
+        : free.find(([a, b]) => !coversText(boxAt(a, b, chip))) ?? free[0]
+      if (!seen || !best) chip.hidden = true
+      else put(chip, best[0], best[1])
+      if (panel && best) panel.chipAt = best
+      if (!hint.hidden) {
+        if (chip.hidden || show || panel) hint.style.visibility = 'hidden'
+        else {
+          hint.style.visibility = ''
+          const cr = chip.getBoundingClientRect()
+          const fits = cr.right + 6 + hint.offsetWidth <= innerWidth - 4
+          put(hint, fits ? cr.right + 6 : clamp(cr.left, 4, innerWidth - hint.offsetWidth - 4), fits ? cr.top : cr.top > 34 ? cr.top - hint.offsetHeight - 4 : cr.bottom + 4)
+        }
+      }
+    } else hint.style.visibility = 'hidden'
+
+    if (panel) {
+      const el = panel.el
+      const low = innerHeight < 320 // docked at the bottom: there is no room beside the element
+      const foot = innerHeight > 520 ? 52 : 8 // the editor's messages ("Edited … Undo") show there
+      const room = low ? innerHeight - 16 : Math.min(460, innerHeight - 8 - foot)
+      el.style.maxHeight = \`\${room}px\`
+      const c = chip.hidden ? target.getBoundingClientRect() : chip.getBoundingClientRect()
+      const r = target.getBoundingClientRect()
+      const w = el.offsetWidth
+      const tall = el.offsetHeight
+      const under = Math.max(c.bottom, r.bottom <= innerHeight * 0.55 ? r.bottom : c.bottom) + 6
+      const over = Math.min(c.top, r.top) - tall - 6
+      const top = low ? innerHeight - tall - 8 : under + tall <= innerHeight - foot ? under : over >= 8 ? over : clamp(under, 8, innerHeight - tall - foot)
+      put(el, clamp(c.left, 8, innerWidth - w - 8), top)
+    }
+  }
+
+  // Is there text of the page where the label would go?
+  function coversText(box) {
+    const old = ui.style.visibility
+    ui.style.visibility = 'hidden' // the label itself must not be what is found
+    try {
+      for (const y of [box.top + 3, (box.top + box.bottom) / 2, box.bottom - 3]) {
+        for (let x = box.left + 3; x < box.right; x += 20) {
+          const at = rt.caretAt(x, y)
+          if (at?.node?.nodeType !== 3 || !at.node.data.trim()) continue
+          const range = document.createRange()
+          range.setStart(at.node, Math.max(0, at.offset - 1))
+          range.setEnd(at.node, Math.min(at.node.length, at.offset + 1))
+          for (const r of range.getClientRects()) if (r.width && meets(box, r)) return true
+        }
+      }
+      return false
+    } finally {
+      ui.style.visibility = old
+    }
+  }
+
+  // ---------- from the runtime ----------
+  // The selection changed or its marks did. \`why\`: null when it can be formatted.
+  function showBar(rects, why = null) {
+    if (!rects) {
+      barAt = null
+      if (bar && !bar.url) bar.el.hidden = true
+      return
+    }
+    if (!bar) buildBar()
+    hideHint()
+    barAt = rects
+    const s = rt.canFormat() ? rt.formatState() : null
+    for (const [name] of MARKS) {
+      const b = bar.buttons[name]
+      b.hidden = !!why
+      b.setAttribute('aria-pressed', s ? { on: 'true', off: 'false', mixed: 'mixed' }[s[name]] : 'false')
+    }
+    bar.row.querySelector('.sep').hidden = false
+    bar.why.hidden = !why
+    bar.why.textContent = why ? t(why) : ''
+  }
+
+  function setUi(m) {
+    strings = m.strings || {}
+    for (const [k, v] of Object.entries(m.theme || {})) if (/^\\w+$/.test(k) && typeof v === 'string') ui.style.setProperty(\`--\${k}\`, v)
+    hintLeft = m.hint ? 1 : 0
+    chipKey = ''
+    if (bar && !bar.url) {
+      bar.el.remove()
+      bar = null
+    }
+    if (panel) render()
+    paint()
+  }
+
+  return {
+    ui,
+    CSS,
+    paint,
+    setUi,
+    showBar,
+    showHint,
+    openPanel,
+    closePanel,
+    editLink,
+    barShown: () => !!bar && !bar.el.hidden,
+    focusedField: () => (rt.focused()?.tagName === 'INPUT' ? rt.focused().type : null),
+    linkOpen: () => !!bar?.url,
+    flush: () => (flushField(), panel?.write),
+    closeLink,
+    panelOpen: () => !!panel,
+    refresh: () => panel && void openPanel(rt.selected()),
+    focusFirst: () => (bar && !bar.el.hidden ? bar.row.querySelector('button') : chip.hidden ? null : chip)?.focus(),
+  }
+}
+
+// RightHTML preview runtime. Injected at the top of <head> of the page being
 // edited, inside a sandboxed iframe (opaque origin). It talks to the editor
 // shell through postMessage, on a channel of this document's own. The shell
-// owns the source and decides every write. Page
+// owns the source and decides every write. marks.js (bold, links, ...) and
+// format-ui.js (the bar, the element's label, its properties) share its scope;
+// bundle.mjs puts the three together. Page
 // scripts share this realm and could forge messages, so the shell
 // treats them as requests about this one file, never as authority over others,
 // and takes an edit only when it reports real input (see "trusted input" below).
@@ -16,6 +1297,8 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
   if (window.__rhRuntime) return
   window.__rhRuntime = true
   const LOC = 'data-rh-loc'
+  const COPY = 'data-rh-copy' // while editing: the other part of a split element (marks.js)
+  const MARK = 'data-rh-mark' // while editing: an element the formatting added
   // the path the preview put in front of root-relative URLs ("/x" -> ROOT + "/x")
   const ROOT = document.currentScript?.getAttribute('data-rh-root') || ''
   // the file revision this page was instrumented from; the shell compares it with
@@ -63,8 +1346,15 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
   let mode = 'edit' // 'edit': clicks select & edit text, page handlers are held back; 'interact': the page works as is
   let hovered = null
   let selected = null
-  let editing = null // { el, loc, before, snapshot, childLocs, began, typed, dirty }
-  let asked = null // { loc, locs, trusted, x, y, caret }: the last edit this runtime asked the shell for
+  let leaf = null // the element clicked, at or inside \`selected\`: where the panel's path ends
+  let preview = null // outlined while the pointer is on its name in the panel
+  let editing = null // { el, loc, before, snapshot, links, tags, history, began, typed, dirty, pending }
+  let asked = null // { loc, locs, trusted, x, y, caret, range, span, run }: the last edit this runtime asked the shell for
+  let picked = null // { el, range, why }: text selected outside an open edit
+  // Backspace and Delete remove the selected element only while it was selected as one:
+  // not after Enter or a cancelled edit, where the key was likely meant for the text.
+  let armed = false
+  let dropped = null // { loc, before, html, span }: typing that Esc threw away, to bring back
   let savedQuote = null // text selection captured on blur before committing
   let pointerInPage = false
   let commitSeq = 0
@@ -73,14 +1363,7 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
   const flashes = new Set()
 
   // ---------- overlay (in a shadow root so page CSS cannot reach it) ----------
-  let host
-  let boxes = {}
-  function overlay() {
-    if (host?.isConnected) return
-    host = document.createElement('rh-overlay')
-    host.setAttribute('style', 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647')
-    const root = host.attachShadow({ mode: 'open' })
-    root.innerHTML = \`<style>
+  const OVERLAY_CSS = \`
       .b{position:fixed;pointer-events:none;box-sizing:border-box;border-radius:3px;display:none}
       .hover{outline:1.5px solid rgba(59,130,246,.9);background:rgba(59,130,246,.06)}
       .sel{outline:2px solid #f97316;background:rgba(249,115,22,.07)}
@@ -91,14 +1374,33 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
       @keyframes rh-flash{0%{opacity:0}14%{opacity:1}28%{opacity:0}44%{opacity:1}58%{opacity:0}74%{opacity:1}100%{opacity:0}}
       @media (prefers-reduced-motion:reduce){.flash,.flash-text{animation:none;opacity:1}}
       .tag{position:fixed;display:none;font:600 11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#fff;background:#2563eb;padding:0 5px;border-radius:3px;white-space:nowrap}
-      .tag.s{background:#ea580c}
-    </style><div class="b hover"></div><div class="b sel"></div><div class="b edit"></div><div class="tag"></div>\`
-    boxes = {
-      hover: root.querySelector('.hover'),
-      sel: root.querySelector('.sel'),
-      edit: root.querySelector('.edit'),
-      tag: root.querySelector('.tag'),
-      root,
+    \`
+  let host
+  let boxes = {}
+  function overlay() {
+    if (host?.isConnected) return
+    if (!host) {
+      host = document.createElement('rh-overlay')
+      host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647'
+      const root = host.attachShadow({ mode: 'open' })
+      // an adopted sheet: a page's own Content-Security-Policy may refuse a <style>
+      try {
+        const sheet = new CSSStyleSheet()
+        sheet.replaceSync(OVERLAY_CSS + ui.CSS)
+        root.adoptedStyleSheets = [sheet]
+      } catch {
+        const style = document.createElement('style')
+        style.textContent = OVERLAY_CSS + ui.CSS
+        root.append(style)
+      }
+      const box = (name) => {
+        const el = document.createElement('div')
+        el.className = name
+        root.append(el)
+        return el
+      }
+      boxes = { hover: box('b hover'), sel: box('b sel'), edit: box('b edit'), tag: box('tag'), root }
+      root.append(ui.ui)
     }
     document.documentElement.appendChild(host)
   }
@@ -120,13 +1422,14 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
     if (!document.documentElement) return
     overlay()
     place(boxes.edit, editing?.el)
-    const sr = place(boxes.sel, editing ? null : selected)
-    const hr = place(boxes.hover, mode === 'edit' && hovered && hovered !== selected && hovered !== editing?.el ? hovered : null)
-    const tagFor = hr ? hovered : sr ? selected : null
-    const r = hr || sr
-    if (tagFor && r) {
-      boxes.tag.textContent = label(tagFor)
-      boxes.tag.className = hr ? 'tag' : 'tag s'
+    place(boxes.sel, editing || mode !== 'edit' ? null : selected)
+    boxes.sel.style.background = ui.panelOpen() ? 'none' : '' // no tint over the colors being chosen
+    // (while text is being selected or formatted, nothing else is outlined)
+    const over = preview || (mode === 'edit' && hovered && hovered !== selected && hovered !== editing?.el && !ui.barShown() ? hovered : null)
+    const r = place(boxes.hover, over)
+    // the selected element has a label of its own (format-ui.js): one label at a time
+    if (r && (preview || !selected)) {
+      boxes.tag.textContent = label(over)
       Object.assign(boxes.tag.style, { display: 'block', left: \`\${Math.max(0, r.left)}px\`, top: \`\${r.top > 18 ? r.top - 18 : r.bottom + 2}px\` })
     } else boxes.tag.style.display = 'none'
     for (const f of flashes) {
@@ -157,6 +1460,7 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
         place(f.box, f.el)
       }
     }
+    ui.paint()
   }
   let raf = 0
   const repaint = () => {
@@ -171,6 +1475,9 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
     const v = el?.getAttribute?.(LOC)
     return v == null ? null : Number(v)
   }
+  // A URL as the source writes it, and as the preview has it.
+  const authored = (url) => (ROOT && url?.startsWith(\`\${ROOT}/\`) ? url.slice(ROOT.length) : url)
+  const rebased = (url) => (ROOT && /^\\/(?!\\/)/.test(url) ? ROOT + url : url)
   const withLoc = (loc) => document.querySelectorAll(\`[\${LOC}="\${loc}"]\`)
   // One element per location: a loc shared by several elements names none of them.
   const unique = (el) => {
@@ -212,6 +1519,7 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
   const copies = new MutationObserver(claimAdded)
   copies.observe(document, { childList: true, subtree: true })
   for (const el of document.querySelectorAll(\`[\${LOC}]\`)) claim(el)
+  const marks = createMarks({ LOC, COPY, MARK, adopt: (loc, el) => owners.set(loc, new WeakRef(el)) })
   // The runtime can replace anchored children from source. Retire displaced
   // owners that page scripts may have moved elsewhere in the DOM.
   function releaseChild(loc, parent) {
@@ -270,7 +1578,8 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
   let frameSheet = null
   try {
     frameSheet = new CSSStyleSheet()
-    frameSheet.replaceSync(\`\${FRAME_TAGS.join(',')}{pointer-events:none!important}\`)
+    // (and no focus ring on the text being edited: the dashed outline shows it)
+    frameSheet.replaceSync(\`\${FRAME_TAGS.join(',')}{pointer-events:none!important} [contenteditable][\${LOC}]:focus{outline:none!important}\`)
   } catch {
     frameSheet = null // no constructable style sheets: frames stay live
   }
@@ -390,16 +1699,18 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
     pendingClick = null
   }
 
-  function handleElementClick(el, { x, y, caret, trusted, detail = 1 } = {}) {
-    if (!el || el === document.documentElement || el === document.body) {
-      selected = null
-      post('select', { element: null })
-      repaint()
-      return
-    }
+  function select(el, { inside = el } = {}) {
     selected = el
-    post('select', { element: describe(el) })
+    leaf = inside
+    picked = null
+    armed = !!el
+    post('select', { element: el ? describe(el) : null })
     repaint()
+  }
+
+  function handleElementClick(el, { x, y, caret, trusted, detail = 1 } = {}) {
+    if (!el || el === document.documentElement || el === document.body) return select(null)
+    select(el)
     if (trusted === true && detail === 1 && !el.closest?.('button, summary, label')) {
       requestEdit(el, true, { via: 'click', x, y, caret })
     }
@@ -410,6 +1721,7 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
     (e) => {
       if (mode !== 'edit' || isOurs(e.target)) return
       savedQuote = null
+      dragging = e.button === 0
       pointerInPage = true
       setTimeout(() => {
         pointerInPage = false
@@ -423,6 +1735,7 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
     (e) => {
       if (mode !== 'edit') return
       syncFrames()
+      if (dragging && !(e.buttons & 1)) endDrag() // let go outside the page
       const at = pointed(e)
       const el = at && !isOurs(at) && !(editing && editing.el.contains(at)) ? at : null
       if (el !== hovered) {
@@ -440,10 +1753,17 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
   addEventListener(
     'click',
     (e) => {
-      if (mode !== 'edit' || editing?.el.contains(e.target) || isOurs(e.target)) return
-      if (editing) commitEdit()
+      if (mode !== 'edit' || isOurs(e.target)) return
+      if (editing?.el.contains(e.target)) {
+        leaf = pointed(e) // the caret moved, maybe into a link: the panel's path ends there
+        return
+      }
+      ui.closePanel({ resume: false })
       const s = getSelection()
-      if (s && !s.isCollapsed && s.toString().trim()) return // a drag that selected text
+      const dragged = s && !s.isCollapsed && !!s.toString().trim()
+      if (editing && dragged && marks.getSpan(editing.el)) return // a drag that ended outside the text being edited
+      if (editing) commitEdit()
+      if (dragged) return void afterSettle(() => pickText(e.isTrusted === true))
       const el = pointed(e)
       const clickInfo = {
         el,
@@ -498,23 +1818,82 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
     true,
   )
 
+  // ---------- selected text ----------
+  let dragging = false
+  let composing = false
+  function endDrag() {
+    if (!dragging) return
+    dragging = false
+    setTimeout(refreshBar, 0)
+  }
+  addEventListener('pointerup', endDrag, true)
+  addEventListener('pointercancel', endDrag, true)
+  document.addEventListener('selectionchange', () => {
+    if (editing?.pending && !composing) {
+      const span = marks.getSpan(editing.el)
+      if (!span || span.start !== span.end || span.start !== editing.pending.caret) editing.pending = null
+    }
+    refreshBar()
+  })
+
+  function selectionRects() {
+    const s = getSelection()
+    if (!s?.rangeCount || s.isCollapsed || !s.toString().trim()) return null
+    const range = s.getRangeAt(0)
+    if (isOurs(range.startContainer) || range.startContainer.getRootNode() !== document) return null
+    const rects = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5 && r.bottom > 0 && r.top < innerHeight)
+    return rects.length ? rects : null
+  }
+
+  // Text selected by dragging, with no edit open: open one around it, so a format
+  // applies right away. A page still locked is not asked about it here, only once the
+  // person presses a format (the selection may be for the AI).
+  function pickText(trusted) {
+    const s = getSelection()
+    if (!s?.rangeCount || s.isCollapsed) return
+    const range = s.getRangeAt(0).cloneRange()
+    let el = range.commonAncestorContainer
+    if (el.nodeType !== 1) el = el.parentElement
+    const page = !el || el === document.body || el === document.documentElement
+    select(page ? null : el)
+    picked = { el, range, why: page ? 'fmt.oneBlock' : undefined }
+    if (!page && trusted) {
+      if (locOf(el) == null) picked.why = 'fmt.generated'
+      else if (!requestEdit(el, true, { via: 'select', range })) picked.why = 'fmt.oneBlock'
+    }
+    refreshBar()
+  }
+
+  function refreshBar() {
+    if (mode !== 'edit' || dragging || composing || ui.linkOpen() || ui.panelOpen()) return
+    const rects = selectionRects()
+    if (!rects) ui.showBar(null)
+    else if (editing) ui.showBar(rects, marks.getSpan(editing.el) ? null : 'fmt.oneBlock')
+    else if (picked && picked.why !== undefined) ui.showBar(rects, picked.why === 'locked' ? null : picked.why)
+    else ui.showBar(null) // the shell has not said yet
+    repaint()
+  }
+
   // Registered after the select/edit listeners above: stopImmediatePropagation
   // here must only keep the page's own listeners from running.
   for (const t of held) addEventListener(t, holdBack, true)
 
-  function requestEdit(el, trusted, { via = 'explicit', x = null, y = null, caret = null } = {}) {
-    if (!el) return
+  // \`via\`: 'explicit' (double-click, Enter), 'click', 'select' (text dragged over),
+  // 'format' (a format pressed on it) or 'resume' (the panel closed). \`span\` or \`range\`:
+  // what to select in it. \`run\`: what to do once it is open. Returns whether it asked.
+  function requestEdit(el, trusted, { via = 'explicit', x = null, y = null, caret = null, range = null, span = null, run = null } = {}) {
+    if (!el) return false
     const loc = locOf(el)
     if (loc == null) {
-      if (via !== 'click') post('edit-denied', { reason: 'generated', element: describe(el) })
-      return
+      if (via === 'explicit') post('edit-denied', { reason: 'generated', element: describe(el) })
+      return false
     }
     if (!unique(el)) {
-      if (via !== 'click') post('edit-denied', { reason: 'ambiguous', element: describe(el) })
-      return
+      if (via === 'explicit') post('edit-denied', { reason: 'ambiguous', element: describe(el) })
+      return false
     }
-    const candidates = editCandidates(el, via)
-    if (!candidates.length) return
+    const candidates = editCandidates(el, via === 'explicit' ? via : 'click')
+    if (!candidates.length) return false
     asked = {
       loc,
       locs: candidates.map((c) => c.loc),
@@ -522,6 +1901,9 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
       x,
       y,
       caret,
+      range,
+      span,
+      run,
     }
     post('edit-request', {
       loc,
@@ -531,6 +1913,7 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
       trusted: trusted === true,
       via,
     })
+    return true
   }
 
   // ---------- trusted input ----------
@@ -538,8 +1921,8 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
   // being edited. The shell takes an edit only when it began with a real
   // double-click or Enter (isTrusted) and real input reached the element while it
   // was open: a key, beforeinput/input (typing, IME, spelling fixes, undo), a paste
-  // or a drop. Enter and Escape alone (which end the edit) and ⌘/Ctrl shortcuts do
-  // not count. Registered before any page script, so the page cannot stop them.
+  // or a drop, or a format (formatted(), below). Enter and Escape alone (which end
+  // the edit) and other ⌘/Ctrl shortcuts do not count. Registered before any page script, so the page cannot stop them.
   // A script in this realm can still forge all of it (it can rewrite this runtime);
   // this stops drive-by self-edits, and the shell shows every edit with an undo.
   for (const type of ['keydown', 'beforeinput', 'input', 'paste', 'drop']) {
@@ -555,6 +1938,11 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
   }
 
   // ---------- direct text edit ----------
+  // \`el\` turns contentEditable and stays so until the edit is committed or cancelled.
+  // Plain contentEditable, not plaintext-only: that one forces white-space: pre-wrap,
+  // so the source's indentation showed up as lines, and Shift+Enter put in a line feed
+  // that the page then collapses to a space. What plain contentEditable would add on its
+  // own (rich paste, its bold) is stopped in onBeforeInput; leftovers go in marks.scrub.
   function beginEdit(loc) {
     const all = withLoc(loc)
     const el = all.length === 1 ? all[0] : null
@@ -563,39 +1951,306 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
       post('edit-cancel', { loc })
       return
     }
-    const childLocs = new Set()
-    const snapshot = new Map()
-    for (const d of el.querySelectorAll(\`[\${LOC}]\`)) snapshot.set(locOf(d), d.innerHTML)
-    for (const c of el.children) if (locOf(c) != null) childLocs.add(locOf(c))
-    const matchesAsk = !!asked && (asked.loc === loc || asked.locs?.includes(loc))
-    const began = matchesAsk && asked.trusted
-    const point = matchesAsk ? { x: asked.x, y: asked.y, caret: asked.caret } : null
+    const mine = !!asked && (asked.loc === loc || asked.locs?.includes(loc)) ? asked : null
     asked = null
-    editing = { el, loc, before: el.innerHTML, snapshot, childLocs, began, typed: false, dirty: false }
-    selected = el
+    marks.reset()
+    const snapshot = new Map()
+    const links = new Map()
+    const tags = new Map()
+    for (const d of el.querySelectorAll(\`[\${LOC}]\`)) {
+      snapshot.set(locOf(d), d.innerHTML)
+      tags.set(locOf(d), d.tagName)
+      if (d.tagName === 'A') links.set(locOf(d), d.getAttribute('href'))
+    }
+    // the selection to go back to, before turning on editing moves it
+    const range = mine?.range
+    const span = mine?.span ?? (range && el.contains(range.startContainer) && el.contains(range.endContainer) ? spanOf(el, range) : null)
+    editing = { el, loc, before: el.innerHTML, snapshot, links, tags, history: createHistory(el), began: !!mine?.trusted, typed: false, dirty: false, pending: null }
+    if (selected !== el) selected = el
+    if (!leaf || !el.contains(leaf)) leaf = el
+    picked = null
     hovered = hovered === el ? null : hovered
-    try {
-      el.contentEditable = 'plaintext-only'
-    } catch {}
-    if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true'
+    el.contentEditable = 'true'
     el.focus({ preventScroll: true })
-    placeCaret(el, point)
+    if (span) marks.setSpan(el, span)
+    else placeCaret(el, mine && { x: mine.x, y: mine.y, caret: mine.caret })
     el.addEventListener('blur', onBlur)
     el.addEventListener('keydown', onEditKey)
+    el.addEventListener('beforeinput', onBeforeInput)
     el.addEventListener('input', onEditInput)
+    el.addEventListener('compositionstart', onCompose)
+    el.addEventListener('compositionend', onCompose)
+    ui.showHint()
+    mine?.run?.()
+    refreshBar()
     repaint()
   }
-  // tell the shell a draft exists, once per edit, so an external change does not reload it away
-  function onEditInput() {
-    if (editing && !editing.dirty) {
-      editing.dirty = true
-      post('edit-dirty', { loc: editing.loc })
+  function spanOf(el, range) {
+    const s = getSelection()
+    s.removeAllRanges()
+    s.addRange(range)
+    return marks.getSpan(el)
+  }
+
+  // ---------- undo inside an edit ----------
+  // The browser's own undo loses track once the formatting changes the tree, so one
+  // history covers typing and formats: the content and selection before each step.
+  function createHistory(el) {
+    const done = []
+    const undone = []
+    let last = null // { kind, at }: typing in one go is one step
+    const take = () => ({ html: el.innerHTML, span: marks.getSpan(el) })
+    const put = (s) => {
+      restoreInner(el, s.html)
+      marks.setSpan(el, s.span ?? { start: 0, end: 0 })
+      last = null
+    }
+    const step = (from, to) => {
+      while (from.length) {
+        const s = from.pop()
+        if (s.html === el.innerHTML) continue
+        to.push(take())
+        put(s)
+        return true
+      }
+      return false
+    }
+    return {
+      record(kind) {
+        const now = Date.now()
+        const goesOn = last && last.kind === kind && now - last.at < 800 && kind !== 'format'
+        last = { kind, at: now }
+        if (goesOn) return
+        done.push(take())
+        if (done.length > 200) done.shift()
+        undone.length = 0
+      },
+      undo: () => step(done, undone),
+      redo: () => step(undone, done),
     }
   }
-  function onBlur() {
+  // Put saved content back; its elements take their locations again.
+  function restoreInner(el, html) {
+    claimAdded(copies.takeRecords())
+    const locs = new Set(editing?.snapshot.keys())
+    for (const d of el.querySelectorAll(\`[\${LOC}]\`)) locs.add(locOf(d))
+    for (const loc of locs) releaseChild(loc, el)
+    el.innerHTML = html
+    claimTree(el)
+  }
+
+  // ---------- input ----------
+  const BROWSER_MARKS = { formatBold: 'bold', formatItalic: 'italic', formatUnderline: 'underline', formatStrikeThrough: 'strike' }
+  function onBeforeInput(e) {
+    if (!editing || e.isComposing) return
+    const type = e.inputType || ''
+    if (type === 'historyUndo' || type === 'historyRedo') {
+      e.preventDefault()
+      stepHistory(type === 'historyRedo')
+    } else if (type.startsWith('format')) {
+      e.preventDefault()
+      if (e.isTrusted && BROWSER_MARKS[type]) toggleMark(BROWSER_MARKS[type])
+    } else if (type === 'insertParagraph') {
+      e.preventDefault() // Enter ends the edit (onEditKey); this is a keyboard without that key event
+      commitEdit()
+    } else if (/^insertFrom(Paste|Drop|Yank)/.test(type)) {
+      const text = e.dataTransfer?.getData('text/plain')
+      e.preventDefault()
+      const at = type === 'insertFromDrop' ? e.getTargetRanges?.()[0] : null
+      if (at && editing.el.contains(at.startContainer)) {
+        const s = getSelection()
+        s.collapse(at.startContainer, at.startOffset)
+      }
+      if (text) insertPlain(text)
+    } else if (type === 'insertLink' || type === 'insertHorizontalRule' || type.startsWith('insertOrdered') || type.startsWith('insertUnordered')) {
+      e.preventDefault()
+    } else editing.history.record(type.startsWith('delete') ? 'delete' : type === 'insertLineBreak' ? 'break' : 'type')
+  }
+  // Pasted or dropped text: its lines become line breaks, as Shift+Enter makes them.
+  function insertPlain(text) {
+    const { el, history } = editing
+    history.record('paste')
+    if (!getSelection().isCollapsed) document.execCommand('delete')
+    const at = marks.getSpan(el)
+    if (!at) return
+    const range = marks.rangeOf(el, { start: at.start, end: at.start })
+    const clean = text.replace(/\\r\\n?/g, '\\n').replace(/\\n$/, '')
+    const parts = keepsBreaks(el) ? [clean] : clean.split('\\n')
+    const added = document.createDocumentFragment()
+    parts.forEach((line, i) => {
+      if (i) added.append(document.createElement('br'))
+      if (line) added.append(line)
+    })
+    range.insertNode(added)
+    el.normalize()
+    const end = at.start + clean.length
+    marks.setSpan(el, { start: end, end })
+    changed()
+  }
+  const keepsBreaks = (el) => /^(pre|pre-wrap|pre-line|break-spaces)$/.test(getComputedStyle(el).whiteSpace)
+
+  function onCompose(e) {
+    if (!editing) return
+    composing = e.type === 'compositionstart'
+    if (composing) editing.history.record('compose')
+    else onEditInput(e)
+  }
+  function onEditInput(e) {
+    if (!editing || e.isComposing) return
+    marks.scrub(editing.el)
+    applyPending()
+    changed()
+  }
+  // tell the shell a draft exists, once per edit, so an external change does not reload it away
+  function draft() {
+    if (!editing || editing.dirty) return
+    editing.dirty = true
+    post('edit-dirty', { loc: editing.loc })
+  }
+  // What is typed so far follows every moment or so: the editor can be closed with the
+  // page still in the middle of an edit, and then this is all it has.
+  let mirror = 0
+  function mirrorDraft() {
+    clearTimeout(mirror)
+    mirror = setTimeout(() => {
+      if (!editing || composing) return
+      const copy = editing.el.cloneNode(true)
+      dropFiller(copy)
+      settleSpaces(copy, editing.before, keepsBreaks(editing.el))
+      post('edit-draft', { loc: editing.loc, items: itemsOf(copy, editing), trusted: editing.began && editing.typed })
+    }, 250)
+  }
+  function changed() {
+    if (!editing) return
+    draft()
+    mirrorDraft()
+    refreshBar()
+    repaint()
+  }
+
+  // ---------- formats ----------
+  // Each of these follows a real key press or click (the callers check), and counts as
+  // the person's input the way typing does.
+  function toggleMark(name) {
+    if (!editing) {
+      // selected text in a page still locked: the shell asks, and then this runs
+      if (picked?.why === 'locked') requestEdit(picked.el, true, { via: 'format', range: picked.range, run: () => toggleMark(name) })
+      return
+    }
+    if (name === 'link') return ui.editLink()
+    const { el } = editing
+    const span = marks.getSpan(el)
+    if (!span) return
+    if (span.start === span.end) return togglePending(name, span.start)
+    const on = marks.state(el, span)[name] !== 'on'
+    formatted(() => {
+      marks.apply(el, span, name, on)
+      return span
+    })
+  }
+  function formatted(run) {
+    const { el, history } = editing
+    history.record('format')
+    editing.typed = true
+    marks.setSpan(el, run())
+    changed()
+  }
+  // With only a caret: the format goes on what is typed next.
+  function togglePending(name, at) {
+    const now = marks.state(editing.el, { start: at, end: at })[name] === 'on'
+    const p = editing.pending || { at, caret: at, marks: new Map() }
+    const want = !(p.marks.get(name) ?? now)
+    if (want === now) p.marks.delete(name)
+    else p.marks.set(name, want)
+    editing.pending = p.marks.size ? p : null
+    repaint()
+  }
+  function applyPending() {
+    const p = editing.pending
+    if (!p) return
+    const { el } = editing
+    const span = marks.getSpan(el)
+    if (!span || span.start <= p.at) return void (editing.pending = null)
+    p.caret = span.start
+    const typed = { start: p.at, end: span.start }
+    if (!marks.rangeOf(el, typed).toString().trim()) return // only spaces so far
+    for (const [name, on] of p.marks) marks.apply(el, typed, name, on)
+    marks.setSpan(el, { start: span.start, end: span.start })
+    editing.pending = null
+    editing.typed = true
+  }
+  function stepHistory(redo) {
+    if (!editing) return
+    editing.pending = null
+    if (redo ? editing.history.redo() : editing.history.undo()) {
+      editing.typed = true
+      changed()
+    }
+  }
+
+  // The link field takes the focus while the edit stays open, with this selection.
+  let linking = null // { el, span } while the link field is open
+  function holdSelection() {
+    linking = null
+    if (!editing) return null
+    const { el } = editing
+    let span = marks.getSpan(el)
+    if (!span) return null
+    if (span.start === span.end) span = linkSpan(el, span.start) || wordSpan(el, span.start)
+    if (!span) return null
+    marks.setSpan(el, span)
+    linking = { el, span }
+    return linking
+  }
+  function linkSpan(el, at) {
+    const { node } = { node: marks.rangeOf(el, { start: at, end: at }).startContainer }
+    const a = (node.nodeType === 1 ? node : node.parentElement)?.closest('a')
+    if (!a || !el.contains(a) || a === el) return null
+    const r = document.createRange()
+    r.selectNodeContents(a)
+    return spanOf(el, r)
+  }
+  function wordSpan(el, at) {
+    const all = document.createRange()
+    all.selectNodeContents(el)
+    const text = all.toString()
+    if (el.querySelector('br') || !text.trim()) return null // positions count breaks, this text does not
+    const words = typeof Intl.Segmenter === 'function' ? [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text)].filter((w) => w.isWordLike) : []
+    const w = words.find((x) => x.index <= at && at <= x.index + x.segment.length)
+    return w ? { start: w.index, end: w.index + w.segment.length } : null
+  }
+  function releaseSelection({ el, span }, run) {
+    linking = null
+    if (editing?.el !== el) return
+    el.focus({ preventScroll: true })
+    marks.setSpan(el, span)
+    run?.()
+    refreshBar()
+  }
+  function setLink(value) {
+    if (!editing) return
+    let href = value
+    if (href != null) {
+      href = href.trim()
+      // eslint-disable-next-line no-control-regex
+      if (!href || /^(javascript|vbscript|data):/i.test(href.replace(/[\\x00-\\x20]/g, ''))) return
+      if (/^www\\.|^[\\w-]+(\\.[\\w-]+)*\\.(com|org|net|io|cn|dev|ai|app|co|edu|gov|me|info)([/?#:]|$)/i.test(href)) href = \`https://\${href}\`
+      else if (/^[^\\s/@:]+@[^\\s/@:]+\\.\\w+$/.test(href)) href = \`mailto:\${href}\`
+    }
+    const { el } = editing
+    const span = marks.getSpan(el)
+    if (!span) return
+    formatted(() => {
+      marks.apply(el, span, 'link', href != null, href == null ? null : rebased(href))
+      return span
+    })
+  }
+
+  // ---------- leaving an edit ----------
+  function onBlur(e) {
     // a blur caused by the shell taking focus (e.g. the quote popover) commits too;
     // preserve any non-collapsed text selection when focus left the page.
-    if (!editing) return
+    if (!editing || e.relatedTarget === host) return // the formatting controls are part of the edit
     if (!pointerInPage) {
       const selQ = textSelectionQuote()
       if (selQ) savedQuote = selQ
@@ -603,68 +2258,152 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
     commitEdit({ keepSelection: !pointerInPage })
   }
   function onEditKey(e) {
+    if (e.isComposing || e.keyCode === 229) return // these keys are the input method's
     if (e.key === 'Escape') {
       e.preventDefault()
       cancelEdit()
-    } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    } else if (e.key === 'Enter') {
+      if (e.shiftKey) return // a line break, by the browser: <br>, or a line feed in <pre>
       e.preventDefault()
-      commitEdit()
+      // ⌥Enter breaks the line too, as in RightMD
+      if (e.altKey) document.execCommand('insertLineBreak')
+      else commitEdit()
     }
   }
   function stopEditing({ keepSelection = false } = {}) {
     const { el } = editing
     el.removeEventListener('blur', onBlur)
     el.removeEventListener('keydown', onEditKey)
+    el.removeEventListener('beforeinput', onBeforeInput)
     el.removeEventListener('input', onEditInput)
+    el.removeEventListener('compositionstart', onCompose)
+    el.removeEventListener('compositionend', onCompose)
     el.removeAttribute('contenteditable')
+    composing = false
+    ui.closeLink()
     if (!keepSelection) {
       const s = getSelection()
       if (s && el.contains(s.anchorNode)) s.removeAllRanges()
     }
     editing = null
+    refreshBar()
     repaint()
   }
   function cancelEdit() {
     if (!editing) return
     savedQuote = null
-    const { el, before, loc, snapshot } = editing
-    claimAdded(copies.takeRecords())
-    for (const childLoc of snapshot.keys()) releaseChild(childLoc, el)
-    el.innerHTML = before
-    claimTree(el)
+    const { el, before, loc, typed } = editing
+    dropped = null
+    if (el.innerHTML !== before) {
+      if (typed) dropped = { loc, before, html: el.innerHTML, span: marks.getSpan(el) }
+      restoreInner(el, before)
+    }
     stopEditing()
-    post('edit-cancel', { loc })
+    armed = !dropped
+    post('edit-cancel', { loc, dropped: !!dropped })
   }
-  function itemsOf(el, snapshot, isRoot) {
+  // The shell offered it back and the person took it: the edit is open again as it was.
+  function restoreDropped() {
+    const d = dropped
+    const el = d && withLoc(d.loc)[0]
+    if (!el || editing || el.innerHTML !== d.before) return
+    select(el)
+    requestEdit(el, true, {
+      via: 'resume',
+      run: () => {
+        editing.history.record('format')
+        restoreInner(el, d.html)
+        marks.setSpan(el, d.span ?? { start: 0, end: 0 })
+        editing.typed = true
+        changed()
+      },
+    })
+  }
+
+  // The edited content, for html-core's serializeItems.
+  function itemsOf(el, { snapshot, links, tags }) {
     const out = []
-    for (const n of el.childNodes) {
-      if (n.nodeType === 3) {
-        if (out.length && out[out.length - 1].kind === 'text') out[out.length - 1].value += n.data
-        else out.push({ kind: 'text', value: n.data })
-      } else if (n.nodeType === 1) {
-        const tag = n.tagName.toLowerCase()
-        const loc = locOf(n)
-        if (loc != null && snapshot.has(loc) && (!isRoot || editing.childLocs.has(loc))) {
-          if (n.innerHTML === snapshot.get(loc)) out.push({ kind: 'el', loc })
-          else out.push({ kind: 'el', loc, children: itemsOf(n, snapshot, false) })
-        } else if (tag === 'br') {
-          out.push({ kind: 'new', tag: 'br' })
-        } else {
-          out.push({ kind: 'new', tag, href: tag === 'a' ? n.getAttribute('href') || '' : undefined, children: itemsOf(n, snapshot, false) })
+    const walk = (parent, into) => {
+      for (const n of parent.childNodes) {
+        if (n.nodeType === 3) {
+          if (into.at(-1)?.kind === 'text') into.at(-1).value += n.data
+          else into.push({ kind: 'text', value: n.data })
+          continue
         }
+        if (n.nodeType !== 1) continue
+        const tag = n.tagName.toLowerCase()
+        const copy = n.getAttribute(COPY)
+        const loc = locOf(n) ?? (copy != null ? Number(copy) : null)
+        const children = []
+        if (loc != null && snapshot.has(loc)) {
+          const item = { kind: copy != null ? 'copy' : 'el', loc }
+          if (n.tagName !== tags.get(loc)) item.tag = tag
+          const href = n.getAttribute('href')
+          if (links.has(loc) && href !== links.get(loc)) item.attrs = { href: authored(href) }
+          if (copy != null || item.tag || n.innerHTML !== snapshot.get(loc)) {
+            walk(n, children)
+            item.children = children
+          }
+          into.push(item)
+        } else if (tag === 'br') into.push({ kind: 'new', tag })
+        else if (n.hasAttribute(MARK)) {
+          walk(n, children)
+          into.push({
+            kind: 'new',
+            tag,
+            children,
+            ...(tag === 'a' ? { href: authored(n.getAttribute('href')) || '' } : {}),
+            ...(tag === 'span' ? { style: Object.fromEntries([...n.style].map((k) => [k, n.style.getPropertyValue(k)])) } : {}),
+          })
+        } else walk(n, into) // the browser's own, or a page script's: its text stays
       }
     }
+    walk(el, out)
     return out
+  }
+  // While typing, the browser holds a space open with a no-break space where a plain one
+  // would collapse. Where a plain one does now, it is a plain one again.
+  function settleSpaces(el, before, asWritten = keepsBreaks(el)) {
+    if (asWritten || /\\u00a0|&nbsp;/.test(before)) return
+    const nodes = []
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.nodeType === 3 || n.tagName === 'BR') nodes.push(n)
+    const text = nodes.map((n) => (n.nodeType === 3 ? n.data : '\\n')).join('')
+    if (!text.includes('\\u00a0')) return
+    const inked = (c) => c !== undefined && !/\\s/.test(c)
+    let at = 0
+    for (const n of nodes) {
+      if (n.nodeType !== 3) {
+        at++
+        continue
+      }
+      const from = at
+      at += n.length
+      if (!n.data.includes('\\u00a0')) continue
+      n.data = [...n.data].map((c, i) => (c === '\\u00a0' && inked(text[from + i - 1]) && (inked(text[from + i + 1]) || text[from + i + 1] === undefined) ? ' ' : c)).join('')
+    }
+  }
+  // A last <br> shows nothing by itself: the browser put it there to hold the line
+  // open. After another <br> it is an empty line the person made, and stays.
+  function dropFiller(el) {
+    const isBreak = (n) => n?.nodeType === 1 && n.tagName === 'BR'
+    const last = el.lastChild
+    if (isBreak(last) && locOf(last) == null && !isBreak(last.previousSibling)) last.remove()
   }
   function commitEdit({ keepSelection = false } = {}) {
     if (!editing) return
-    const { el, loc, before, snapshot, began, typed } = editing
-    // a trailing <br> is the browser's placeholder for an empty last line
-    const last = el.lastChild
-    if (last?.nodeType === 1 && last.tagName === 'BR' && locOf(last) == null) last.remove()
+    const { el, loc, before, began, typed } = editing
+    dropFiller(el)
+    if (el.innerHTML !== before) {
+      marks.scrub(el)
+      settleSpaces(el, before)
+      marks.tidy(el)
+    }
     const changed = el.innerHTML !== before
-    const items = changed ? itemsOf(el, snapshot, true) : null
+    const items = changed ? itemsOf(el, editing) : null
     stopEditing({ keepSelection })
+    armed = false
+    dropped = null
     if (changed) {
       const seq = ++commitSeq
       awaitingSettle = seq
@@ -674,11 +2413,248 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
     }
   }
 
+  // Run once the shell has written the last commit and moved the locations.
+  const settling = []
+  function afterSettle(run) {
+    if (awaitingSettle === 0) return run()
+    settling.push(run)
+    setTimeout(settled, 1500)
+  }
+  function settled() {
+    for (const run of settling.splice(0)) run()
+  }
+
+  // ---------- the element's own properties ----------
+  // The shell answers from the source and does the writing; the panel only asks.
+  let reqSeq = 0
+  const replies = new Map()
+  function ask(type, data) {
+    const id = ++reqSeq
+    return new Promise((resolve) => {
+      replies.set(id, resolve)
+      post(type, { ...data, id })
+    })
+  }
+  let resume = null // { loc, span }: the text edit to go back to when the panel closes
+  let writing = Promise.resolve()
+  async function blockInfo(el, { suspend = false } = {}) {
+    if (suspend) {
+      resume = editing ? { loc: editing.loc, span: marks.getSpan(editing.el) } : null
+      if (editing) commitEdit()
+      await new Promise((resolve) => afterSettle(resolve))
+      if (!el.isConnected) el = selected
+    }
+    if (!el || !unique(el)) return null
+    return (await ask('block-info', { loc: locOf(el) })).info ?? null
+  }
+  function editBlock(loc, changes) {
+    const asked = ask('block-edit', { loc, changes, trusted: true })
+    writing = Promise.allSettled([writing, asked])
+    return asked.then((r) => {
+      if (!r.ok) dropPreviewStyle()
+      previewed = null
+      return r.info ?? null
+    })
+  }
+  // Remove, copy or move the element itself.
+  async function act(el, action) {
+    if (!el || !unique(el)) return post('edit-denied', { reason: el && locOf(el) == null ? 'generated' : 'ambiguous' })
+    const asked = ask('element-edit', { loc: locOf(el), action, trusted: true })
+    writing = Promise.allSettled([writing, asked])
+    return (await asked).ok
+  }
+  // ... by key: a container of several blocks goes from the panel only, named there.
+  async function actByKey(action) {
+    const el = selected
+    const info = await blockInfo(el)
+    if (selected !== el || editing) return
+    if (info && action === 'remove' && !info.ops.one) return post('edit-denied', { reason: 'container' })
+    if (!info || info.ops[action]) return void act(el, action)
+    if (action === 'remove' || action === 'copy') post('edit-denied', { reason: 'fixed' })
+  }
+  async function panelClosed(back) {
+    dropPreviewStyle()
+    const to = resume
+    resume = null
+    if (!back || !to?.span) return
+    await writing
+    const el = withLoc(to.loc)[0]
+    if (el && el === selected && !editing && mode === 'edit' && !ui.panelOpen()) requestEdit(el, true, { via: 'resume', span: to.span })
+  }
+  // A color being dragged in the picker shows without being written.
+  let previewed = null // { el, style }
+  function previewStyle(el, prop, value) {
+    if (!el) return
+    previewed ??= { el, style: el.getAttribute('style') }
+    el.style.setProperty(prop, value)
+  }
+  function dropPreviewStyle() {
+    if (!previewed) return
+    const { el, style } = previewed
+    previewed = null
+    if (style == null) el.removeAttribute('style')
+    else el.setAttribute('style', style)
+  }
+  // Does a rule of the page's win over this inline value?
+  function overridden(el, prop, value) {
+    const cs = getComputedStyle(el)
+    const now = cs.getPropertyValue(prop)
+    const style = el.getAttribute('style')
+    el.style.setProperty(prop, value, 'important')
+    const forced = cs.getPropertyValue(prop)
+    if (style == null) el.removeAttribute('style')
+    else el.setAttribute('style', style)
+    return forced !== now
+  }
+
+  // An element was removed, copied or moved in the source: do the same here. \`map\`: the
+  // locations that moved, as ranges [from, to) of the old ones.
+  function structure({ remove, map, insert, swap, select: to }) {
+    claimAdded(copies.takeRecords())
+    if (editing) stopEditing()
+    dropped = null
+    preview = null
+    if (remove != null) {
+      const el = withLoc(remove)[0]
+      for (const x of el ? [el, ...el.querySelectorAll(\`[\${LOC}]\`)] : []) owners.delete(locOf(x))
+      el?.remove()
+    }
+    const move = (at) => {
+      for (const { from, to: end, delta } of map) if (at >= from && (end == null || at < end)) return at + delta
+      return at
+    }
+    const near = insert && withLoc(insert.after ?? insert.before ?? insert.into)[0]
+    const moved = [...owners].map(([at, owner]) => [move(at), owner])
+    owners.clear()
+    for (const [at, owner] of moved) owners.set(at, owner)
+    for (const x of document.querySelectorAll(\`[\${LOC}]\`)) x.setAttribute(LOC, String(move(locOf(x))))
+    if (near) {
+      const tpl = document.createElement('template')
+      tpl.innerHTML = insert.html
+      const added = tpl.content.firstElementChild
+      if (insert.after != null) near.after(tpl.content)
+      else if (insert.before != null) near.before(tpl.content)
+      else near.prepend(tpl.content)
+      if (added) claimTree(added)
+    }
+    if (swap) {
+      const el = withLoc(swap.loc)[0]
+      const other = swap.dir === 'up' ? el?.previousElementSibling : el?.nextElementSibling
+      if (other) swap.dir === 'up' ? other.before(el) : other.after(el)
+    }
+    showAt(to)
+  }
+  // Select what an edit left at a location, and bring it into view.
+  function showAt(loc) {
+    claimAdded(copies.takeRecords())
+    const el = loc == null ? null : (withLoc(loc)[0] ?? null)
+    if (!el) ui.closePanel({ resume: false })
+    hovered = null
+    select(el)
+    const r = el?.getBoundingClientRect()
+    if (r && (r.top < 0 || r.bottom > innerHeight)) el.scrollIntoView({ block: r.height > innerHeight ? 'start' : 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    ui.refresh()
+    repaint()
+  }
+
+  // The element itself changed in the source: follow it here without a reload.
+  function patch({ loc, shifts, names, start, tag }) {
+    claimAdded(copies.takeRecords())
+    dropped = null
+    let el = withLoc(loc)[0]
+    if (editing && el && (editing.el === el || editing.el.contains(el))) stopEditing()
+    if (el) {
+      const tpl = document.createElement('template')
+      tpl.innerHTML = start
+      const now = tpl.content.firstElementChild
+      for (const name of now ? names : []) {
+        if (now.hasAttribute(name)) el.setAttribute(name, now.getAttribute(name))
+        else el.removeAttribute(name)
+      }
+      if (tag && tag.toUpperCase() !== el.tagName) {
+        const next = document.createElement(tag)
+        for (const a of el.attributes) next.setAttribute(a.name, a.value)
+        next.append(...el.childNodes)
+        el.removeAttribute(LOC)
+        el.replaceWith(next)
+        owners.set(loc, new WeakRef(next))
+        if (selected === el) selected = next
+        if (leaf === el) leaf = next
+        if (hovered === el) hovered = null
+        el = next
+      }
+    }
+    const move = (at) => shifts.reduce((to, { from, delta }) => (at >= from ? to + delta : to), at)
+    const moved = [...owners].map(([at, owner]) => [move(at), owner])
+    owners.clear()
+    for (const [at, owner] of moved) owners.set(at, owner)
+    if (shifts.length) for (const x of document.querySelectorAll(\`[\${LOC}]\`)) x.setAttribute(LOC, String(move(locOf(x))))
+    if (selected) post('select', { element: describe(selected) })
+    ui.refresh()
+    repaint()
+  }
+
+  // From the page down to what was clicked, without <html> and <body>.
+  function pathToLeaf() {
+    if (!leaf?.isConnected || !(leaf === selected || selected?.contains(leaf))) leaf = selected
+    const out = []
+    for (let n = leaf; n && n !== document.body && n !== document.documentElement; n = n.parentElement) out.unshift(n)
+    return out
+  }
+
+  const ui = createFormatUi({
+    post,
+    mode: () => mode,
+    selected: () => (selected?.isConnected ? selected : null),
+    isEditing: () => !!editing,
+    label,
+    path: pathToLeaf,
+    select: (el) => select(el, { inside: leaf }),
+    setPreview(el) {
+      preview = el
+      repaint()
+    },
+    focused: () => host?.shadowRoot.activeElement ?? null,
+    caretAt,
+    selectionRects,
+    heldRects: () => (linking?.el.isConnected ? [...marks.rangeOf(linking.el, linking.span).getClientRects()] : []),
+    quote: quoteNow,
+    canFormat: () => !!editing && !!marks.getSpan(editing.el),
+    formatState() {
+      const s = marks.state(editing.el, marks.getSpan(editing.el))
+      return { ...s, href: authored(s.href) }
+    },
+    pendingMarks: () => (editing?.pending ? [...editing.pending.marks].filter(([, on]) => on).map(([name]) => name) : []),
+    toggle: toggleMark,
+    hold: holdSelection,
+    release: releaseSelection,
+    setLink,
+    backToText: () => (editing ? editing.el.focus({ preventScroll: true }) : null),
+    linkTyped: draft, // an address being typed for the open edit
+    fieldTyped: (on) => post('field-dirty', { on }),
+    blockInfo,
+    editBlock,
+    act,
+    panelClosed,
+    previewStyle,
+    overridden,
+  })
+  // The focus went from the controls to somewhere outside the page: the edit is over.
+  ui.ui.addEventListener('focusout', (e) => {
+    if (e.relatedTarget) return
+    setTimeout(() => {
+      if (!editing || document.activeElement === editing.el || (document.hasFocus() && document.activeElement === host)) return
+      if (document.hasFocus() && document.activeElement === document.body) return editing.el.focus({ preventScroll: true })
+      commitEdit()
+    }, 0)
+  })
+
   // After the shell wrote an edit (or undid one, or refused one): shift every
   // later location, and put the instrumented content in place so nested elements
   // get their locations.
-  function reloc({ from, delta, inner }) {
+  function reloc({ from, delta, inner, select: to }) {
     claimAdded(copies.takeRecords())
+    dropped = null
     const all = inner ? withLoc(inner.loc) : []
     const parent = all.length === 1 ? all[0] : null
     // the shell is replacing the element still open for editing (it refused a
@@ -704,6 +2680,7 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
       if (parent.innerHTML !== inner.html) parent.innerHTML = inner.html
       claimTree(parent)
     }
+    if (to !== undefined) showAt(to)
     repaint()
   }
 
@@ -733,32 +2710,70 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
     const el = editing?.el || selected
     if (el?.isConnected) {
       const d = describe(el)
-      let html = el.outerHTML.replace(/ data-rh-loc="\\d+"/g, '')
+      let html = el.outerHTML.replace(/ (?:data-rh-(?:loc|copy|mark)|contenteditable)="[^"]*"/g, '')
       if (ROOT) html = html.split(\`\${ROOT}/\`).join('/') // URLs as the source writes them
       return { kind: 'element', ...d, html: html.length > 4000 ? \`\${html.slice(0, 4000)}…\` : html }
     }
     return null
   }
 
+  function quoteNow() {
+    const q = currentQuote()
+    if (editing) commitEdit({ keepSelection: true })
+    post('quote', { quote: q })
+  }
+
   // ---------- keys ----------
+  const FORMAT_KEYS = { b: 'bold', i: 'italic', u: 'underline', k: 'link' }
   addEventListener(
     'keydown',
     (e) => {
       const mod = e.metaKey || e.ctrlKey
       const k = e.key.toLowerCase()
-      if (mod && !e.altKey && (k === 'l' || k === 's' || k === 'p' || k === 'z' || k === 'e')) {
-        if (k === 'z' && editing) return // native undo inside the edited text
+      if (isOurs(e.target)) {
+        // in the panel or the link field: its own keys, but no browser "Save page"
+        if (mod && 'sp'.includes(k)) e.preventDefault()
+        // undo belongs to a field while one has the focus, else to the page
+        const field = ui.focusedField() === 'text'
+        if (e.isTrusted && !e.altKey && (k === 's' || (!field && !editing && (k === 'z' || (k === 'y' && e.ctrlKey)))) && mod) {
+          e.preventDefault()
+          if (k !== 's') post('key', { key: 'z', shift: k === 'y' || e.shiftKey, trusted: true })
+          else void Promise.resolve(ui.flush()).then(() => post('key', { key: 's', shift: false, trusted: true }))
+        }
+        return
+      }
+      if (mode === 'edit' && e.isTrusted && !e.isComposing) {
+        const mark = mod && !e.altKey ? (e.shiftKey ? (k === 'x' ? 'strike' : null) : FORMAT_KEYS[k]) : null
+        if (mark && (editing || picked?.why === 'locked')) {
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          toggleMark(mark)
+          return
+        }
+        if (e.altKey && e.key === 'F10') {
+          e.preventDefault()
+          ui.focusFirst()
+          return
+        }
+      }
+      const redo = k === 'y' && e.ctrlKey && !e.metaKey && !e.shiftKey
+      if (mod && !e.altKey && ('lspze'.includes(k) || redo)) {
+        if ((k === 'z' || redo) && editing) {
+          if (e.isComposing) return
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          if (e.isTrusted) stepHistory(redo || e.shiftKey)
+          return
+        }
         e.preventDefault()
         e.stopImmediatePropagation()
         // only a key the person pressed goes to the shell (it may save on it)
         if (!e.isTrusted) return
         if (k === 'l') {
-          const q = currentQuote()
-          if (editing && !e.isComposing) commitEdit({ keepSelection: true })
-          post('quote', { quote: q })
+          if (!e.isComposing) quoteNow()
         } else {
           if (k === 's' && editing && !e.isComposing) commitEdit()
-          post('key', { key: k, shift: e.shiftKey })
+          post('key', { key: redo ? 'z' : k, shift: redo || e.shiftKey, trusted: e.isTrusted })
         }
         return
       }
@@ -768,11 +2783,23 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
           requestEdit(selected, e.isTrusted, { via: 'explicit' })
           return
         }
+        // the selected element itself: these keys do nothing while text is being edited
+        const action =
+          e.key === 'Backspace' || e.key === 'Delete'
+            ? !mod && !e.altKey && armed && 'remove'
+            : mod && !e.shiftKey && !e.altKey && k === 'd'
+              ? 'copy'
+              : e.altKey && !mod && !e.shiftKey && { ArrowUp: 'up', ArrowDown: 'down' }[e.key]
+        if (action && selected && !picked && !e.isComposing && !isEditable(e.target)) {
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          if (e.isTrusted && !e.repeat) void actByKey(action)
+          return
+        }
         if (e.key === 'Escape' && selected) {
-          selected = null
           savedQuote = null
-          post('select', { element: null })
-          repaint()
+          getSelection()?.removeAllRanges()
+          select(null)
           return
         }
         // the page's own shortcuts (slide keys and the like) wait for interact mode
@@ -920,6 +2947,7 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
         mode = m.mode === 'interact' ? 'interact' : 'edit'
         syncFrames()
         if (mode === 'interact') {
+          ui.closePanel({ resume: false })
           if (editing) commitEdit()
           dropPendingClick()
           savedQuote = null
@@ -929,6 +2957,23 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
         break
       case 'edit-begin':
         beginEdit(m.loc)
+        break
+      case 'edit-refused':
+        // only text selected by dragging waits for this: what the bar may offer on it
+        if (picked) {
+          picked.why = { locked: 'locked', readOnly: 'file.readOnly' }[m.reason] ?? 'fmt.oneBlock'
+          refreshBar()
+        }
+        break
+      case 'patch':
+        patch(m)
+        break
+      case 'block-reply':
+        replies.get(m.id)?.(m)
+        replies.delete(m.id)
+        break
+      case 'ui':
+        ui.setUi(m)
         break
       case 'cancel-untyped':
         if (editing && (m.loc == null || editing.loc === m.loc) && !editing.dirty && editing.el.innerHTML === editing.before) {
@@ -940,17 +2985,30 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
       case 'reloc':
         reloc(m)
         break
+      case 'structure':
+        structure(m)
+        break
+      case 'where':
+        where()
+        break
+      case 'restore-edit':
+        restoreDropped()
+        break
+      case 'finish':
+        // the editor is about to save, close or switch: end what is being typed
+        if (editing) commitEdit()
+        Promise.resolve(ui.flush()).then(() => afterSettle(() => post('finished', { id: m.id })))
+        break
       case 'edit-settled':
         if (!m.commitSeq || m.commitSeq === awaitingSettle) {
           awaitingSettle = 0
+          settled()
           if (pendingClick) {
             const next = pendingClick
             dropPendingClick()
             if (next.el?.isConnected && mode === 'edit' && !editing) {
               if (next.via === 'explicit') {
-                selected = next.el
-                post('select', { element: describe(next.el) })
-                repaint()
+                select(next.el)
                 requestEdit(next.el, next.trusted, next)
               } else {
                 handleElementClick(next.el, next)
@@ -963,8 +3021,9 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
         savedQuote = null
         getSelection()?.removeAllRanges()
         const el = target(m)
+        ui.closePanel({ resume: false })
         if (el && el !== document.body) {
-          selected = el
+          selected = leaf = el
           repaint()
         }
         post('located', { id: m.id, ok: flash(el, { text: m.text || '' }) })
@@ -974,13 +3033,15 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
         savedQuote = null
         getSelection()?.removeAllRanges()
         const el = target(m)
-        selected = el || null
+        ui.closePanel({ resume: false })
+        selected = leaf = el || null
         if (el && m.scroll) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
         repaint()
         break
       }
       case 'clear':
-        selected = null
+        ui.closePanel({ resume: false })
+        selected = leaf = null
         savedQuote = null
         getSelection()?.removeAllRanges()
         repaint()
@@ -1002,13 +3063,26 @@ import e from"node:crypto";import t from"node:fs";import n from"node:fs/promises
     'scroll',
     () => {
       clearTimeout(scrollTimer)
-      scrollTimer = setTimeout(() => post('scroll', { y: scrollY }), 150)
+      scrollTimer = setTimeout(where, 150)
     },
     { passive: true },
   )
+  // Where the person is reading: the scroll position and the heading above it.
+  function where() {
+    let heading = null
+    for (const el of document.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+      const r = el.getBoundingClientRect()
+      if (!r.height || locOf(el) == null) continue
+      if (r.top > Math.min(120, innerHeight / 3)) break
+      heading = locOf(el)
+    }
+    post('scroll', { y: scrollY, heading })
+  }
 
   const ready = () => post('ready', { rev: REV })
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready)
   else ready()
 })()
-`,ua=new Set([`.html`,`.htm`]),da=8388608,fa=67108864,pa=24e5,ma=2e6,ha=15e5,ga=15e3,_a=250,va=256,ya=35e3,ba=200,xa=16,Sa=8,Ca=4,wa=6e4,Ta=9e4,Ea=3e4,Da=32,Oa=5,ka=800,Aa=new Set([`node_modules`,`dist`,`build`,`target`,`.next`,`.turbo`,`.cache`]),ja=`__rh`,Ma=`__rhns`,Na=/^[A-Za-z0-9_-]{1,64}$/,Pa={".html":`text/html; charset=utf-8`,".htm":`text/html; charset=utf-8`,".css":`text/css; charset=utf-8`,".js":`text/javascript; charset=utf-8`,".mjs":`text/javascript; charset=utf-8`,".json":`application/json; charset=utf-8`,".map":`application/json; charset=utf-8`,".txt":`text/plain; charset=utf-8`,".csv":`text/csv; charset=utf-8`,".svg":`image/svg+xml`,".png":`image/png`,".jpg":`image/jpeg`,".jpeg":`image/jpeg`,".gif":`image/gif`,".webp":`image/webp`,".avif":`image/avif`,".ico":`image/x-icon`,".bmp":`image/bmp`,".woff2":`font/woff2`,".woff":`font/woff`,".ttf":`font/ttf`,".otf":`font/otf`,".mp4":`video/mp4`,".webm":`video/webm`,".mp3":`audio/mpeg`,".wav":`audio/wav`,".ogg":`audio/ogg`,".m4a":`audio/mp4`,".pdf":`application/pdf`,".wasm":`application/wasm`},Fa=`frame-ancestors t3code: t3code-dev: http://127.0.0.1:* http://localhost:*`,Ia=`http://127.0.0.1:* http://localhost:*`,La=[`default-src 'self' ${Ia} https: data: blob: 'unsafe-inline' 'unsafe-eval'`,`connect-src 'self' ${Ia} ws://127.0.0.1:* ws://localhost:* https: wss: data: blob:`,`form-action 'none'`].join(`; `),Ra=e=>[e?`script-src 'nonce-${e}'`:`script-src 'none'`,`script-src-attr 'none'`,`object-src 'none'`].join(`; `),za=new TextDecoder(`utf-8`,{fatal:!0,ignoreBOM:!0});function Ba(t){return e.createHash(`sha1`).update(t,`utf8`).digest(`hex`).slice(0,16)}function Q(e,t){let n=Error(e);return t&&(n.code=t),n}function Va(e){return e.replace(/^~(?=$|\/)/,process.env.HOME||i.homedir()||`~`)}function Ha(e,t){if(!e)return t;let n=a.relative(e,t);return!n||n.startsWith(`..`)||a.isAbsolute(n)?t:n}function $(e){if(typeof e!=`string`||!e.trim())throw Q(`root required`,`EINVAL`);let t=Va(e.trim());if(!a.isAbsolute(t))throw Q(`root must be absolute`,`EINVAL`);return a.resolve(t)}function Ua(e,t){let n=a.relative(e,t);return n===``||!n.startsWith(`..`)&&!a.isAbsolute(n)}async function Wa(e){return e?n.realpath(e).catch(()=>a.resolve(e)):``}function Ga(e,t){if(typeof t!=`string`||!t.trim())throw Q(`path required`,`EINVAL`);let n=Va(t.trim()),r=a.isAbsolute(n)?a.resolve(n):a.resolve($(e),n);if(!ua.has(a.extname(r).toLowerCase()))throw Q(`only HTML files (.html, .htm)`,`EINVAL`);return r}async function Ka(e){try{return await n.realpath(e)}catch(t){if(t.code!==`ENOENT`)throw t;let r=a.dirname(e);if(r===e)throw t;let i=a.join(await Ka(r),a.basename(e));if((await n.lstat(i).catch(e=>{if(e.code!==`ENOENT`)throw e;return null}))?.isSymbolicLink())throw Q(`unresolved file symlink`,`EINVAL`);return i}}async function qa(e,t=!1){let r=await(t?Ka(e):n.realpath(e)),i=a.extname(r).toLowerCase();if(!ua.has(i))throw Q(`invalid HTML file target`,`EINVAL`);return r}async function Ja(e){let t=await n.stat(e);if(!t.isFile())throw Q(`not a file: ${e}`,`EINVAL`);if(t.size>da)throw Q(`file too large (max 8 MB)`,`EFBIG`);let r=await n.readFile(e),i,a=null;try{i=za.decode(r)}catch{i=r.toString(`utf8`),a=`encoding`}return{content:i,hash:Ba(i),mtimeMs:t.mtimeMs,size:r.length,...a?{readOnly:a}:{}}}var Ya=e=>String(e).replace(/&/g,`&amp;`).replace(/</g,`&lt;`),Xa=e=>String(e).replace(/&/g,`&amp;`).replace(/"/g,`&quot;`),Za=(e,t)=>t?` ${e}="${Xa(t)}"`:``,Qa=e=>`<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${Ya(e)}</title>\n</head>\n<body>\n<h1>${Ya(e)}</h1>\n<p>Start writing here.</p>\n</body>\n</html>\n`,$a=e=>{let t=e.split(a.sep).map(e=>encodeURIComponent(e).replace(/[!'()*]/g,e=>`%${e.charCodeAt(0).toString(16).toUpperCase()}`)).join(`/`);return t.startsWith(`/`)?t:`/${t}`},eo=(e,t=``,n=``,{load:r=``,nonce:i=``}={})=>`<script src="/${e}/__rh/runtime.js"${Za(`nonce`,i)} data-rh-runtime${Za(`data-rh-root`,t)}${Za(`data-rh-rev`,n)}${Za(`data-rh-load`,r)}${i?` data-rh-noscript`:``}><\/script>`;async function to(e){let t=[];async function r(i,o){if(o>Oa||t.length>=ka)return;let s;try{s=await n.readdir(i,{withFileTypes:!0})}catch{return}s.sort((e,t)=>e.name.localeCompare(t.name));for(let n of s){if(t.length>=ka)return;if(n.name.startsWith(`.`)||Aa.has(n.name))continue;let s=a.join(i,n.name);n.isDirectory()?await r(s,o+1):(n.isFile()||n.isSymbolicLink())&&ua.has(a.extname(n.name).toLowerCase())&&t.push({path:s,rel:Ha(e,s),name:n.name})}}return await r(e,0),t}function no({version:i=`0.2.1`,lang:o=()=>`en`,log:s=()=>{},runtimeCode:c=la,leaseTtlMs:l=Ta,idleCloseMs:u=Ea}={}){let d=e.randomUUID(),f=!1,p=typeof c==`string`?c:null;async function m(){if(p!=null)return p;let e=new URL(`../../../preview-runtime/runtime.js`,import.meta.url);return p=await n.readFile(e,`utf8`),p}let h=new Map;function g(e,t){let n=(h.get(e)||Promise.resolve()).then(t,t),r=n.catch(()=>{});return h.set(e,r),r.then(()=>{h.get(e)===r&&h.delete(e)}),n}let _=new Map,v=new Map,y=(e,t)=>_.set(e,{hash:t,at:Date.now()}),b=e=>_.delete(e),ee=(e,t)=>{let n=_.get(e);return!!n&&n.hash===t&&Date.now()-n.at<ga},te=0,ne=[],x=new Set;function re(e,t){return!t||t.size===0||t.has(e.path)}function S(e,t){return ne.filter(n=>n.seq>e&&re(n,t))}function C(e){if(f)return;let t={...e,seq:++te,at:Date.now()};ne.push(t),ne.length>va&&ne.splice(0,ne.length-va);for(let e of[...x])t.seq>e.cursor&&re(t,e.pathSet)&&(x.delete(e),clearTimeout(e.timer),e.resolve({sessionId:d,cursor:te,events:S(e.cursor,e.pathSet),previewActive:D>0,...e.leaseId?{leaseValid:A.has(e.leaseId)}:{}}))}let w=new Map,T=new Map;function ie(e,n){if(f)return;let r=a.dirname(e),i=w.get(r);if(!i){let e=new Map,n;try{n=t.watch(r,(t,n)=>{if(f||!n)return;let i=e.get(a.join(r,n.toString()));i&&(clearTimeout(i.timer),i.timer=setTimeout(()=>{if(!f)for(let e of i.opened)E(e)},_a))}),n.on(`error`,e=>s(`watch error`,r,e?.message||e))}catch{return}i={watcher:n,files:e},w.set(r,i)}let o=i.files.get(e);o||(o={timer:null,opened:new Set},i.files.set(e,o)),o.opened.add(n);let c=T.get(n);c||T.set(n,c=new Set),c.add(e)}function ae(e,t=e){for(let n of new Set([e,t]))ie(n,e)}function oe(e){let t=T.get(e);if(t){T.delete(e);for(let n of t){let t=a.dirname(n),r=w.get(t);if(!r)continue;let i=r.files.get(n);if(i&&(i.opened.delete(e),i.opened.size===0&&(clearTimeout(i.timer),r.files.delete(n)),r.files.size===0)){try{r.watcher.close()}catch{}w.delete(t)}}}}async function E(e){if(f)return;let t;try{t=await qa(e)}catch{v.delete(e),C({type:`file-removed`,path:e});return}await g(t,async()=>{if(f)return;let n;try{n=await Ja(t)}catch{v.delete(e),C({type:`file-removed`,path:e});return}if(v.get(e)===n.hash||(v.set(e,n.hash),ee(t,n.hash)))return;b(t);let r=Buffer.byteLength(n.content,`utf8`)>ma;C({type:`file-changed`,path:e,hash:n.hash,mtimeMs:n.mtimeMs,...n.readOnly?{readOnly:n.readOnly}:{},...r?{oversized:!0}:{content:n.content}})})}let se=null,D=0,O=null,k=null,A=new Map,ce=new Map,le=new Map,j=new Map;function ue(t){let n=ce.get(t);return n||(n=e.randomBytes(18).toString(`base64url`),ce.set(t,n),le.set(n,t)),n}function de(e,t){let n=$a(t);return`/${e}/f${n===`/`?``:n}`}function fe(e){let t=j.get(e);return t?(j.delete(e),j.set(e,t),t):null}function pe(e,t){j.has(e)?j.delete(e):j.size>=Da&&j.delete(j.keys().next().value),j.set(e,t)}function M(e,t,n,r={}){e.writeHead(t,{"content-type":`text/plain; charset=utf-8`,"cache-control":`no-store`,"x-content-type-options":`nosniff`,"access-control-allow-origin":`*`,"cross-origin-resource-policy":`cross-origin`,"referrer-policy":`no-referrer`,...r}),e.end(n)}async function me(t,r){if(f||!D)return M(r,503,`preview stopped`);let i=(t.headers.host||``).toLowerCase();if(i!==`127.0.0.1:${D}`&&i!==`localhost:${D}`)return M(r,403,`bad host`);if(t.method!==`GET`&&t.method!==`HEAD`)return M(r,405,`read only`);let o=new URL(t.url,`http://127.0.0.1:${D}`),s=o.pathname.split(`/`),c=s[1],l=c?le.get(c):null;if(!l)return M(r,404,`not found`);if(s[2]===`__rh`&&s[3]===`runtime.js`){let e=await m().catch(()=>null);return e==null?M(r,503,`runtime missing`):M(r,200,t.method===`HEAD`?``:e,{"content-type":Pa[`.js`]})}if(s[2]!==`f`)return M(r,404,`not found`);let u;try{u=a.resolve(`/`+s.slice(3).map(decodeURIComponent).join(`/`))}catch{return M(r,400,`bad path`)}let d=await n.realpath(u).catch(()=>null);if(!d||!Ua(l,d))return M(r,404,`not found`);let p=await n.stat(d).catch(()=>null);if(!p?.isFile())return M(r,404,`not found`);let h=a.extname(d).toLowerCase(),g=Pa[h],_=o.searchParams.has(ja),v=ua.has(h);if(_&&!v)return M(r,415,`not an HTML document`);if(_&&p.size>da)return M(r,413,`too large`);if(!g)return M(r,415,`type not served`);if(p.size>fa)return M(r,413,`too large`);let y=de(c,l);if(v&&p.size<=da){let n=await Ja(d).catch(e=>e);if(n instanceof Error)return M(r,n.code===`EFBIG`?413:404,n.code===`EFBIG`?`too large`:`not found`);let i=n.content,a=o.searchParams.get(Ma)===`1`,s=a&&_?e.randomBytes(18).toString(`base64url`):``,l=o.searchParams.get(ja),u=l&&Na.test(l)?l:``,f=_?eo(c,y,n.hash,{load:u,nonce:s}):``,p=`${d}\0${n.hash}\0${+!!a}\0${c}\0${+!!_}`,m=fe(p);if(!m){let t=``;if(_)do t=`<!--__RH_INJ_${e.randomBytes(12).toString(`hex`)}__-->`;while(i.includes(t));let n;try{n=Wi(i,{inject:t,root:y,noRefresh:a})}catch{n=t+i}m={html:n,marker:t},pe(p,m)}let h=m.marker?m.html.replace(m.marker,()=>f):m.html,v=[La,a&&Ra(s),_&&Fa].filter(Boolean).join(`; `);return M(r,200,t.method===`HEAD`?``:h,{"content-type":g,"content-security-policy":v})}let b=await n.readFile(d);if(h===`.css`&&p.size<=da){let e=null;try{e=new TextDecoder(`utf-8`,{fatal:!0}).decode(b)}catch{}if(e!=null){let t=ta(e,y);t!==e&&(b=Buffer.from(t))}}return M(r,200,t.method===`HEAD`?``:b,{"content-type":g})}function he(){return f?Promise.reject(Q(`extension disposed`,`ECANCELED`)):se&&D?Promise.resolve(D):O||(O=new Promise((e,t)=>{let n=r.createServer((e,t)=>{me(e,t).catch(()=>{t.headersSent?t.end():M(t,500,`preview error`)})});n.once(`error`,e=>{O=null,t(e)}),n.listen(0,`127.0.0.1`,()=>{if(f){n.close(),n.closeAllConnections?.(),O=null,t(Q(`extension disposed`,`ECANCELED`));return}let r=n.address();se=n,D=typeof r==`object`&&r?r.port:0,O=null,n.unref?.(),e(D)})}),O)}function ge(){k&&=(clearTimeout(k),null);let e=se;if(se=null,D=0,ce.clear(),le.clear(),j.clear(),e)try{e.close(),e.closeAllConnections?.()}catch{}}function _e(){A.size>0||!se||k||f||(k=setTimeout(()=>{k=null,A.size===0&&ge()},u),k.unref?.())}function ve(){let e=Date.now();for(let[t,n]of A)n.expiresAt<=e&&A.delete(t);_e()}function N(e,t){if(!e)return!1;let n=A.get(e);return!n&&!t?!1:(A.set(e,{expiresAt:Date.now()+l,siteRoot:t||n.siteRoot}),k&&=(clearTimeout(k),null),!0)}let ye=setInterval(ve,Math.max(1e3,Math.min(15e3,Math.floor(l/3))));ye.unref?.();let P=new Map,F=new Map;function be(e){let t=P.get(e);t&&(clearTimeout(t.timer),P.delete(e))}function xe(e){let t=F.get(e);t&&(clearTimeout(t.timer),F.delete(e))}async function Se(t,r,{baseHash:i,force:a=!1}={}){if(typeof r!=`string`)throw Q(`content required`,`EINVAL`);if(Buffer.byteLength(r,`utf8`)>da)throw Q(`file too large (max 8 MB)`,`EFBIG`);let o=await qa(t,!0),s=await g(o,async()=>{let t=Ba(r),s=()=>Ja(o).catch(e=>e.code===`ENOENT`?null:Promise.reject(e)),c=e=>{if(a||!i)return null;if(!e)return{conflict:!0,missing:!0,diskContent:``,diskHash:null};if(e.hash!==i){let t=Buffer.byteLength(e.content,`utf8`)>ma;return{conflict:!0,diskHash:e.hash,...t?{oversized:!0}:{diskContent:e.content}}}return null},l=await s();if(l?.readOnly)return{ok:!1,readOnly:l.readOnly,error:`not utf-8`};if(l&&l.hash===t)return{ok:!0,hash:t,unchanged:!0};let u=c(l);if(u)return{ok:!1,...u};let d=`${o}.righthtml-${process.pid}-${e.randomUUID()}.tmp`,f=await n.stat(o).then(e=>e.mode&4095,()=>null);await n.writeFile(d,r,{encoding:`utf8`,flag:`wx`,mode:f??438});try{f!==null&&await n.chmod(d,f);let e=await s(),r=e?.readOnly?{conflict:!0,diskHash:e.hash,...Buffer.byteLength(e.content,`utf8`)>ma?{oversized:!0}:{diskContent:e.content}}:c(e);if(r)return await n.rm(d,{force:!0}),{ok:!1,...r};y(o,t),await n.rename(d,o)}catch(e){throw await n.rm(d,{force:!0}),e}return{ok:!0,hash:t}});return s.ok&&!s.unchanged&&(v.set(t,s.hash),T.has(t)&&ae(t,o)),s}let Ce={ping(){return ve(),{ok:!0,sessionId:d,version:i,lang:o(),watchedCount:T.size,previewActive:D>0,previewPort:D,activeLeases:A.size}},async listFiles(e){let t=$(e?.root);if(!(await n.stat(t).catch(()=>null))?.isDirectory())throw Q(`not a directory: ${t}`,`ENOTDIR`);return{root:t,files:await to(t)}},async readFile(t){let n=t?.root?$(t.root):``,r=Ga(n,t?.path),i;try{i=await qa(r,!1)}catch(e){throw e.code===`ENOENT`?Q(`not found: ${r}`,`ENOENT`):e}let o=await g(i,async()=>{let e=await Ja(i);return _.get(i)?.hash!==e.hash&&b(i),v.set(r,e.hash),e});ae(r,i);let s={path:r,rel:Ha(n,r),name:a.basename(r),hash:o.hash,mtimeMs:o.mtimeMs,size:o.size,...o.readOnly?{readOnly:o.readOnly}:{}};if(Buffer.byteLength(o.content,`utf8`)<=pa)return{...s,content:o.content};F.size>=Ca&&xe(F.keys().next().value);let c=e.randomUUID(),l=setTimeout(()=>xe(c),wa);return l.unref?.(),F.set(c,{content:o.content,timer:l}),{...s,chunked:!0,readId:c,totalChars:o.content.length}},readChunk(e){let t=e?.readId,n=typeof t==`string`?F.get(t):null;if(!n)throw Q(`read session expired`,`ENOENT`);let r=Math.max(0,Math.floor(Number(e?.offset)||0)),i=Math.min(ha,Math.max(1,Math.floor(Number(e?.length)||5e5))),a=n.content.slice(r,r+i),o=r+a.length>=n.content.length;return o&&xe(t),{chunk:a,offset:r,done:o}},async writeFile(e){return Se(Ga(e?.root?$(e.root):``,e?.path),e?.content,{baseHash:e?.baseHash,force:!!e?.force})},writeBegin(t){let n=Ga(t?.root?$(t.root):``,t?.path),r=Math.floor(Number(t?.totalChunks));if(!Number.isSafeInteger(r)||r<1||r>256)throw Q(`invalid totalChunks (1..256)`,`EINVAL`);if(P.size>=Sa)throw Q(`too many concurrent uploads`,`EBUSY`);let i=e.randomUUID(),a=setTimeout(()=>be(i),wa);return a.unref?.(),P.set(i,{path:n,baseHash:t?.baseHash,force:!!t?.force,totalChunks:r,chunks:Array(r),received:0,bytes:0,timer:a}),{uploadId:i}},writeChunk(e){let t=typeof e?.uploadId==`string`?P.get(e.uploadId):null;if(!t)throw Q(`upload session expired`,`ENOENT`);let n=Math.floor(Number(e?.index));if(!Number.isSafeInteger(n)||n<0||n>=t.totalChunks)throw Q(`invalid chunk index`,`EINVAL`);if(typeof e?.data!=`string`)throw Q(`chunk data required`,`EINVAL`);let r=t.chunks[n]===void 0?0:Buffer.byteLength(t.chunks[n],`utf8`),i=t.bytes-r+Buffer.byteLength(e.data,`utf8`);if(i>da)throw be(e.uploadId),Q(`file too large (max 8 MB)`,`EFBIG`);return t.chunks[n]===void 0&&(t.received+=1),t.chunks[n]=e.data,t.bytes=i,{ok:!0,received:t.received}},async writeCommit(e){let t=e?.uploadId,n=typeof t==`string`?P.get(t):null;if(!n)throw Q(`upload session expired`,`ENOENT`);if(be(t),n.received!==n.totalChunks)throw Q(`incomplete upload: ${n.received}/${n.totalChunks} chunks`,`EINVAL`);return Se(n.path,n.chunks.join(``),{baseHash:n.baseHash,force:n.force})},async createFile(e){let t=$(e?.root),r=await Wa(t),i=Ga(t,e?.path);if(!Ua(t,i))throw Q(`cannot create file outside workspace root`,`EACCES`);let o=await n.stat(i).catch(e=>e.code===`ENOENT`?null:Promise.reject(e));if(o){if(!o.isFile())throw Q(`not a file: ${i}`,`EINVAL`);let e=await n.realpath(i).catch(()=>null);if(!e||!Ua(r,e))throw Q(`cannot create file outside workspace root`,`EACCES`);return{path:i,rel:Ha(t,i),name:a.basename(i),created:!1}}let s=await qa(i,!0);if(!Ua(r,s))throw Q(`cannot create file outside workspace root`,`EACCES`);await n.mkdir(a.dirname(s),{recursive:!0});let c=Qa(a.basename(i).replace(/\.html?$/i,``)||`Untitled`),l=!0;try{await n.writeFile(s,c,{encoding:`utf8`,flag:`wx`})}catch(e){if(e.code!==`EEXIST`)throw e;if(!(await n.stat(s).catch(()=>null))?.isFile())throw Q(`path is not a file: ${s}`,`EEXIST`);l=!1}return{path:i,rel:Ha(t,i),name:a.basename(i),created:l}},async previewAcquire(t){let n=t?.root?$(t.root):``,r=await qa(Ga(n,t?.path),!1),i=n?await Wa(n):``,o=i&&Ua(i,r)?i:a.dirname(r),s=await he(),c=ue(o),l=typeof t?.leaseId==`string`&&t.leaseId?t.leaseId:e.randomUUID();N(l,o);let u=de(c,o);return{previewUrl:`http://127.0.0.1:${s}/${c}/f${$a(r)}`,previewRoot:u,leaseId:l,port:s,sessionId:d}},previewKeepAlive(e){return{ok:typeof e?.leaseId==`string`&&N(e.leaseId),previewActive:D>0,previewPort:D}},previewRelease(e){return typeof e?.leaseId==`string`&&A.delete(e.leaseId),ve(),{ok:!0,activeLeases:A.size}},async watch(e){let t=Ga(e?.root?$(e.root):``,e?.path);return ae(t,await qa(t,!1)),{ok:!0,path:t}},unwatch(e){return typeof e?.path==`string`&&e.path&&oe(a.resolve(Va(e.path))),{ok:!0}},pollEvents(e){let t=typeof e?.leaseId==`string`&&e.leaseId?e.leaseId:``,n=(e,n={})=>({sessionId:d,cursor:te,events:e,previewActive:D>0,...t?{leaseValid:A.has(t)}:{},...n});if(f)return n([],{closing:!0});let r=!t||N(t),i=Math.max(0,Math.floor(Number(e?.cursor)||0)),a=Array.isArray(e?.paths)?e.paths.filter(e=>typeof e==`string`&&e):[],o=a.length?new Set(a):null,s=Math.min(ya,Math.max(ba,Math.floor(Number(e?.timeoutMs)||25e3)));if(i>te)return n([]);let c=S(i,o);return c.length>0?n(c):t&&(!r||D===0)?n([]):new Promise(e=>{if(x.size>=xa){let e=x.values().next().value;x.delete(e),clearTimeout(e.timer),e.resolve({sessionId:d,cursor:te,events:[],previewActive:D>0,...e.leaseId?{leaseValid:A.has(e.leaseId)}:{}})}let r={cursor:i,pathSet:o,leaseId:t,resolve:e,timer:setTimeout(()=>{x.delete(r),e(n([]))},s)};r.timer.unref?.(),x.add(r)})}};function we(){if(!f){f=!0,clearInterval(ye),A.clear(),ge();for(let e of x)clearTimeout(e.timer),e.resolve({sessionId:d,cursor:te,events:[],closing:!0});x.clear();for(let e of w.values()){for(let t of e.files.values())clearTimeout(t.timer);try{e.watcher.close()}catch{}}w.clear(),T.clear();for(let e of[...P.keys()])be(e);for(let e of[...F.keys()])xe(e)}}return{sessionId:d,handlers:Ce,dispose:we}}function ro(e){let t=no({version:e.version,lang:()=>e.lang(),log:(...t)=>e.log(...t)});for(let[n,r]of Object.entries(t.handlers))e.handle(n,r);return e.log(`RightHTML background service ready`,{version:e.version,sessionId:t.sessionId}),()=>{t.dispose(),e.log(`RightHTML background service stopped`)}}export{ro as activate,no as createServerCore,Ba as hashOf};
+
+})()
+`,fa=new Set([`.html`,`.htm`]),pa=8388608,ma=67108864,ha=24e5,ga=2e6,_a=15e5,va=15e3,ya=250,ba=256,xa=35e3,Sa=200,Ca=16,wa=8,Ta=4,Ea=6e4,Da=9e4,Oa=3e4,ka=32,Aa=5,ja=800,Ma=new Set([`node_modules`,`dist`,`build`,`target`,`.next`,`.turbo`,`.cache`]),Na=`__rh`,Pa=`__rhns`,Fa=/^[A-Za-z0-9_-]{1,64}$/,Ia={".html":`text/html; charset=utf-8`,".htm":`text/html; charset=utf-8`,".css":`text/css; charset=utf-8`,".js":`text/javascript; charset=utf-8`,".mjs":`text/javascript; charset=utf-8`,".json":`application/json; charset=utf-8`,".map":`application/json; charset=utf-8`,".txt":`text/plain; charset=utf-8`,".csv":`text/csv; charset=utf-8`,".svg":`image/svg+xml`,".png":`image/png`,".jpg":`image/jpeg`,".jpeg":`image/jpeg`,".gif":`image/gif`,".webp":`image/webp`,".avif":`image/avif`,".ico":`image/x-icon`,".bmp":`image/bmp`,".woff2":`font/woff2`,".woff":`font/woff`,".ttf":`font/ttf`,".otf":`font/otf`,".mp4":`video/mp4`,".webm":`video/webm`,".mp3":`audio/mpeg`,".wav":`audio/wav`,".ogg":`audio/ogg`,".m4a":`audio/mp4`,".pdf":`application/pdf`,".wasm":`application/wasm`},La=`frame-ancestors t3code: t3code-dev: http://127.0.0.1:* http://localhost:*`,Ra=`http://127.0.0.1:* http://localhost:*`,za=[`default-src 'self' ${Ra} https: data: blob: 'unsafe-inline' 'unsafe-eval'`,`connect-src 'self' ${Ra} ws://127.0.0.1:* ws://localhost:* https: wss: data: blob:`,`form-action 'none'`].join(`; `),Ba=e=>[e?`script-src 'nonce-${e}'`:`script-src 'none'`,`script-src-attr 'none'`,`object-src 'none'`].join(`; `),Va=new TextDecoder(`utf-8`,{fatal:!0,ignoreBOM:!0});function Ha(t){return e.createHash(`sha1`).update(t,`utf8`).digest(`hex`).slice(0,16)}function Q(e,t){let n=Error(e);return t&&(n.code=t),n}function Ua(e){return e.replace(/^~(?=$|\/)/,process.env.HOME||i.homedir()||`~`)}function Wa(e,t){if(!e)return t;let n=a.relative(e,t);return!n||n.startsWith(`..`)||a.isAbsolute(n)?t:n}function $(e){if(typeof e!=`string`||!e.trim())throw Q(`root required`,`EINVAL`);let t=Ua(e.trim());if(!a.isAbsolute(t))throw Q(`root must be absolute`,`EINVAL`);return a.resolve(t)}function Ga(e,t){let n=a.relative(e,t);return n===``||!n.startsWith(`..`)&&!a.isAbsolute(n)}async function Ka(e){return e?n.realpath(e).catch(()=>a.resolve(e)):``}function qa(e,t){if(typeof t!=`string`||!t.trim())throw Q(`path required`,`EINVAL`);let n=Ua(t.trim()),r=a.isAbsolute(n)?a.resolve(n):a.resolve($(e),n);if(!fa.has(a.extname(r).toLowerCase()))throw Q(`only HTML files (.html, .htm)`,`EINVAL`);return r}async function Ja(e){try{return await n.realpath(e)}catch(t){if(t.code!==`ENOENT`)throw t;let r=a.dirname(e);if(r===e)throw t;let i=a.join(await Ja(r),a.basename(e));if((await n.lstat(i).catch(e=>{if(e.code!==`ENOENT`)throw e;return null}))?.isSymbolicLink())throw Q(`unresolved file symlink`,`EINVAL`);return i}}async function Ya(e,t=!1){let r=await(t?Ja(e):n.realpath(e)),i=a.extname(r).toLowerCase();if(!fa.has(i))throw Q(`invalid HTML file target`,`EINVAL`);return r}async function Xa(e){let t=await n.stat(e);if(!t.isFile())throw Q(`not a file: ${e}`,`EINVAL`);if(t.size>pa)throw Q(`file too large (max 8 MB)`,`EFBIG`);let r=await n.readFile(e),i,a=null;try{i=Va.decode(r)}catch{i=r.toString(`utf8`),a=`encoding`}return{content:i,hash:Ha(i),mtimeMs:t.mtimeMs,size:r.length,...a?{readOnly:a}:{}}}var Za=e=>String(e).replace(/&/g,`&amp;`).replace(/</g,`&lt;`),Qa=e=>String(e).replace(/&/g,`&amp;`).replace(/"/g,`&quot;`),$a=(e,t)=>t?` ${e}="${Qa(t)}"`:``,eo=e=>`<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${Za(e)}</title>\n</head>\n<body>\n<h1>${Za(e)}</h1>\n<p>Start writing here.</p>\n</body>\n</html>\n`,to=e=>{let t=e.split(a.sep).map(e=>encodeURIComponent(e).replace(/[!'()*]/g,e=>`%${e.charCodeAt(0).toString(16).toUpperCase()}`)).join(`/`);return t.startsWith(`/`)?t:`/${t}`},no=(e,t=``,n=``,{load:r=``,nonce:i=``}={})=>`<script src="/${e}/__rh/runtime.js"${$a(`nonce`,i)} data-rh-runtime${$a(`data-rh-root`,t)}${$a(`data-rh-rev`,n)}${$a(`data-rh-load`,r)}${i?` data-rh-noscript`:``}><\/script>`;async function ro(e){let t=[];async function r(i,o){if(o>Aa||t.length>=ja)return;let s;try{s=await n.readdir(i,{withFileTypes:!0})}catch{return}s.sort((e,t)=>e.name.localeCompare(t.name));for(let n of s){if(t.length>=ja)return;if(n.name.startsWith(`.`)||Ma.has(n.name))continue;let s=a.join(i,n.name);n.isDirectory()?await r(s,o+1):(n.isFile()||n.isSymbolicLink())&&fa.has(a.extname(n.name).toLowerCase())&&t.push({path:s,rel:Wa(e,s),name:n.name})}}return await r(e,0),t}function io({version:i=`0.2.1`,lang:o=()=>`en`,log:s=()=>{},runtimeCode:c=da,leaseTtlMs:l=Da,idleCloseMs:u=Oa}={}){let d=e.randomUUID(),f=!1,p=typeof c==`string`?c:null;async function m(){return p??=await ua(new URL(`../../../preview-runtime/`,import.meta.url)),p}let h=new Map;function g(e,t){let n=(h.get(e)||Promise.resolve()).then(t,t),r=n.catch(()=>{});return h.set(e,r),r.then(()=>{h.get(e)===r&&h.delete(e)}),n}let _=new Map,v=new Map,y=(e,t)=>_.set(e,{hash:t,at:Date.now()}),b=e=>_.delete(e),ee=(e,t)=>{let n=_.get(e);return!!n&&n.hash===t&&Date.now()-n.at<va},te=0,ne=[],x=new Set;function re(e,t){return!t||t.size===0||t.has(e.path)}function S(e,t){return ne.filter(n=>n.seq>e&&re(n,t))}function C(e){if(f)return;let t={...e,seq:++te,at:Date.now()};ne.push(t),ne.length>ba&&ne.splice(0,ne.length-ba);for(let e of[...x])t.seq>e.cursor&&re(t,e.pathSet)&&(x.delete(e),clearTimeout(e.timer),e.resolve({sessionId:d,cursor:te,events:S(e.cursor,e.pathSet),previewActive:D>0,...e.leaseId?{leaseValid:A.has(e.leaseId)}:{}}))}let w=new Map,T=new Map;function ie(e,n){if(f)return;let r=a.dirname(e),i=w.get(r);if(!i){let e=new Map,n;try{n=t.watch(r,(t,n)=>{if(f||!n)return;let i=e.get(a.join(r,n.toString()));i&&(clearTimeout(i.timer),i.timer=setTimeout(()=>{if(!f)for(let e of i.opened)E(e)},ya))}),n.on(`error`,e=>s(`watch error`,r,e?.message||e))}catch{return}i={watcher:n,files:e},w.set(r,i)}let o=i.files.get(e);o||(o={timer:null,opened:new Set},i.files.set(e,o)),o.opened.add(n);let c=T.get(n);c||T.set(n,c=new Set),c.add(e)}function ae(e,t=e){for(let n of new Set([e,t]))ie(n,e)}function oe(e){let t=T.get(e);if(t){T.delete(e);for(let n of t){let t=a.dirname(n),r=w.get(t);if(!r)continue;let i=r.files.get(n);if(i&&(i.opened.delete(e),i.opened.size===0&&(clearTimeout(i.timer),r.files.delete(n)),r.files.size===0)){try{r.watcher.close()}catch{}w.delete(t)}}}}async function E(e){if(f)return;let t;try{t=await Ya(e)}catch{v.delete(e),C({type:`file-removed`,path:e});return}await g(t,async()=>{if(f)return;let n;try{n=await Xa(t)}catch{v.delete(e),C({type:`file-removed`,path:e});return}if(v.get(e)===n.hash||(v.set(e,n.hash),ee(t,n.hash)))return;b(t);let r=Buffer.byteLength(n.content,`utf8`)>ga;C({type:`file-changed`,path:e,hash:n.hash,mtimeMs:n.mtimeMs,...n.readOnly?{readOnly:n.readOnly}:{},...r?{oversized:!0}:{content:n.content}})})}let se=null,D=0,O=null,k=null,A=new Map,ce=new Map,le=new Map,j=new Map;function ue(t){let n=ce.get(t);return n||(n=e.randomBytes(18).toString(`base64url`),ce.set(t,n),le.set(n,t)),n}function de(e,t){let n=to(t);return`/${e}/f${n===`/`?``:n}`}function fe(e){let t=j.get(e);return t?(j.delete(e),j.set(e,t),t):null}function pe(e,t){j.has(e)?j.delete(e):j.size>=ka&&j.delete(j.keys().next().value),j.set(e,t)}function M(e,t,n,r={}){e.writeHead(t,{"content-type":`text/plain; charset=utf-8`,"cache-control":`no-store`,"x-content-type-options":`nosniff`,"access-control-allow-origin":`*`,"cross-origin-resource-policy":`cross-origin`,"referrer-policy":`no-referrer`,...r}),e.end(n)}async function me(t,r){if(f||!D)return M(r,503,`preview stopped`);let i=(t.headers.host||``).toLowerCase();if(i!==`127.0.0.1:${D}`&&i!==`localhost:${D}`)return M(r,403,`bad host`);if(t.method!==`GET`&&t.method!==`HEAD`)return M(r,405,`read only`);let o=new URL(t.url,`http://127.0.0.1:${D}`),s=o.pathname.split(`/`),c=s[1],l=c?le.get(c):null;if(!l)return M(r,404,`not found`);if(s[2]===`__rh`&&s[3]===`runtime.js`){let e=await m().catch(()=>null);return e==null?M(r,503,`runtime missing`):M(r,200,t.method===`HEAD`?``:e,{"content-type":Ia[`.js`]})}if(s[2]!==`f`)return M(r,404,`not found`);let u;try{u=a.resolve(`/`+s.slice(3).map(decodeURIComponent).join(`/`))}catch{return M(r,400,`bad path`)}let d=await n.realpath(u).catch(()=>null);if(!d||!Ga(l,d))return M(r,404,`not found`);let p=await n.stat(d).catch(()=>null);if(!p?.isFile())return M(r,404,`not found`);let h=a.extname(d).toLowerCase(),g=Ia[h],_=o.searchParams.has(Na),v=fa.has(h);if(_&&!v)return M(r,415,`not an HTML document`);if(_&&p.size>pa)return M(r,413,`too large`);if(!g)return M(r,415,`type not served`);if(p.size>ma)return M(r,413,`too large`);let y=de(c,l);if(v&&p.size<=pa){let n=await Xa(d).catch(e=>e);if(n instanceof Error)return M(r,n.code===`EFBIG`?413:404,n.code===`EFBIG`?`too large`:`not found`);let i=n.content,a=o.searchParams.get(Pa)===`1`,s=a&&_?e.randomBytes(18).toString(`base64url`):``,l=o.searchParams.get(Na),u=l&&Fa.test(l)?l:``,f=_?no(c,y,n.hash,{load:u,nonce:s}):``,p=`${d}\0${n.hash}\0${+!!a}\0${c}\0${+!!_}`,m=fe(p);if(!m){let t=``;if(_)do t=`<!--__RH_INJ_${e.randomBytes(12).toString(`hex`)}__-->`;while(i.includes(t));let n;try{n=Wi(i,{inject:t,root:y,noRefresh:a})}catch{n=t+i}m={html:n,marker:t},pe(p,m)}let h=m.marker?m.html.replace(m.marker,()=>f):m.html,v=[za,a&&Ba(s),_&&La].filter(Boolean).join(`; `);return M(r,200,t.method===`HEAD`?``:h,{"content-type":g,"content-security-policy":v})}let b=await n.readFile(d);if(h===`.css`&&p.size<=pa){let e=null;try{e=new TextDecoder(`utf-8`,{fatal:!0}).decode(b)}catch{}if(e!=null){let t=ta(e,y);t!==e&&(b=Buffer.from(t))}}return M(r,200,t.method===`HEAD`?``:b,{"content-type":g})}function he(){return f?Promise.reject(Q(`extension disposed`,`ECANCELED`)):se&&D?Promise.resolve(D):O||(O=new Promise((e,t)=>{let n=r.createServer((e,t)=>{me(e,t).catch(()=>{t.headersSent?t.end():M(t,500,`preview error`)})});n.once(`error`,e=>{O=null,t(e)}),n.listen(0,`127.0.0.1`,()=>{if(f){n.close(),n.closeAllConnections?.(),O=null,t(Q(`extension disposed`,`ECANCELED`));return}let r=n.address();se=n,D=typeof r==`object`&&r?r.port:0,O=null,n.unref?.(),e(D)})}),O)}function ge(){k&&=(clearTimeout(k),null);let e=se;if(se=null,D=0,ce.clear(),le.clear(),j.clear(),e)try{e.close(),e.closeAllConnections?.()}catch{}}function _e(){A.size>0||!se||k||f||(k=setTimeout(()=>{k=null,A.size===0&&ge()},u),k.unref?.())}function ve(){let e=Date.now();for(let[t,n]of A)n.expiresAt<=e&&A.delete(t);_e()}function N(e,t){if(!e)return!1;let n=A.get(e);return!n&&!t?!1:(A.set(e,{expiresAt:Date.now()+l,siteRoot:t||n.siteRoot}),k&&=(clearTimeout(k),null),!0)}let ye=setInterval(ve,Math.max(1e3,Math.min(15e3,Math.floor(l/3))));ye.unref?.();let P=new Map,F=new Map;function be(e){let t=P.get(e);t&&(clearTimeout(t.timer),P.delete(e))}function xe(e){let t=F.get(e);t&&(clearTimeout(t.timer),F.delete(e))}async function Se(t,r,{baseHash:i,force:a=!1}={}){if(typeof r!=`string`)throw Q(`content required`,`EINVAL`);if(Buffer.byteLength(r,`utf8`)>pa)throw Q(`file too large (max 8 MB)`,`EFBIG`);let o=await Ya(t,!0),s=await g(o,async()=>{let t=Ha(r),s=()=>Xa(o).catch(e=>e.code===`ENOENT`?null:Promise.reject(e)),c=e=>{if(a||!i||!e&&i===`missing`)return null;if(!e)return{conflict:!0,missing:!0,diskContent:``,diskHash:null};if(e.hash!==i){let t=Buffer.byteLength(e.content,`utf8`)>ga;return{conflict:!0,diskHash:e.hash,...t?{oversized:!0}:{diskContent:e.content}}}return null},l=await s();if(l?.readOnly)return{ok:!1,readOnly:l.readOnly,error:`not utf-8`};if(l&&l.hash===t)return{ok:!0,hash:t,unchanged:!0};let u=c(l);if(u)return{ok:!1,...u};let d=`${o}.righthtml-${process.pid}-${e.randomUUID()}.tmp`,f=await n.stat(o).then(e=>e.mode&4095,()=>null);await n.writeFile(d,r,{encoding:`utf8`,flag:`wx`,mode:f??438});try{f!==null&&await n.chmod(d,f);let e=await s(),r=e?.readOnly?{conflict:!0,diskHash:e.hash,...Buffer.byteLength(e.content,`utf8`)>ga?{oversized:!0}:{diskContent:e.content}}:c(e);if(r)return await n.rm(d,{force:!0}),{ok:!1,...r};y(o,t),await n.rename(d,o)}catch(e){throw await n.rm(d,{force:!0}),e}return{ok:!0,hash:t}});return s.ok&&!s.unchanged&&(v.set(t,s.hash),T.has(t)&&ae(t,o)),s}let Ce={ping(){return ve(),{ok:!0,sessionId:d,version:i,lang:o(),watchedCount:T.size,previewActive:D>0,previewPort:D,activeLeases:A.size}},async listFiles(e){let t=$(e?.root);if(!(await n.stat(t).catch(()=>null))?.isDirectory())throw Q(`not a directory: ${t}`,`ENOTDIR`);return{root:t,files:await ro(t)}},async readFile(t){let n=t?.root?$(t.root):``,r=qa(n,t?.path),i;try{i=await Ya(r,!1)}catch(e){throw e.code===`ENOENT`?Q(`not found: ${r}`,`ENOENT`):e}let o=await g(i,async()=>{let e=await Xa(i);return _.get(i)?.hash!==e.hash&&b(i),v.set(r,e.hash),e});ae(r,i);let s={path:r,rel:Wa(n,r),name:a.basename(r),hash:o.hash,mtimeMs:o.mtimeMs,size:o.size,...o.readOnly?{readOnly:o.readOnly}:{}};if(Buffer.byteLength(o.content,`utf8`)<=ha)return{...s,content:o.content};F.size>=Ta&&xe(F.keys().next().value);let c=e.randomUUID(),l=setTimeout(()=>xe(c),Ea);return l.unref?.(),F.set(c,{content:o.content,timer:l}),{...s,chunked:!0,readId:c,totalChars:o.content.length}},readChunk(e){let t=e?.readId,n=typeof t==`string`?F.get(t):null;if(!n)throw Q(`read session expired`,`ENOENT`);let r=Math.max(0,Math.floor(Number(e?.offset)||0)),i=Math.min(_a,Math.max(1,Math.floor(Number(e?.length)||5e5))),a=n.content.slice(r,r+i),o=r+a.length>=n.content.length;return o&&xe(t),{chunk:a,offset:r,done:o}},async writeFile(e){return Se(qa(e?.root?$(e.root):``,e?.path),e?.content,{baseHash:e?.baseHash,force:!!e?.force})},writeBegin(t){let n=qa(t?.root?$(t.root):``,t?.path),r=Math.floor(Number(t?.totalChunks));if(!Number.isSafeInteger(r)||r<1||r>256)throw Q(`invalid totalChunks (1..256)`,`EINVAL`);if(P.size>=wa)throw Q(`too many concurrent uploads`,`EBUSY`);let i=e.randomUUID(),a=setTimeout(()=>be(i),Ea);return a.unref?.(),P.set(i,{path:n,baseHash:t?.baseHash,force:!!t?.force,totalChunks:r,chunks:Array(r),received:0,bytes:0,timer:a}),{uploadId:i}},writeChunk(e){let t=typeof e?.uploadId==`string`?P.get(e.uploadId):null;if(!t)throw Q(`upload session expired`,`ENOENT`);let n=Math.floor(Number(e?.index));if(!Number.isSafeInteger(n)||n<0||n>=t.totalChunks)throw Q(`invalid chunk index`,`EINVAL`);if(typeof e?.data!=`string`)throw Q(`chunk data required`,`EINVAL`);let r=t.chunks[n]===void 0?0:Buffer.byteLength(t.chunks[n],`utf8`),i=t.bytes-r+Buffer.byteLength(e.data,`utf8`);if(i>pa)throw be(e.uploadId),Q(`file too large (max 8 MB)`,`EFBIG`);return t.chunks[n]===void 0&&(t.received+=1),t.chunks[n]=e.data,t.bytes=i,{ok:!0,received:t.received}},async writeCommit(e){let t=e?.uploadId,n=typeof t==`string`?P.get(t):null;if(!n)throw Q(`upload session expired`,`ENOENT`);if(be(t),n.received!==n.totalChunks)throw Q(`incomplete upload: ${n.received}/${n.totalChunks} chunks`,`EINVAL`);return Se(n.path,n.chunks.join(``),{baseHash:n.baseHash,force:n.force})},async createFile(e){let t=$(e?.root),r=await Ka(t),i=qa(t,e?.path);if(!Ga(t,i))throw Q(`cannot create file outside workspace root`,`EACCES`);let o=await n.stat(i).catch(e=>e.code===`ENOENT`?null:Promise.reject(e));if(o){if(!o.isFile())throw Q(`not a file: ${i}`,`EINVAL`);let e=await n.realpath(i).catch(()=>null);if(!e||!Ga(r,e))throw Q(`cannot create file outside workspace root`,`EACCES`);return{path:i,rel:Wa(t,i),name:a.basename(i),created:!1}}let s=await Ya(i,!0);if(!Ga(r,s))throw Q(`cannot create file outside workspace root`,`EACCES`);await n.mkdir(a.dirname(s),{recursive:!0});let c=eo(a.basename(i).replace(/\.html?$/i,``)||`Untitled`),l=!0;try{await n.writeFile(s,c,{encoding:`utf8`,flag:`wx`})}catch(e){if(e.code!==`EEXIST`)throw e;if(!(await n.stat(s).catch(()=>null))?.isFile())throw Q(`path is not a file: ${s}`,`EEXIST`);l=!1}return{path:i,rel:Wa(t,i),name:a.basename(i),created:l}},async previewAcquire(t){let n=t?.root?$(t.root):``,r=await Ya(qa(n,t?.path),!1),i=n?await Ka(n):``,o=i&&Ga(i,r)?i:a.dirname(r),s=await he(),c=ue(o),l=typeof t?.leaseId==`string`&&t.leaseId?t.leaseId:e.randomUUID();N(l,o);let u=de(c,o);return{previewUrl:`http://127.0.0.1:${s}/${c}/f${to(r)}`,previewRoot:u,leaseId:l,port:s,sessionId:d}},previewKeepAlive(e){return{ok:typeof e?.leaseId==`string`&&N(e.leaseId),previewActive:D>0,previewPort:D}},previewRelease(e){return typeof e?.leaseId==`string`&&A.delete(e.leaseId),ve(),{ok:!0,activeLeases:A.size}},async watch(e){let t=qa(e?.root?$(e.root):``,e?.path);return ae(t,await Ya(t,!1)),{ok:!0,path:t}},unwatch(e){return typeof e?.path==`string`&&e.path&&oe(a.resolve(Ua(e.path))),{ok:!0}},pollEvents(e){let t=typeof e?.leaseId==`string`&&e.leaseId?e.leaseId:``,n=(e,n={})=>({sessionId:d,cursor:te,events:e,previewActive:D>0,...t?{leaseValid:A.has(t)}:{},...n});if(f)return n([],{closing:!0});let r=!t||N(t),i=Math.max(0,Math.floor(Number(e?.cursor)||0)),a=Array.isArray(e?.paths)?e.paths.filter(e=>typeof e==`string`&&e):[],o=a.length?new Set(a):null,s=Math.min(xa,Math.max(Sa,Math.floor(Number(e?.timeoutMs)||25e3)));if(i>te)return n([]);let c=S(i,o);return c.length>0?n(c):t&&(!r||D===0)?n([]):new Promise(e=>{if(x.size>=Ca){let e=x.values().next().value;x.delete(e),clearTimeout(e.timer),e.resolve({sessionId:d,cursor:te,events:[],previewActive:D>0,...e.leaseId?{leaseValid:A.has(e.leaseId)}:{}})}let r={cursor:i,pathSet:o,leaseId:t,resolve:e,timer:setTimeout(()=>{x.delete(r),e(n([]))},s)};r.timer.unref?.(),x.add(r)})}};function we(){if(!f){f=!0,clearInterval(ye),A.clear(),ge();for(let e of x)clearTimeout(e.timer),e.resolve({sessionId:d,cursor:te,events:[],closing:!0});x.clear();for(let e of w.values()){for(let t of e.files.values())clearTimeout(t.timer);try{e.watcher.close()}catch{}}w.clear(),T.clear();for(let e of[...P.keys()])be(e);for(let e of[...F.keys()])xe(e)}}return{sessionId:d,handlers:Ce,dispose:we}}function ao(e){let t=io({version:e.version,lang:()=>e.lang(),log:(...t)=>e.log(...t)});for(let[n,r]of Object.entries(t.handlers))e.handle(n,r);return e.log(`RightHTML background service ready`,{version:e.version,sessionId:t.sessionId}),()=>{t.dispose(),e.log(`RightHTML background service stopped`)}}export{ao as activate,io as createServerCore,Ha as hashOf};

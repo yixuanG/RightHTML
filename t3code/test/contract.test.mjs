@@ -92,6 +92,7 @@ describe('t3code build & t3code-extensions host contract', () => {
     assert.equal(css.match(/url\([^)]+\)/g), null, 'styles.css must have zero external url() references')
     assert.equal(css.match(/:root\b/g), null, 'styles.css must not target :root')
 
+    // the selectors inside @media, @supports and @container count like the top ones
     let depth = 0
     let inKeyframes = false
     let kfDepth = 0
@@ -102,6 +103,10 @@ describe('t3code build & t3code-extensions host contract', () => {
       if (ch === '{') {
         const sel = buf.trim()
         if (depth === 0) {
+          if (/^@(media|supports|container)\b/.test(sel)) {
+            buf = ''
+            continue
+          }
           if (sel.startsWith('@keyframes')) {
             inKeyframes = true
             kfDepth = 1
@@ -114,7 +119,7 @@ describe('t3code build & t3code-extensions host contract', () => {
         depth++
         buf = ''
       } else if (ch === '}') {
-        depth--
+        if (depth > 0) depth--
         if (inKeyframes && --kfDepth === 0) inKeyframes = false
         buf = ''
       } else {
@@ -122,7 +127,7 @@ describe('t3code build & t3code-extensions host contract', () => {
       }
     }
     const leaked = topSelectors.filter(
-      (s) => !s.includes('.rht-') && !s.startsWith('@media') && !s.startsWith('@supports'),
+      (s) => !s.includes('.rht-'),
     )
     assert.deepEqual(leaked, [], `leaked top-level selectors: ${leaked.join(', ')}`)
   })
