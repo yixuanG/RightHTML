@@ -358,7 +358,7 @@
     return node.nodeType === 3 ? node.data.length : node.childNodes.length
   }
 
-  function placeCaret(el, point) {
+  function placeCaret(el, point, was) {
     let target = null
     if (point?.caret?.node?.isConnected && el.contains(point.caret.node)) {
       target = point.caret
@@ -378,11 +378,9 @@
         return
       } catch {}
     }
-    // Keep an existing caret/selection inside el if present; otherwise place at end.
-    if (s.rangeCount > 0 && el.contains(s.anchorNode)) return
-    const r = document.createRange()
-    r.selectNodeContents(el)
-    r.collapse(false)
+    // the selection that was in it already; otherwise the end
+    const r = was ?? document.createRange()
+    if (!was) r.selectNodeContents(el), r.collapse(false)
     s.removeAllRanges()
     s.addRange(r)
   }
@@ -436,11 +434,11 @@
   function handleElementClick(el, { x, y, caret, trusted, detail = 1 } = {}) {
     if (!el || el === document.documentElement || el === document.body) return select(null)
     select(el)
+    // a click on words means the words: Backspace after it does not take the element, and
+    // where they cannot be edited the editor says so (once)
+    const words = trusted === true && onWords(el, x, y, caret)
+    if (words) armed = false
     if (trusted === true && detail === 1 && !el.closest?.('button, summary, label')) {
-      // a click on words means the words: where they cannot be edited the editor says so
-      // (once), and Backspace does not take the element
-      const words = onWords(el, x, y, caret)
-      if (words) armed = false
       requestEdit(el, true, { via: 'click', x, y, caret, words: words && told !== el })
       if (words) told = el
     }
@@ -701,10 +699,12 @@
     if (!leaf || !el.contains(leaf)) leaf = el
     picked = null
     hovered = hovered === el ? null : hovered
+    const now = getSelection()
+    const was = now?.rangeCount && el.contains(now.anchorNode) && el.contains(now.focusNode) ? now.getRangeAt(0).cloneRange() : null
     el.contentEditable = 'true'
     el.focus({ preventScroll: true })
     if (span) marks.setSpan(el, span)
-    else placeCaret(el, mine && { x: mine.x, y: mine.y, caret: mine.caret })
+    else placeCaret(el, mine && { x: mine.x, y: mine.y, caret: mine.caret }, was)
     el.addEventListener('blur', onBlur)
     el.addEventListener('keydown', onEditKey)
     el.addEventListener('beforeinput', onBeforeInput)
@@ -1133,6 +1133,7 @@
     const last = el.lastChild
     if (isBreak(last) && locOf(last) == null && !isBreak(last.previousSibling)) last.remove()
   }
+  let written = null // the last content sent to be written, in case it is refused
   function commitEdit({ keepSelection = false } = {}) {
     if (!editing) return
     const { el, loc, before, began, typed } = editing
@@ -1144,6 +1145,7 @@
     }
     const changed = el.innerHTML !== before
     const items = changed ? itemsOf(el, editing) : null
+    written = changed ? { loc, html: el.innerHTML, span: marks.getSpan(el) } : null
     stopEditing({ keepSelection })
     armed = false
     dropped = null
@@ -1283,7 +1285,10 @@
     }
     if (swap) {
       const el = withLoc(swap.loc)[0]
-      const other = swap.dir === 'up' ? el?.previousElementSibling : el?.nextElementSibling
+      // (what a page script put between them is not in the source)
+      const step = swap.dir === 'up' ? 'previousElementSibling' : 'nextElementSibling'
+      let other = el?.[step]
+      while (other && !other.hasAttribute(LOC)) other = other[step]
       if (other) swap.dir === 'up' ? other.before(el) : other.after(el)
     }
     showAt(to)
@@ -1737,6 +1742,13 @@
       case 'where':
         where()
         break
+      case 'edit-unwritten': {
+        // refused, and the element is as the source has it again: what was typed can come back
+        const el = withLoc(m.loc)[0]
+        if (el && written?.loc === m.loc) dropped = { ...written, before: el.innerHTML }
+        written = null
+        break
+      }
       case 'restore-edit':
         restoreDropped()
         break

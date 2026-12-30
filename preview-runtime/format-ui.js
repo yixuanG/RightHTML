@@ -367,8 +367,14 @@ function createFormatUi(rt) {
     const { name } = input.dataset
     input.addEventListener('input', (e) => {
       if (!e.isTrusted || !panel) return
+      const first = !panel.typed.size
       panel.typed.add(name)
-      rt.fieldTyped(true, wouldWrite(input, commit))
+      // what an input method is still composing is not said yet
+      if (!e.isComposing) rt.fieldTyped(true, wouldWrite(input, commit))
+      else if (first) rt.fieldTyped(true)
+    })
+    input.addEventListener('compositionend', (e) => {
+      if (e.isTrusted && panel?.typed.has(name)) rt.fieldTyped(true, wouldWrite(input, commit))
     })
     input.addEventListener('blur', () => commitField(input, commit))
   }
@@ -541,7 +547,7 @@ function createFormatUi(rt) {
     const active = el.contains(rt.focused()) ? rt.focused() : null
     const { name: focus, key } = active?.dataset ?? {}
     const draft = focus && isDraft(active) ? active.value : null
-    const caret = focus ? active.selectionStart : null
+    const caret = focus ? [active.selectionStart, active.selectionEnd] : null
     const colors = info?.editable ? palette() : []
     const parts = []
     const note = (key, warn) => h('div', { class: warn ? 'note warn' : 'note' }, t(key))
@@ -631,7 +637,7 @@ function createFormatUi(rt) {
     if (draft != null && again) again.value = draft
     // a control that is gone (the reset button after a reset): the panel keeps the focus
     ;(again && !again.disabled ? again : el).focus({ preventScroll: true })
-    if (again && caret != null) again.setSelectionRange(caret, caret)
+    if (again && caret != null) again.setSelectionRange(...caret)
   }
 
   // What can be done with the element as a whole. The same by key on a selected element.

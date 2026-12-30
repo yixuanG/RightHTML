@@ -247,6 +247,12 @@ test('a line break after <pre>, which the parser drops, stays, and is added wher
   // content that now begins with a line break
   assert.equal(edit('<pre>ab</pre>', [text('\nab')]), '<pre>\n\nab</pre>')
   assert.equal(edit('<pre>\nab</pre>', [text('\nab')]), '<pre>\n\nab</pre>')
+  // an entity first: the parser gives such text the wrong start
+  const tags = '<pre>\n&lt;div&gt; x\n</pre>'
+  assert.equal(describeBlock(indexElements(tags).byLoc.get(0), indexElements(tags)).text, true)
+  assert.equal(edit(tags, [text('<div> xy\n')]), '<pre>\n&lt;div&gt; xy\n</pre>')
+  assert.equal(edit('<pre>\nline</pre>', [text('<div> & line')]), '<pre>\n&lt;div> & line</pre>')
+  assert.equal(edit('<pre>line</pre>', [text('\u00a0&x line')]), '<pre>&nbsp;&amp;x line</pre>')
   // put into the page as innerHTML, that line break would show
   const src = '<pre>\n\nab</pre>'
   assert.equal(instrumentRange(src, 5, src.length - 6), '\nab')
@@ -268,6 +274,15 @@ test('a table does not take along what the parser shows outside of it', () => {
   const fine = odd.replace('stray', '\n ')
   assert.equal(editElement(fine, { loc: at, action: 'remove' }).source, '<div><p>a</p>\n<p>b</p></div>')
   assert.equal(editElement(odd, { loc: odd.indexOf('<p>a'), action: 'remove' }).source.includes('stray'), true)
+})
+
+test('a script does not move from the page into its head', () => {
+  const bare = '<!doctype html><meta charset=utf-8><canvas id=c></canvas><script src=a.js></script>'
+  assert.throws(() => editElement(bare, { loc: bare.indexOf('<canvas'), action: 'remove' }), EditError)
+  const whole = bare.replace('<canvas', '<body><canvas')
+  assert.equal(editElement(whole, { loc: whole.indexOf('<canvas'), action: 'remove' }).source, '<!doctype html><meta charset=utf-8><body><script src=a.js></script>')
+  const row = '<table><tr><td>x</td></tr></table>'
+  assert.equal(editElement(row, { loc: 7, action: 'remove' }).source, '<table></table>')
 })
 
 test('removing an element takes its lines, and nothing else', () => {

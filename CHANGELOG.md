@@ -16,7 +16,8 @@ Editing a page now covers what people do to one: change words, format them, rest
 - Fixed entity spellings (`&mdash;`, `&hellip;`) being lost after a line break added in the middle of a text.
 - `<pre>` blocks that start on a new line can be edited, and keep that line break and every spelling in them.
 - A click on words that cannot be edited in place says why, instead of nothing.
-- After each edit the new source is parsed and compared with what was meant: a change the browser would read differently (a link inside a link, a row the parser moves out of its table) is refused, not written.
+- After each edit the new source is parsed and compared with what was meant: a change the browser would read differently (a link inside a link, a row the parser moves out of its table) is refused, not written, and **Restore** brings back what was typed.
+- A file marked read-only is no longer written over; the editor says it could not save.
 
 **Working next to an agent**
 

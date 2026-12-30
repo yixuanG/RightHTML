@@ -61,6 +61,7 @@ const MORE = `<!doctype html>
 
 first &lt;b&gt; &#169;
   second</pre>
+<p><button id="btn" type="button">Press me</button></p>
 <p id="end" class="old">Last words</p>
 </body></html>
 `
@@ -645,6 +646,52 @@ try {
   await key('Enter')
   await wrote('  second</pre>', '  second!</pre>', 'typing in code keeps its first line break and its spellings')
   check(await evalPage(`document.querySelector('#code').textContent === '\\nfirst <b> \u00a9\\n  second!'`), 'in the page as well')
+  await click(await spotOf('#code', 'first'))
+  await editable('#code')
+  await key('ArrowUp')
+  await key('ArrowUp')
+  await key('Home')
+  await type('<div> & more')
+  await key('Enter')
+  await wrote('<pre id="code">\n\n', '<pre id="code">\n&lt;div> & more\n', 'a tag typed at the very start of code is text')
+  await click(await spotOf('#btn', 'Press'))
+  await key('Backspace')
+  await sleep(400)
+  check((await fs.readFile(more, 'utf8')) === then, 'Backspace after a click on a button’s words deletes nothing')
+  await click(await spotOf('#end', 'words'))
+  await editable('#end')
+  await key('Escape')
+  await editable('#end', false)
+  await key('Enter')
+  await editable('#end')
+  await type('.')
+  await key('Enter')
+  await wrote('Last words<', 'Last words.<', 'opened by key, the caret is at the end of the text')
+  // what cannot be written can be had back
+  await click(await spotOf('#cd', 'text', true))
+  await editable('#cd')
+  await type(' and')
+  await evalPage(`(() => { const a = document.createElement('a'); a.href = 'https://x.y/'; a.setAttribute('data-rh-mark', ''); a.textContent = ' more'; document.querySelector('#cd').append(a) })()`)
+  await key('Enter')
+  const back = `document.querySelector('${TOP.undo}')`
+  check(await waitFor(() => evalTop(`/not written|没有写入/.test(${back}?.parentElement.textContent)`), 'refusal', 3000).catch(() => false), 'an edit that cannot be written says so')
+  check((await fs.readFile(more, 'utf8')) === then && (await html('#cd')) === 'Card text here', 'the file and the page are as they were')
+  await evalTop(`${back}.click()`)
+  await editable('#cd')
+  check(/^Card text and/.test(await html('#cd')), `and Restore brings back what was typed (${await html('#cd')})`)
+  await key('Escape')
+  await editable('#cd', false)
+  // a read-only file is not written past its permissions
+  await fs.chmod(more, 0o444)
+  await click(await spotOf('#end', 'words.', true))
+  await editable('#end')
+  await type('!')
+  await key('Enter')
+  const failed = await waitFor(() => evalTop(`/Not saved|没有保存/.test(document.querySelector('${TOP.banner}:not([hidden])')?.textContent)`), 'failure', 4000).catch(() => false)
+  check(failed && (await fs.readFile(more, 'utf8')) === then, 'a read-only file is left alone, and the editor says it could not save')
+  await fs.chmod(more, 0o644)
+  await evalTop(`document.querySelector('${TOP.banner} button').click()`)
+  await wrote('Last words.<', 'Last words.!<', 'Retry saves it once the file can be written')
   if (T3) {
     const gone = `(() => { const p = window.__panel; p.el.remove(); p.clearWatch() })()`
     const again = async () => {
@@ -653,13 +700,13 @@ try {
       await waitFor(() => evalPage(`document.readyState === 'complete' && !!document.querySelector('#end')`), 'opened again')
       await sleep(400)
     }
-    await click(await spotOf('#end', 'words', true))
+    await click(await spotOf('#end', 'words.!', true))
     await editable('#end')
     await type(' typed')
     await type(' to the last')
     await sleep(60) // the quickest a hand gets from the key to closing it
     await evalTop(gone)
-    await wrote('Last words<', 'Last words typed to the last<', 'closing the panel right after a key keeps that key')
+    await wrote('Last words.!<', 'Last words.! typed to the last<', 'closing the panel right after a key keeps that key')
     await again()
     await click(await spotOf('#end', 'last', true))
     await editable('#end')

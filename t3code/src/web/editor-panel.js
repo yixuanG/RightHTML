@@ -869,7 +869,8 @@ export function createEditorPanel({
     return { loc: m.loc, info }
   }
 
-  function commitVisualEdit(loc, items) {
+  // `live`: the page is there and waits for the answer (not so for a draft taken later).
+  function commitVisualEdit(loc, items, { live = false } = {}) {
     if (state.readOnly) return toast(t('file.readOnly'), 'err')
     const before = state.text
     const { index } = indexFor(before)
@@ -882,8 +883,12 @@ export function createEditorPanel({
     try {
       after = applyEdit(before, { type: 'content', loc, tag: e.tag, items }, index)
     } catch (err) {
-      toast(err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err), 'err')
-      return refreshPreview()
+      const said = err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err)
+      if (!live) return toast(said, 'err'), refreshPreview()
+      // what was typed can be had back, to change it or to copy it
+      restoreElement(loc)
+      send('edit-unwritten', { loc })
+      return offer(said, [t('undo.restore'), () => (frame?.focus(), send('restore-edit'))])
     }
     if (after === before) return
     remember('text', before, after, { loc, name: nameOf(t, e.tag, e.node) })
@@ -1111,7 +1116,7 @@ export function createEditorPanel({
           settle()
           break
         }
-        commitVisualEdit(m.loc, m.items)
+        commitVisualEdit(m.loc, m.items, { live: true })
         settle()
         scheduleDirtyCheck()
         settleDisk()

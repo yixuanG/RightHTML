@@ -74,6 +74,7 @@ export function indexElements(source, doc = parseSource(source)) {
       }
       byLoc.set(entry.loc, entry)
       list.push(entry)
+      if (entry.lead) startOfLead(source, entry)
     }
     if (node.tagName === 'template' && node.content) continue
     const kids = node.childNodes || []
@@ -85,6 +86,15 @@ export function indexElements(source, doc = parseSource(source)) {
 // The line break the parser drops right after these start tags ('' when there is none).
 const DROPS_BREAK = new Set(['pre', 'listing'])
 const leadOf = (source, tag, at) => (DROPS_BREAK.has(tag) ? /^(?:\r\n|\r|\n)/.exec(source.slice(at, at + 2))?.[0] ?? '' : '')
+
+// The parser gives the text after that line break the wrong start when an entity comes
+// first (that of the character after it). It begins right there if it reads the same.
+function startOfLead(source, { node, innerStart, lead }) {
+  const first = node.childNodes[0]
+  const loc = first?.nodeName === '#text' && first.sourceCodeLocation
+  if (!loc || loc.startOffset <= innerStart + lead) return
+  if (decodeHTML(normalizeNewlines(source.slice(innerStart + lead, loc.endOffset))) === first.value) loc.startOffset = innerStart + lead
+}
 
 // True when the element's children sit in the source exactly as the parser
 // placed them: in order and covering the whole content range. The parser moves
@@ -491,7 +501,7 @@ function asWritten(entry, index) {
 // edit means it to be: `skip` one node, have one `twice`, `swap` two neighbors, or show
 // one `as` another tag. `hide` leaves out what is in a node. The parser moves and adds
 // things of its own where tags do not fit, so an edit's result is held against this.
-const IMPLIED = new Set(['html', 'head', 'body', 'tbody', 'colgroup'])
+const IMPLIED = new Set(['tbody', 'colgroup'])
 function outline(doc, { hide, skip, twice, swap, as } = {}) {
   const out = []
   const stack = [doc]
@@ -504,7 +514,7 @@ function outline(doc, { hide, skip, twice, swap, as } = {}) {
       if (text && out.at(-1)?.[0] === '"') out[out.length - 1] += text
       else if (text) out.push(`"${text}`)
     } else {
-      // <body>, <tbody> and the like, where nobody wrote them, come and go with what is in them
+      // a <tbody> nobody wrote comes and goes with its rows
       if (!IMPLIED.has(n.tagName) || n.sourceCodeLocation?.startTag) {
         out.push(`<${n === as?.node ? as.tag : n.nodeName}`)
         stack.push('>')

@@ -494,7 +494,8 @@ export function createEditor(ctx) {
     return { entry: e, lines: lineRange(starts, e), heading: headingBefore(index, e), editable: textEditable(e, index) }
   }
 
-  function commit(loc, items) {
+  // `live`: the page is there and waits for the answer (not so for a draft taken later).
+  function commit(loc, items, { live = false } = {}) {
     if (app.readOnly) return toast(t('file.readOnly'), 'err')
     const before = app.text
     const { index } = indexFor(before)
@@ -507,8 +508,12 @@ export function createEditor(ctx) {
     try {
       after = applyEdit(before, { type: 'content', loc, tag: e.tag, items }, index)
     } catch (err) {
-      toast(err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err), 'err')
-      return refreshPreview()
+      const said = err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err)
+      if (!live) return toast(said, 'err'), refreshPreview()
+      // what was typed can be had back, to change it or to copy it
+      restoreElement(loc)
+      send('edit-unwritten', { loc })
+      return offer(said, [t('undo.restore'), () => (frame?.focus(), send('restore-edit'))])
     }
     if (after === before) return
     remember('text', before, after, { loc, name: nameOf(t, e.tag, e.node) })
@@ -761,7 +766,7 @@ export function createEditor(ctx) {
           settle()
           break
         }
-        commit(m.loc, m.items)
+        commit(m.loc, m.items, { live: true })
         settle()
         ctx.files.scheduleDirtyCheck()
         ctx.files.settleDisk()

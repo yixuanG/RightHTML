@@ -123,7 +123,8 @@ scripts" below); once edits are taken, two checks sit on this flow:
 - **Held against the parser.** Before a content edit, a new tag or an element action
   is returned, html-core parses the result and compares the whole tree (`outline`)
   with the old one changed as meant. Where the parser reads it differently (a link in
-  a link, text it moves out of a table) the edit is refused.
+  a link, text it moves out of a table) the edit is refused: the page goes back to the
+  source, and `edit-unwritten` keeps what was typed for **Restore**.
 
 Plain `contenteditable`, not `plaintext-only`: that one forces `white-space:
 pre-wrap`, so `Shift+Enter` made a line feed the page later collapses. What plain

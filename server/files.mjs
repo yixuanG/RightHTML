@@ -55,6 +55,7 @@ export function writeFile(abs, content, { baseHash, force = false } = {}) {
     if (disk && disk.hash === newHash) return { status: 200, body: { hash: newHash, unchanged: true } }
     const c1 = conflict(disk)
     if (c1) return { status: 409, body: c1 }
+    if (disk) await fsp.access(abs, fsp.constants.W_OK) // the swap below would get past a read-only file
     const tmp = `${abs}.${PRODUCT_SLUG}-${process.pid}-${crypto.randomUUID()}.tmp`
     const mode = await fsp.stat(abs).then((st) => st.mode & 0o7777, () => null)
     await fsp.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx', mode: mode ?? 0o666 })

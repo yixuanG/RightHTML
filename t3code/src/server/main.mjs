@@ -698,6 +698,7 @@ export function createServerCore({
       if (disk && disk.hash === newHash) return { ok: true, hash: newHash, unchanged: true }
       const c1 = conflictOf(disk)
       if (c1) return { ok: false, ...c1 }
+      if (disk) await fsp.access(target, fsp.constants.W_OK) // the swap below would get past a read-only file
 
       const tmp = `${target}.righthtml-${process.pid}-${crypto.randomUUID()}.tmp`
       const mode = await fsp.stat(target).then((st) => st.mode & 0o7777, () => null)
