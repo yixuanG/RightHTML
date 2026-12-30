@@ -373,8 +373,9 @@ function createFormatUi(rt) {
       if (!e.isComposing) rt.fieldTyped(true, wouldWrite(input, commit))
       else if (first) rt.fieldTyped(true)
     })
-    input.addEventListener('compositionend', (e) => {
-      if (e.isTrusted && panel?.typed.has(name)) rt.fieldTyped(true, wouldWrite(input, commit))
+    // (Chrome does not mark this event as trusted; `typed` says the person typed here)
+    input.addEventListener('compositionend', () => {
+      if (panel?.typed.has(name)) rt.fieldTyped(true, wouldWrite(input, commit))
     })
     input.addEventListener('blur', () => commitField(input, commit))
   }

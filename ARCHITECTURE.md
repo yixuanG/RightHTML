@@ -119,7 +119,8 @@ scripts" below); once edits are taken, two checks sit on this flow:
   a save, a file switch, source mode or a conflict view the shell asks the page to
   `finish` what is open. If it cannot (the T3 Code panel was closed, the page left),
   the draft is written instead. `Esc` keeps the dropped content in the runtime;
-  **Restore** (`restore-edit`) opens the edit again with it, unwritten.
+  **Restore** (`restore-edit`) opens the edit again with it, unwritten, or copies the
+  words where the element is not as it was any more.
 - **Held against the parser.** Before a content edit, a new tag or an element action
   is returned, html-core parses the result and compares the whole tree (`outline`)
   with the old one changed as meant. Where the parser reads it differently (a link in

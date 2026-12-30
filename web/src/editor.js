@@ -17,7 +17,7 @@ import {
   textEditable,
 } from '../../html-core/index.mjs'
 
-import { blockInfo, nameOf, planBlockEdit, planElementEdit, rememberHint, uiMessage } from './block-edits.js'
+import { blockInfo, nameOf, planBlockEdit, planElementEdit, rememberHint, uiMessage, wordsOf } from './block-edits.js'
 import { $, h, toast } from './dom.js'
 import { createEditHistory } from './history.js'
 import { app } from './state.js'
@@ -325,6 +325,20 @@ export function createEditor(ctx) {
     $('#toasts').append(undoToast)
     undoTimer = setTimeout(hideUndo, TOAST_MS)
   }
+  // Typed text that did not go in: back into its element as an open edit, or, where that is
+  // not as it was any more, to the clipboard.
+  function putBack(items, index = indexFor().index) {
+    const words = wordsOf(items, index)
+    const run = async () => {
+      frame?.focus()
+      if ((await ask('restore-edit', {}, 700)) || !words) return
+      if (await ctx.quote.copyText(words)) return toast(t('undo.restoreCopied'), 'ok')
+      offer(t('undo.dropped'), putBack(items, index)) // no clipboard: it can be tried again
+      clearTimeout(undoTimer)
+    }
+    return [t('undo.restore'), run]
+  }
+
   const undoAction = () => [t('undo.action'), () => undo()]
   function remember(kind, before, after, more = {}) {
     if (before === after) return
@@ -513,7 +527,8 @@ export function createEditor(ctx) {
       // what was typed can be had back, to change it or to copy it
       restoreElement(loc)
       send('edit-unwritten', { loc })
-      return offer(said, [t('undo.restore'), () => (frame?.focus(), send('restore-edit'))])
+      offer(said, putBack(items, index))
+      return clearTimeout(undoTimer) // it stays until it is taken, or something else is said
     }
     if (after === before) return
     remember('text', before, after, { loc, name: nameOf(t, e.tag, e.node) })
@@ -726,7 +741,7 @@ export function createEditor(ctx) {
       case 'edit-cancel':
         if (bound && activeEdit !== null && m.loc === activeEdit) {
           editEnded()
-          if (m.dropped) offer(t('undo.dropped'), [t('undo.restore'), () => (frame?.focus(), send('restore-edit'))])
+          if (m.dropped) offer(t('undo.dropped'), putBack(m.items))
           ctx.files.scheduleDirtyCheck()
           ctx.files.settleDisk()
         }
@@ -773,7 +788,7 @@ export function createEditor(ctx) {
         break
       }
       case 'finished':
-        waiting.get(m.id)?.(true)
+        waiting.get(m.id)?.(m.ok !== false)
         waiting.delete(m.id)
         break
       case 'quote':

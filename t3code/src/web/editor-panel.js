@@ -23,7 +23,7 @@ import {
   textEditable,
   textOf,
 } from '../../../html-core/index.mjs'
-import { blockInfo, nameOf, planBlockEdit, planElementEdit, rememberHint, uiMessage } from '../../../web/src/block-edits.js'
+import { blockInfo, nameOf, planBlockEdit, planElementEdit, rememberHint, uiMessage, wordsOf } from '../../../web/src/block-edits.js'
 import { diffView, lineChanges, lineDiff } from '../../../web/src/diff.js'
 import { fuzzy, pickRows } from '../../../web/src/filelist.js'
 import { fileName } from '../../../web/src/filename.js'
@@ -761,6 +761,20 @@ export function createEditorPanel({
     undoTimer = setTimeout(hideUndo, TOAST_MS)
   }
 
+  // Typed text that did not go in: back into its element as an open edit, or, where that is
+  // not as it was any more, to the clipboard.
+  function putBack(items, index = indexFor().index) {
+    const words = wordsOf(items, index)
+    const run = async () => {
+      frame?.focus()
+      if ((await ask('restore-edit', {}, 700)) || !words) return
+      if (await copyText(words)) return toast(t('undo.restoreCopied'), 'ok')
+      offer(t('undo.dropped'), putBack(items, index)) // no clipboard: it can be tried again
+      clearTimeout(undoTimer)
+    }
+    return [t('undo.restore'), run]
+  }
+
   const undoAction = () => [t('undo.action'), () => undo()]
 
   function remember(kind, before, after, more = {}) {
@@ -888,7 +902,8 @@ export function createEditorPanel({
       // what was typed can be had back, to change it or to copy it
       restoreElement(loc)
       send('edit-unwritten', { loc })
-      return offer(said, [t('undo.restore'), () => (frame?.focus(), send('restore-edit'))])
+      offer(said, putBack(items, index))
+      return clearTimeout(undoTimer) // it stays until it is taken, or something else is said
     }
     if (after === before) return
     remember('text', before, after, { loc, name: nameOf(t, e.tag, e.node) })
@@ -1081,7 +1096,7 @@ export function createEditorPanel({
       case 'edit-cancel':
         if (bound && activeEdit !== null && m.loc === activeEdit) {
           editEnded()
-          if (m.dropped) offer(t('undo.dropped'), [t('undo.restore'), () => (frame?.focus(), send('restore-edit'))])
+          if (m.dropped) offer(t('undo.dropped'), putBack(m.items))
           scheduleDirtyCheck()
           settleDisk()
         }
@@ -1123,7 +1138,7 @@ export function createEditorPanel({
         break
       }
       case 'finished':
-        waiting.get(m.id)?.(true)
+        waiting.get(m.id)?.(m.ok !== false)
         waiting.delete(m.id)
         break
       case 'quote':

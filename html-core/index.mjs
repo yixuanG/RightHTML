@@ -475,7 +475,8 @@ export function applyEdit(source, op, index = indexElements(source)) {
 // own needs one more before it.
 function keepLead(source, e, html) {
   if (!DROPS_BREAK.has(e.tag)) return html
-  return (leadOf(source, e.tag, e.innerStart) || leadOf(html, e.tag, 0)) + html
+  const lead = leadOf(source, e.tag, e.innerStart) || leadOf(html, e.tag, 0)
+  return lead + (lead === '\r' && html[0] === '\n' ? `\r${html.slice(1)}` : html) // (or the two would be one break)
 }
 
 // New content must stay where it was put and change nothing around it: a link inside a
@@ -502,6 +503,7 @@ function asWritten(entry, index) {
 // one `as` another tag. `hide` leaves out what is in a node. The parser moves and adds
 // things of its own where tags do not fit, so an edit's result is held against this.
 const IMPLIED = new Set(['tbody', 'colgroup'])
+const AROUND = new Set(['#document', 'html', 'head', 'body'])
 function outline(doc, { hide, skip, twice, swap, as } = {}) {
   const out = []
   const stack = [doc]
@@ -509,6 +511,7 @@ function outline(doc, { hide, skip, twice, swap, as } = {}) {
     const n = stack.pop()
     if (n === '>') out.push(n)
     else if (n === skip) continue
+    else if (n.nodeName === '#comment' && AROUND.has(n.parentNode.nodeName)) continue // in or before <body>: no one can tell
     else if (n.nodeName === '#text') {
       const text = n.value.replace(/\s+/g, '')
       if (text && out.at(-1)?.[0] === '"') out[out.length - 1] += text
@@ -669,7 +672,8 @@ function neighbor(entry, index, dir) {
 // Remove, copy or move an element ('remove' | 'copy' | 'up' | 'down'). Returns the new
 // source and what the open page needs to follow: `map`, ranges of locations that moved
 // ([from, to) by delta; to null is the end), counted before the change; `at`, the
-// element's own location afterwards (the copy's, or null once removed).
+// element's own location afterwards (the copy's, or null once removed); `beside`, the
+// neighbor it changed places with, [before, after].
 export function editElement(source, { loc, tag, action }, index = indexElements(source)) {
   const e = need(index, loc, tag)
   if (!describeOps(e, index)[action]) throw new EditError(`<${e.tag}> at ${e.loc}: ${action} is not possible here`)
@@ -681,7 +685,7 @@ export function editElement(source, { loc, tag, action }, index = indexElements(
     next.list.every((n, i) => n.loc === want[i].loc && n.tag === want[i].tag && n.parent === want[i].parent) &&
     sameOutline(outline(index.doc, plan.means), outline(next.doc))
   if (!ok) throw new EditError(`<${e.tag}> at ${e.loc} is held in place by the tags around it`)
-  return { source: plan.source, map: plan.map, at: plan.at, from: plan.from ?? null, to: plan.to ?? null }
+  return { source: plan.source, map: plan.map, at: plan.at, beside: plan.beside ?? null, from: plan.from ?? null, to: plan.to ?? null }
 }
 export const mapLoc = (loc, map) => {
   for (const { from, to, delta } of map) if (loc >= from && (to == null || loc < to)) return loc + delta
@@ -747,6 +751,7 @@ function planMove(source, e, index, action) {
     map,
     at: mapLoc(e.loc, map),
     means: { swap: [x.node, y.node] },
+    beside: [other.loc, mapLoc(other.loc, map)],
     expect: () => mapped(index.list, map),
   }
 }

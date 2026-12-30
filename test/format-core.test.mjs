@@ -17,6 +17,7 @@ import {
   styleDeclarations,
 } from '../html-core/index.mjs'
 import { readRuntime } from '../preview-runtime/bundle.mjs'
+import { wordsOf } from '../web/src/block-edits.js'
 
 const text = (value) => ({ kind: 'text', value })
 const el = (loc, children, more) => ({ kind: 'el', loc, ...(children ? { children } : {}), ...more })
@@ -253,6 +254,8 @@ test('a line break after <pre>, which the parser drops, stays, and is added wher
   assert.equal(edit(tags, [text('<div> xy\n')]), '<pre>\n&lt;div&gt; xy\n</pre>')
   assert.equal(edit('<pre>\nline</pre>', [text('<div> & line')]), '<pre>\n&lt;div> & line</pre>')
   assert.equal(edit('<pre>line</pre>', [text('\u00a0&x line')]), '<pre>&nbsp;&amp;x line</pre>')
+  // an old Mac line break and a new one after it would be one
+  assert.equal(edit('<pre>\rab</pre>', [text('\nab')]), '<pre>\r\rab</pre>')
   // put into the page as innerHTML, that line break would show
   const src = '<pre>\n\nab</pre>'
   assert.equal(instrumentRange(src, 5, src.length - 6), '\nab')
@@ -281,8 +284,20 @@ test('a script does not move from the page into its head', () => {
   assert.throws(() => editElement(bare, { loc: bare.indexOf('<canvas'), action: 'remove' }), EditError)
   const whole = bare.replace('<canvas', '<body><canvas')
   assert.equal(editElement(whole, { loc: whole.indexOf('<canvas'), action: 'remove' }).source, '<!doctype html><meta charset=utf-8><body><script src=a.js></script>')
+  // a comment that ends up before <body> is still a comment
+  const noted = '<!doctype html><h1>T</h1><!-- intro -->\n<p>x</p>'
+  assert.equal(editElement(noted, { loc: 15, action: 'remove' }).source, '<!doctype html><!-- intro -->\n<p>x</p>')
   const row = '<table><tr><td>x</td></tr></table>'
   assert.equal(editElement(row, { loc: 7, action: 'remove' }).source, '<table></table>')
+})
+
+test('the words of an edit that was not written, for the clipboard', () => {
+  const src = '<p>One <b>two</b> three<br>four</p>'
+  const index = indexElements(src)
+  const [b, br] = [src.indexOf('<b>'), src.indexOf('<br>')]
+  assert.equal(wordsOf([text('One '), el(b), strong(text(' and')), text(' three'), el(br), text('four'), { kind: 'new', tag: 'br', children: [] }, text('five')], index), 'One two and three\nfour\nfive')
+  assert.equal(wordsOf([null, 5, { kind: 'el', loc: 'x' }], index), '')
+  assert.equal(wordsOf(undefined, index), '')
 })
 
 test('removing an element takes its lines, and nothing else', () => {

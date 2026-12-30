@@ -68,11 +68,12 @@ export function planElementEdit(text, index, { loc, action }, { root = '' } = {}
       revert: { type: 'structure', remove: done.at, map: [{ from: done.to, to: null, delta: done.from - done.to }], select: loc },
     }
   }
-  const swap = (at, dir) => ({ loc: at, dir })
+  const swap = (at, dir, other) => ({ loc: at, dir, other })
+  const [was, now] = done.beside
   return {
     ...plan,
-    patch: { type: 'structure', map: done.map, swap: swap(done.at, action), select: done.at },
-    revert: { type: 'structure', map: back, swap: swap(loc, action === 'up' ? 'down' : 'up'), select: loc },
+    patch: { type: 'structure', map: done.map, swap: swap(done.at, action, now), select: done.at },
+    revert: { type: 'structure', map: back, swap: swap(loc, action === 'up' ? 'down' : 'up', was), select: loc },
   }
 }
 // The written element beside one in the same parent, by its location before the change.
@@ -87,6 +88,19 @@ function besides(entry, index) {
   for (let i = at + 1; i < all.length; i++) if (all[i].tagName) return locAt(all[i]) == null ? null : { before: locAt(all[i]) }
   const parent = entry.parent != null ? index.byLoc.get(entry.parent) : null
   return parent?.node === entry.node.parentNode ? { into: parent.loc } : null
+}
+
+// The words of an edit that did not go in, for the clipboard. `items` come from the page.
+export function wordsOf(items, index) {
+  const walk = (list) =>
+    (Array.isArray(list) ? list : []).map((x) => {
+      const tag = x?.tag ?? index.byLoc.get(x?.loc)?.tag
+      if (x?.kind === 'text') return String(x.value ?? '')
+      if (tag === 'br') return '\n'
+      if (Array.isArray(x?.children)) return walk(x.children)
+      return index.byLoc.has(x?.loc) ? textOf(index.byLoc.get(x.loc).node) : ''
+    }).join('')
+  return walk(items).trim()
 }
 
 // "Text “Prepared by …”": how an element is called in a message.

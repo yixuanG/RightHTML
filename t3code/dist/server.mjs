@@ -789,8 +789,9 @@ function createFormatUi(rt) {
       if (!e.isComposing) rt.fieldTyped(true, wouldWrite(input, commit))
       else if (first) rt.fieldTyped(true)
     })
-    input.addEventListener('compositionend', (e) => {
-      if (e.isTrusted && panel?.typed.has(name)) rt.fieldTyped(true, wouldWrite(input, commit))
+    // (Chrome does not mark this event as trusted; \`typed\` says the person typed here)
+    input.addEventListener('compositionend', () => {
+      if (panel?.typed.has(name)) rt.fieldTyped(true, wouldWrite(input, commit))
     })
     input.addEventListener('blur', () => commitField(input, commit))
   }
@@ -2348,21 +2349,23 @@ function createFormatUi(rt) {
     savedQuote = null
     const { el, before, loc, typed } = editing
     dropped = null
+    let items = null
     if (el.innerHTML !== before) {
-      if (typed) dropped = { loc, before, html: el.innerHTML, span: marks.getSpan(el) }
+      if (typed) items = itemsOf(el, editing), dropped = { loc, before, html: el.innerHTML, span: marks.getSpan(el) }
       restoreInner(el, before)
     }
     stopEditing()
     armed = !dropped
-    post('edit-cancel', { loc, dropped: !!dropped })
+    post('edit-cancel', { loc, dropped: !!dropped, items })
   }
   // The shell offered it back and the person took it: the edit is open again as it was.
+  // Returns whether there was a place for it.
   function restoreDropped() {
     const d = dropped
     const el = d && withLoc(d.loc)[0]
-    if (!el || editing || el.innerHTML !== d.before) return
+    if (!el || editing || el.innerHTML !== d.before) return false
     select(el)
-    requestEdit(el, true, {
+    return requestEdit(el, true, {
       via: 'resume',
       run: () => {
         editing.history.record('format')
@@ -2596,10 +2599,10 @@ function createFormatUi(rt) {
     }
     if (swap) {
       const el = withLoc(swap.loc)[0]
-      // (what a page script put between them is not in the source)
-      const step = swap.dir === 'up' ? 'previousElementSibling' : 'nextElementSibling'
-      let other = el?.[step]
-      while (other && !other.hasAttribute(LOC)) other = other[step]
+      // its neighbor in the source; a page script may have put things between them, or a
+      // box of its own around that one
+      let other = withLoc(swap.other)[0]
+      while (el && other?.parentElement && !other.parentElement.contains(el)) other = other.parentElement
       if (other) swap.dir === 'up' ? other.before(el) : other.after(el)
     }
     showAt(to)
@@ -3061,7 +3064,7 @@ function createFormatUi(rt) {
         break
       }
       case 'restore-edit':
-        restoreDropped()
+        post('finished', { id: m.id, ok: restoreDropped() })
         break
       case 'finish':
         // the editor is about to save, close or switch: end what is being typed
