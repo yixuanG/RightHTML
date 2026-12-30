@@ -48,8 +48,9 @@ npm run smoke                 # drives the real UI in headless Chrome (optional)
 
 `npm run smoke` starts a throwaway server, opens the editor in headless Chrome,
 and checks the sandbox, selection, an in-place edit written back byte for byte,
-a ⌘L quote, external reloads, locate and source mode. It needs Chrome and is not
-part of CI.
+a ⌘L quote, external reloads, locate and source mode. Then it checks line breaks,
+formats and element properties with real mouse and key events, once in the web editor
+and once in the T3 Code panel. It needs Chrome and is not part of CI.
 
 `node scripts/corpus.mjs <dir|file>...` runs html-core over real HTML files (read
 only): instrumenting must not change the parsed tree, a no-op edit of every

@@ -17,9 +17,11 @@ import {
   textEditable,
 } from '../../html-core/index.mjs'
 
+import { blockInfo, nameOf, planBlockEdit, planElementEdit, rememberHint, uiMessage, wordsOf } from './block-edits.js'
 import { $, h, toast } from './dom.js'
+import { createEditHistory } from './history.js'
 import { app } from './state.js'
-import { setStatus } from './status.js'
+import { setDirty, setSave } from './status.js'
 import { t } from './i18n.js'
 
 // The sandbox: scripts run, but with an opaque origin they cannot read the
@@ -81,7 +83,7 @@ export function createEditor(ctx) {
   const blocked = new Set() // paths shown with their scripts blocked
   const declined = new Set() // paths where the person cancelled the consent prompt (single-click stays silent)
   let noScripts = false // the page in the frame was served with its scripts blocked
-  let consent = null // { loc, frame, path }: the edit waiting for the person's answer
+  let consent = null // { loc, frame, path, run, refuse }: the edit waiting for the person's answer
   const unlocked = () => noScripts || allowed.has(app.path) // the page may write
 
   // A random id per load, in the URL (__rh) and so on the runtime tag: every
@@ -117,10 +119,10 @@ export function createEditor(ctx) {
     if (app.pageAway) return
     app.pageAway = true
     frameReady = false
-    activeEdit = null
-    app.pageDraft = false
+    takeDraft()
+    editEnded()
     cancelConsent()
-    setStatus(t('preview.away'), 'warn')
+    note(t('preview.away'), [t('preview.reload'), () => setMode('edit')])
   }
 
   // The mounted document says 'ready' around its first 'load'. Further loads
@@ -140,6 +142,7 @@ export function createEditor(ctx) {
     app.noScripts = noScripts
     loadId = newLoadId()
     consent = null
+    pageNote = null
     const f = h('iframe', { id: 'page', sandbox: SANDBOX, title: app.name || 'page', referrerpolicy: 'no-referrer' })
     // __rh marks the document the editor loads: only it gets the runtime.
     // __rhrev names the revision expected; the page says which one it got.
@@ -157,62 +160,72 @@ export function createEditor(ctx) {
         leave()
       }, 600)
     })
+    const focused = frame !== null && document.activeElement === frame
     $('#editor').replaceChildren(f)
     frame = f
+    if (focused) f.focus({ preventScroll: true }) // ⌘Z and the like go on working
     showNotice()
   }
 
-  // The banner's word on scripts: the question before a first edit, or that the
-  // page's scripts are blocked (the person chose that) with the way back.
+  // The banner's word on the page: the question before a first edit, that it is out of
+  // step, or that its scripts are blocked (the person chose that) with the way back.
+  let pageNote = null // { text, action: [label, run] }
+  function note(text, action = null) {
+    pageNote = text ? { text, action } : null
+    showNotice()
+  }
   function showNotice() {
     const name = app.name || ''
-    const button = (act, label, onclick, primary = false) =>
-      h('button', { type: 'button', class: primary ? 'primary' : null, 'data-act': act, onclick }, label)
+    const button = (act, label, onclick, kind) => ctx.banner.button(label, onclick, kind, { 'data-act': act })
     if (consent && consent.frame === frame && frame) {
       ctx.banner.notice(
+        t('edit.consent', { name }),
         [
-          h('span', {}, t('edit.consent', { name })),
-          h('div', { class: 'spacer' }),
-          button('cancel', t('edit.cancel'), () => cancelConsent({ fromUser: true })),
-          button('block', t('edit.blockScripts'), blockScripts),
-          button('allow', t('edit.allowFile'), allowScripts, true),
+          button('cancel', t('edit.cancel'), () => cancelConsent({ fromUser: true }), 'ghost'),
+          button('block', t('edit.blockScripts'), blockScripts, 'secondary'),
+          button('allow', t('edit.allowFile'), allowScripts, 'primary'),
         ],
         'warn',
       )
+    } else if (pageNote) {
+      const { text, action } = pageNote
+      ctx.banner.notice(text, action ? [button('note', action[0], action[1], 'primary')] : [], 'warn')
     } else if (frame && noScripts && app.scripted) {
-      ctx.banner.notice([
-        h('span', {}, t('preview.noScripts', { name })),
-        h('div', { class: 'spacer' }),
-        button('run-scripts', t('preview.runScripts'), runScripts),
-      ])
+      ctx.banner.notice(t('preview.noScripts', { name }), [button('run-scripts', t('preview.runScripts'), runScripts, 'secondary')])
     } else ctx.banner.notice(null)
   }
 
   // Only for a request the person just made in the page (it has the focus), so
   // a script firing while they are elsewhere cannot put the question up.
-  function askConsent(loc) {
-    if (document.activeElement !== frame) return
-    consent = { loc, frame, path: app.path }
+  // `run`: what to do once allowed, when it is not a text edit; `refuse`: when not.
+  function askConsent(loc, { run = null, refuse = null } = {}) {
+    if (document.activeElement !== frame) return refuse?.()
+    consent?.refuse?.()
+    consent = { loc, frame, path: app.path, run, refuse }
     showNotice()
   }
   function cancelConsent({ fromUser = false } = {}) {
     if (!consent) return
-    const path = consent.path
+    const { path, refuse } = consent
     consent = null
+    refuse?.()
     if (fromUser && path) declined.add(path)
     showNotice()
     if (fromUser && app.selected) showSelection(app.selected, app.selectedInfo)
   }
   function allowScripts() {
     const c = consent
-    cancelConsent()
-    if (!c || c.frame !== frame || c.path !== app.path) return
-    if (activeEdit !== null || !canReadPreview() || app.mode !== 'edit' || ctx.source.shown() || app.readOnly || app.pendingDisk) return
-    if (!describeLoc(c.loc)?.editable) return
+    consent = null
+    showNotice()
+    if (!c) return
+    const open = c.frame === frame && c.path === app.path && activeEdit === null && canReadPreview()
+    const free = app.mode === 'edit' && !ctx.source.shown() && !app.readOnly && !app.pendingDisk
+    if (!open || !free || (!c.run && !describeLoc(c.loc)?.editable)) return c.refuse?.()
     declined.delete(c.path)
     allowed.add(c.path)
     frame.focus()
-    beginEdit(c.loc)
+    if (c.run) c.run()
+    else beginEdit(c.loc)
   }
   function endUntypedEdit() {
     if (activeEdit !== null && !app.pageDraft) {
@@ -265,16 +278,17 @@ export function createEditor(ctx) {
     app.pageStale = !inStep
     if (inStep) {
       realigns = 0
+      note(null)
       return true
     }
     // a file rewritten over and over (a build loop) must not reload forever
     if (++realigns > 3) {
-      setStatus(t('preview.stale'), 'warn')
+      note(t('preview.stale'), [t('preview.reload'), () => ((realigns = 0), void ctx.files.openFile(app.path, { refresh: true, keepScroll: true }))])
       return false
     }
     if (app.saving || hasLocalEdits()) {
       if (unlocked()) void ctx.files.save({ quiet: true })
-      else if (!app.saving) setStatus(t('preview.saveToShow'), 'warn')
+      else if (!app.saving) note(t('preview.saveToShow'), [t('preview.save'), () => void ctx.files.save()])
     } else void ctx.files.openFile(app.path, { refresh: true, keepScroll: true })
     return false
   }
@@ -285,12 +299,11 @@ export function createEditor(ctx) {
 
   // ---------- visual undo ----------
   // Page scripts share the runtime's realm and can send its edit messages, so no
-  // visual edit goes by unnoticed: each one shows "Edited <h3> · Undo" for a few
-  // seconds. Undo puts back the whole text from before that edit and saves it the
-  // usual, conflict-checked way. The last few edits of the open file are kept.
-  const UNDO_KEEP = 10
-  const UNDO_MS = 8000
-  let undos = [] // { before, after, loc, tag }, latest last
+  // visual edit goes by unnoticed: each one shows "Edited … · Undo" for a few seconds.
+  // Undo and redo put back the whole text from one side of the edit and save it the
+  // usual, conflict-checked way. The last edits of the open file are kept.
+  const TOAST_MS = 8000
+  const history = createEditHistory()
   let undoToast = null
   let undoTimer = 0
 
@@ -299,50 +312,110 @@ export function createEditor(ctx) {
     undoToast?.remove()
     undoToast = null
   }
-  function showUndo() {
+  // A message with something to do about it: [label, what it does] for each action.
+  function offer(text, ...actions) {
     hideUndo()
-    const top = undos.at(-1)
-    if (!top) return
-    undoToast = h(
-      'div',
-      { class: 'toast undo' },
-      h('span', {}, t('undo.edited', { tag: top.tag })),
-      h('span', { class: 'toast-sep', 'aria-hidden': 'true' }, '·'),
-      // keeps the page focused: a blur would commit an edit being typed
-      h('button', { type: 'button', onpointerdown: (e) => e.preventDefault(), onmousedown: (e) => e.preventDefault(), onclick: () => undo() }, t('undo.action')),
-    )
+    undoToast = h('div', { class: 'toast undo' }, h('span', {}, text))
+    for (const [label, run] of actions) {
+      undoToast.append(
+        // keeps the page focused: a blur would commit an edit being typed
+        h('button', { type: 'button', onpointerdown: (e) => e.preventDefault(), onmousedown: (e) => e.preventDefault(), onclick: () => (hideUndo(), run()) }, label),
+      )
+    }
     $('#toasts').append(undoToast)
-    undoTimer = setTimeout(hideUndo, UNDO_MS)
+    undoTimer = setTimeout(hideUndo, TOAST_MS)
+  }
+  // Typed text that did not go in: back into its element as an open edit, or, where that is
+  // not as it was any more, to the clipboard.
+  function putBack(items, index = indexFor().index) {
+    const words = wordsOf(items, index)
+    const run = async () => {
+      frame?.focus()
+      if ((await ask('restore-edit', {}, 700)) || !words) return
+      if (await ctx.quote.copyText(words)) return toast(t('undo.restoreCopied'), 'ok')
+      offer(t('undo.dropped'), putBack(items, index)) // no clipboard: it can be tried again
+      clearTimeout(undoTimer)
+    }
+    return [t('undo.restore'), run]
+  }
+
+  const undoAction = () => [t('undo.action'), () => undo()]
+  function remember(kind, before, after, more = {}) {
+    if (before === after) return
+    history.push({ kind, before, after, ...more })
+    const key = { remove: 'undo.removed', copy: 'undo.copied', up: 'undo.moved', down: 'undo.moved', took: 'undo.took', kept: 'undo.kept' }[kind] ?? 'undo.edited'
+    offer(t(key, { name: more.name ?? '' }), undoAction())
   }
   function clearUndo() {
-    undos = []
+    history.clear()
     hideUndo()
   }
 
-  function undo() {
-    const top = undos.at(-1)
-    if (!top) return hideUndo()
+  function undo(redo = false) {
     if (!endUntypedEdit()) return toast(t('undo.finishEdit'))
-    if (app.text !== top.after) {
+    const edit = history.step(redo, app.text)
+    if (!edit) return hideUndo()
+    if (edit === 'changed') {
       // changed since (source mode, the disk, an agent): this edit's bytes are not there to take back
-      clearUndo()
+      hideUndo()
       return toast(t('undo.changed'), 'err')
     }
-    undos.pop()
-    const after = app.text
-    app.text = top.before
-    const { index } = indexFor(top.before)
-    const e = index.byLoc.get(top.loc)
-    if (e && frame && frameReady && !app.pageAway && !app.pageStale) {
-      // the edit in reverse: later locations move back, the old content returns with its own
-      const delta = top.before.length - after.length
-      const html = instrumentRange(top.before, e.innerStart, e.innerEnd, index, { root: app.previewRoot })
-      send('reloc', { from: e.innerEnd - delta, delta, inner: { loc: top.loc, html } })
+    const from = app.text
+    app.text = redo ? edit.after : edit.before
+    const live = frame && frameReady && !app.pageAway && !app.pageStale
+    const follow = redo ? edit.patch : edit.revert
+    const { index } = indexFor()
+    const e = edit.kind === 'text' ? index.byLoc.get(edit.loc) : null
+    if (follow && live) send(follow.type ?? 'patch', follow)
+    else if (e && live) {
+      // later locations move, and the content of that side comes with its own
+      const delta = app.text.length - from.length
+      const html = instrumentRange(app.text, e.innerStart, e.innerEnd, index, { root: app.previewRoot })
+      send('reloc', { from: e.innerEnd - delta, delta, inner: { loc: edit.loc, html } })
     } else app.pageStale = true // reloaded once the text is saved (saved())
     if (ctx.source.shown()) ctx.source.render()
     ctx.files.scheduleDirtyCheck()
     void ctx.files.save({ quiet: true })
-    showUndo() // the edit before it, if any
+    if (redo) offer(t('undo.redone'), undoAction())
+    else offer(t('undo.undone'), [t('undo.redo'), () => undo(true)])
+  }
+
+  // The disk changed elsewhere in the file and both sides were kept (files.js).
+  function merged(disk, text) {
+    clearUndo()
+    app.pageStale = true
+    if (ctx.source.shown()) ctx.source.render()
+    history.push({ kind: 'merge', before: disk, after: text })
+    offer(t('undo.merged'), [t('undo.view'), () => ctx.banner.showMerge(disk, text)], undoAction())
+  }
+
+  // ---------- ending what is being typed ----------
+  // While text is typed, the page sends its draft along now and then. The page is asked
+  // to end the edit before a save, a switch or a conflict view; if it does not answer,
+  // or is gone, the draft is taken instead.
+  let draft = null // { loc, items }, or { loc, changes } from a field of the properties panel
+  const typing = () => !!app.pageDraft
+  async function finish() {
+    if (!typing()) return void endUntypedEdit()
+    if (canReadPreview()) await ask('finish', {}, 700)
+    takeDraft()
+  }
+  function takeDraft() {
+    const d = draft
+    draft = null
+    if (!d) return
+    if (d.changes ? activeEdit !== null : d.loc !== activeEdit) return
+    activeEdit = null
+    app.pageDraft = false
+    if (d.changes) writeElement(d)
+    else commit(d.loc, d.items)
+    ctx.files.settleDisk()
+  }
+  // The edit is over (written, dropped or refused): what waited for it goes on.
+  function editEnded() {
+    activeEdit = null
+    app.pageDraft = false
+    draft = null
   }
 
   // ---------- edits that did not come from the person ----------
@@ -362,18 +435,17 @@ export function createEditor(ctx) {
   }
 
   async function mount(text, path, file = {}) {
-    activeEdit = null
+    editEnded()
     clearUndo()
     realigns = 0
     app.pageStale = false
-    app.pageDraft = false
     app.text = text
     app.previewUrl = file.preview || null
     app.previewRoot = file.previewRoot || ''
     lastY = 0
     restoreY = null
     if (!app.previewUrl) {
-      $('#editor').replaceChildren(h('div', { class: 'page-error' }, t('preview.unavailable')))
+      $('#editor').replaceChildren(h('div', { class: 'page-error' }, h('p', {}, t('preview.unavailable')), ctx.banner.button(t('preview.openSource'), () => void ctx.source.toggle(true), 'primary')))
       dropPort()
       frame = null
       showNotice()
@@ -385,8 +457,7 @@ export function createEditor(ctx) {
   // The file changed under us (an agent edit, or a conflict resolved): show the
   // new page where the person was reading.
   function replace(text, { keepScroll = true } = {}) {
-    activeEdit = null
-    app.pageDraft = false
+    editEnded()
     app.text = text
     if (!app.previewUrl) return
     restoreY = keepScroll ? lastY : 0
@@ -413,13 +484,20 @@ export function createEditor(ctx) {
     }
     app.mode = mode === 'interact' ? 'interact' : 'edit'
     send('mode', { mode: app.mode })
+    showMode()
+  }
+  // Interact mode has its own line under the title bar: why clicks do not edit, and the
+  // way back. The buttons that act on the page step back in source mode.
+  function showMode() {
+    const interact = app.mode === 'interact'
+    const source = ctx.source?.shown() ?? false
     const b = $('#btn-mode')
-    if (b) {
-      b.classList.toggle('on', app.mode === 'interact')
-      b.setAttribute('aria-pressed', String(app.mode === 'interact'))
-      b.title = app.mode === 'interact' ? t('mode.toEdit') : t('mode.toInteract')
-    }
-    setStatus(app.mode === 'interact' ? t('mode.interacting') : '', app.mode === 'interact' ? 'warn' : '')
+    b.classList.toggle('on', interact)
+    b.setAttribute('aria-pressed', String(interact))
+    b.title = interact ? t('mode.toEdit') : t('mode.toInteract')
+    b.hidden = source
+    $('#modebar').hidden = !interact || source
+    showSelection(app.selected, app.selectedInfo)
   }
 
   // Facts about the element at `loc` for the status bar and quotes.
@@ -430,7 +508,8 @@ export function createEditor(ctx) {
     return { entry: e, lines: lineRange(starts, e), heading: headingBefore(index, e), editable: textEditable(e, index) }
   }
 
-  function commit(loc, items) {
+  // `live`: the page is there and waits for the answer (not so for a draft taken later).
+  function commit(loc, items, { live = false } = {}) {
     if (app.readOnly) return toast(t('file.readOnly'), 'err')
     const before = app.text
     const { index } = indexFor(before)
@@ -443,13 +522,16 @@ export function createEditor(ctx) {
     try {
       after = applyEdit(before, { type: 'content', loc, tag: e.tag, items }, index)
     } catch (err) {
-      toast(err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err), 'err')
-      return refreshPreview()
+      const said = err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err)
+      if (!live) return toast(said, 'err'), refreshPreview()
+      // what was typed can be had back, to change it or to copy it
+      restoreElement(loc)
+      send('edit-unwritten', { loc })
+      offer(said, putBack(items, index))
+      return clearTimeout(undoTimer) // it stays until it is taken, or something else is said
     }
     if (after === before) return
-    undos.push({ before, after, loc, tag: e.tag })
-    if (undos.length > UNDO_KEEP) undos.shift()
-    showUndo()
+    remember('text', before, after, { loc, name: nameOf(t, e.tag, e.node) })
     const delta = after.length - before.length
     app.text = after
     const next = indexFor(after)
@@ -460,13 +542,55 @@ export function createEditor(ctx) {
     ctx.files.scheduleDirtyCheck()
   }
 
+  // An element's own tag, attributes or style changed in the page's properties panel, or
+  // the whole element removed, copied or moved (`m.action`). The same gate as a text
+  // edit: this document's channel, a real click or key, and a page that may write; a
+  // locked page asks first, and the change waits for the answer.
+  function editElement(m) {
+    const reply = (data = {}) => send('block-reply', { id: m.id, ok: false, info: elementInfo(m.loc), ...data })
+    if (m.trusted !== true) return refuseForged(), reply()
+    if (app.readOnly) return toast(t('file.readOnly'), 'err'), reply()
+    if (!canReadPreview() || app.mode !== 'edit' || ctx.source.shown()) return toast(t('preview.stale'), 'err'), reply()
+    if (!unlocked()) return askConsent(m.loc, { run: () => editElement(m), refuse: reply })
+    reply({ ok: writeElement(m) })
+  }
+  // Returns whether it was possible (a change of nothing is).
+  function writeElement(m) {
+    const before = app.text
+    const { index } = indexFor(before)
+    const node = index.byLoc.get(m.loc)?.node
+    let done
+    try {
+      done = (m.action ? planElementEdit : planBlockEdit)(before, index, m, { root: app.previewRoot })
+    } catch (err) {
+      toast(err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err), 'err')
+      return false
+    }
+    if (done) {
+      const { patch, revert } = done
+      app.text = done.after
+      remember(m.action ?? 'block', before, done.after, { loc: m.loc, name: nameOf(t, done.tag, node), patch, revert })
+      send(patch.type ?? 'patch', patch)
+      ctx.files.scheduleDirtyCheck()
+      ctx.files.settleDisk()
+    }
+    return true
+  }
+  const elementInfo = (loc) => blockInfo(indexFor().index, loc, { locked: !unlocked(), readOnly: !!app.readOnly })
+
+  function sendUi() {
+    const css = getComputedStyle(document.documentElement)
+    send('ui', uiMessage(t, (name) => css.getPropertyValue(`--${name}`)))
+  }
+  addEventListener('mir-theme', () => frameReady && sendUi())
+
   // ⌘S pressed in the page. Where its scripts run without Allow they could send
   // this too, so it saves only where the page may write; elsewhere the person
   // saves from outside the page (the shell's own ⌘S, keys.js).
   let hintedAt = 0
   function saveFromPage() {
     if (unlocked()) return void ctx.files.save()
-    if (!hasLocalEdits() && !app.saving) return setStatus(t('status.saved'), 'ok')
+    if (!hasLocalEdits() && !app.saving) return setSave('saved')
     if (Date.now() - hintedAt < 3000) return
     hintedAt = Date.now()
     toast(t('save.outsidePage'))
@@ -522,6 +646,7 @@ export function createEditor(ctx) {
         frameReady = true
         const inStep = checkRevision(m.rev)
         send('mode', { mode: app.mode })
+        sendUi()
         // A queued offset belongs to the source it was computed against.
         if (inStep) {
           for (const { msg, path, text } of queue.splice(0)) {
@@ -537,6 +662,7 @@ export function createEditor(ctx) {
       }
       case 'scroll':
         lastY = m.y || 0
+        ctx.outline.at(m.heading ?? null)
         break
       case 'select': {
         if (!canReadPreview()) break
@@ -554,35 +680,70 @@ export function createEditor(ctx) {
           refuseForged()
           break
         }
-        const fromClick = m.via === 'click'
+        // a click, or text dragged over: no word about what cannot be edited
+        const quiet = m.via !== 'explicit' && m.via !== 'format'
+        const refuse = (reason) => m.via !== 'click' && send('edit-refused', { loc: m.loc, reason })
         if (app.pageStale) {
-          if (!fromClick) toast(t('preview.stale'), 'err')
+          if (!quiet) toast(t('preview.stale'), 'err')
+          refuse('stale')
           break
         }
         const resolved = resolveEditCandidate(m)
         if (resolved.staleTag) break
         const { loc, info } = resolved
         if (app.readOnly) {
-          if (!fromClick) toast(t('file.readOnly'), 'err')
+          if (!quiet) toast(t('file.readOnly'), 'err')
+          refuse('readOnly')
         } else if (!info?.editable) {
-          if (!fromClick) toast(t('edit.notText'))
+          if (!quiet || m.words === true) toast(t('edit.notText'))
+          refuse('notText')
         } else if (!unlocked()) {
-          if (!fromClick || !declined.has(app.path)) askConsent(loc)
+          if (!quiet || (m.via === 'click' && !declined.has(app.path))) askConsent(loc)
+          refuse('locked')
         } else {
           beginEdit(loc)
         }
         break
       }
+      case 'block-info':
+        if (bound) send('block-reply', { id: m.id, ok: true, info: canReadPreview() ? elementInfo(m.loc) : null })
+        break
+      case 'block-edit':
+      case 'element-edit':
+        if (bound) editElement(m)
+        else refuseForged()
+        break
+      case 'hint-seen':
+        rememberHint()
+        break
       case 'edit-denied':
-        toast(t(m.reason === 'ambiguous' ? 'edit.ambiguous' : 'edit.generated'))
+        toast(t(['ambiguous', 'container', 'fixed'].includes(m.reason) ? `edit.${m.reason}` : 'edit.generated'))
         break
       case 'edit-dirty':
-        if (bound && activeEdit !== null && m.loc === activeEdit) app.pageDraft = true
+        if (bound && activeEdit !== null && m.loc === activeEdit) {
+          app.pageDraft = true
+          setDirty(true)
+        }
+        break
+      case 'edit-draft':
+        if (bound && unlocked() && m.trusted === true && activeEdit !== null && m.loc === activeEdit) draft = { loc: m.loc, items: m.items }
+        break
+      case 'field-dirty':
+        // typing in a field of the properties panel, not written yet
+        if (bound && activeEdit === null) {
+          app.pageDraft = m.on === true
+          const d = m.on && m.draft?.trusted === true && unlocked() && !app.readOnly ? m.draft : null
+          draft = d && Number.isInteger(d.loc) && d.changes ? { loc: d.loc, changes: d.changes } : null
+          if (app.pageDraft) setDirty(true)
+          else ctx.files.scheduleDirtyCheck(), ctx.files.settleDisk()
+        }
         break
       case 'edit-cancel':
         if (bound && activeEdit !== null && m.loc === activeEdit) {
-          activeEdit = null
-          app.pageDraft = false
+          editEnded()
+          if (m.dropped) offer(t('undo.dropped'), putBack(m.items))
+          ctx.files.scheduleDirtyCheck()
+          ctx.files.settleDisk()
         }
         break
       case 'edit-commit': {
@@ -597,8 +758,7 @@ export function createEditor(ctx) {
         if (!bound || !unlocked()) {
           refuseForged()
           if (open) {
-            activeEdit = null
-            app.pageDraft = false
+            editEnded()
             if (canReadPreview()) restoreElement(m.loc)
           }
           settle()
@@ -609,8 +769,7 @@ export function createEditor(ctx) {
           settle()
           break
         }
-        activeEdit = null
-        app.pageDraft = false
+        editEnded()
         if (!canReadPreview()) {
           settle()
           break
@@ -622,10 +781,16 @@ export function createEditor(ctx) {
           settle()
           break
         }
-        commit(m.loc, m.items)
+        commit(m.loc, m.items, { live: true })
         settle()
+        ctx.files.scheduleDirtyCheck()
+        ctx.files.settleDisk()
         break
       }
+      case 'finished':
+        waiting.get(m.id)?.(m.ok !== false)
+        waiting.delete(m.id)
+        break
       case 'quote':
         if (m.id && waiting.has(m.id)) {
           waiting.get(m.id)(canReadPreview() ? m.quote : null)
@@ -646,27 +811,24 @@ export function createEditor(ctx) {
       case 'key':
         // a shortcut the runtime forwards on this document's channel, while the
         // page has the focus: a script cannot send one while the person is elsewhere
-        if (!bound || !frameReady || !pressedInPage()) break
+        if (!bound || m.trusted !== true || !frameReady || !pressedInPage()) break
         if (m.key === 's') saveFromPage()
         else if (m.key === 'p') ctx.picker.open()
         else if (m.key === 'e' && !app.pageAway) setMode(app.mode === 'edit' ? 'interact' : 'edit')
+        else if (m.key === 'z' && unlocked() && !ctx.source.shown()) undo(m.shift)
         break
     }
   }
   addEventListener('message', onMessage)
 
+  // What is selected and where: "p.note · line 47".
   function showSelection(el, info) {
     const s = $('#selinfo')
-    if (!s) return
-    if (!el) {
-      s.hidden = true
-      return
-    }
-    s.hidden = false
-    const hint = info?.editable
-      ? ` · ${t(!unlocked() && declined.has(app.path) ? 'sel.editHintLocked' : 'sel.editHint')}`
-      : ''
-    s.textContent = info ? `${el.label} · ${t('sel.lines', { lines: info.lines })}${hint}` : `${el.label} · ${t('sel.generated')}`
+    if (!s || ctx.source.shown()) return
+    s.hidden = !el || app.mode !== 'edit'
+    if (!el) return
+    const locked = info?.editable && !unlocked() && declined.has(app.path) ? ` · ${t('sel.editHintLocked')}` : ''
+    s.textContent = `${el.label} · ${info ? t('sel.lines', { lines: info.lines }) + locked : t('sel.generated')}`
   }
 
   function flashSynced() {
@@ -679,6 +841,7 @@ export function createEditor(ctx) {
   const locateIn = (target) => frameReady && !canReadPreview() ? Promise.resolve(null) : ask('locate', target, 2500)
   const selectLoc = (loc, scroll = true) => send('select-loc', { loc, scroll })
   const clear = () => send('clear')
+  const whereNow = () => canReadPreview() && send('where')
 
   return {
     mount,
@@ -687,6 +850,14 @@ export function createEditor(ctx) {
     saved,
     output,
     hasLocalEdits,
+    typing,
+    finish,
+    remember,
+    merged,
+    undo,
+    note,
+    showMode,
+    whereNow,
     setMode,
     cancelConsent,
     describeLoc,

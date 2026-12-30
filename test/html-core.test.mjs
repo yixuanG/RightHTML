@@ -102,7 +102,7 @@ test('new links drop javascript: hrefs', () => {
     { kind: 'new', tag: 'a', href: 'javascript:alert(1)', children: [{ kind: 'text', value: 'x' }] },
     { kind: 'new', tag: 'a', href: 'https://e.x/?a="1"', children: [{ kind: 'text', value: 'y' }] },
   ] }, ix)
-  assert.equal(out, '<p><a>x</a><a href="https://e.x/?a=&quot;1&quot;">y</a></p>')
+  assert.equal(out, '<p>x<a href="https://e.x/?a=&quot;1&quot;">y</a></p>')
 })
 
 test('attribute edits replace, insert and remove inside the start tag only', () => {

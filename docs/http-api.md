@@ -26,7 +26,10 @@ Errors are JSON: `{ "error": "message" }`, with `409` responses also carrying
 | GET | `/api/asset` | `?base=&src=` | image bytes (CSP-sandboxed) |
 
 A `PUT` whose `content` already matches the disk returns
-`{ hash, unchanged: true }`. `force: true` skips the conflict check.
+`{ hash, unchanged: true }`. `baseHash` is the version the caller means to replace:
+anything else on disk is a `409`. `baseHash: "missing"` writes a file that is gone,
+and is a `409` if it is back. `force: true` skips the conflict check (the editor does
+not use it).
 
 Files are read up to 8 MiB. A file that is not valid UTF-8 comes back with
 `readOnly: "encoding"` and a lossy `content`; a `PUT` to it answers `415`

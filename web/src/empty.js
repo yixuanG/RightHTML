@@ -1,4 +1,4 @@
-// No file open yet: a card with the open button and the most recent files.
+// No file open: what this is, how to open or create a file, and the most recent ones.
 import { $, h, MOD } from './dom.js'
 import { auth } from './api.js'
 import { iconFiles } from './icons.js'
@@ -15,23 +15,27 @@ export function createEmpty(ctx) {
         'div',
         { class: 'empty-card' },
         h('h1', { class: 'empty-title' }, t('empty.title')),
-        h('button', { class: 'primary empty-open', onclick: () => ctx.picker.open() }, iconFiles(), t('file.open'), h('kbd', {}, `${MOD}P`)),
+        h('p', { class: 'empty-about' }, t('empty.about', { key: MOD === '⌘' ? '⌘L' : 'Ctrl+L' })),
+        h(
+          'div',
+          { class: 'empty-acts' },
+          h('button', { class: 'primary empty-open', onclick: () => ctx.picker.open() }, iconFiles(), t('file.open'), h('kbd', {}, MOD === '⌘' ? '⌘P' : 'Ctrl+P')),
+          h('button', { class: 'secondary empty-open', onclick: () => ctx.picker.open({ fresh: true }) }, t('empty.new')),
+        ),
         itemsList,
       ),
     )
     ctx.events.connect()
-    const { root, items } = await ctx.picker.loadFileList().catch(() => ({ root: '', items: [] }))
-    if (empty.hidden || !itemsList.isConnected) return
-    const recent = items.filter((item) => item.recent)
-    const candidates = recent.length ? recent : items
-    if (candidates.length) {
-      itemsList.replaceChildren(
-        h('h2', { title: root }, recent.length ? t('empty.recent') : t('empty.project')),
-        ...candidates.slice(0, 8).map((it) => ctx.picker.fileRow(it, () => ctx.tabs.switchTo(it.path))),
-      )
-    } else if (!auth.lost) {
-      itemsList.textContent = t('empty.hint')
+    async function load() {
+      const files = await ctx.picker.loadFileList().catch((e) => ({ error: e }))
+      if (empty.hidden || !itemsList.isConnected || auth.lost) return
+      if (files.error) return itemsList.replaceChildren(h('p', { role: 'alert' }, t('picker.readError', { msg: files.error.message })), h('button', { class: 'secondary', onclick: load }, t('picker.retry')))
+      const recent = files.items.filter((item) => item.recent)
+      const candidates = recent.length ? recent : files.items
+      if (!candidates.length) return itemsList.replaceChildren(h('p', {}, t('empty.hint'), ' ', t('picker.typeToCreate')))
+      itemsList.replaceChildren(h('h2', { title: files.root }, recent.length ? t('empty.recent') : t('empty.project')), ...candidates.slice(0, 8).map((it) => ctx.picker.fileRow(it, () => ctx.tabs.switchTo(it.path))))
     }
+    await load()
   }
 
   function hide() {

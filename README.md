@@ -27,11 +27,14 @@ An agent writes you a 900-line HTML report. One heading is too long, a number is
 
 - **Live page, real rendering**: a browser renders your HTML, CSS and scripts in a sandboxed preview. See [preview limits](SECURITY.md#the-page-being-edited-runs-its-own-scripts).
 - **Click to select & edit in place**: hover outlines elements; a single click selects an element and immediately places the caret inside text-editable elements (double-click or `Enter` also edits buttons/labels or re-opens consent on scripted pages). Press `Enter` or click outside to save — only that element's bytes change on disk, keeping entities like `&amp;`, untouched children and formatting intact.
+- **Format text**: drag over words for Bold, Italic, Underline, Strikethrough, Inline code and Link (`⌘B` `⌘I` `⌘U` `⌘⇧X` `⌘K`). The file gets clean `<strong>`, `<em>`, `<a>`; the tags and classes already there are not rewritten.
+- **Change an element**: click the label on the selected element (`Text p.lead ▾`) to turn a paragraph into a heading or a quote, align it, set its color, background and font size, or edit its link, image and `class`. A path at the top reaches the elements around it. The same panel duplicates, moves and deletes the whole element (`⌘D`, `⌥↑` `⌥↓`, `⌫`).
 - **Quote to chat (`⌘L`)**: the agent receives the element's source markup and line range (and a CSS selector when a script drew the element). Select text instead to quote just those words.
 - **Jump back**: after an edit the agent calls `html_locate` with lines, a selector or visible text; the editor scrolls there and flashes it.
 - **Source mode**: the same file in CodeMirror, editable. Switching keeps your place in both directions.
 - **Interact mode (`⌘E`)**: use page controls, flip slides and follow local links. Switch back to return to the file you opened.
-- **No silent overwrites**: every save is hash-checked; an external change while you edit opens a conflict bar with a diff.
+- **You and the agent at the same time**: when the file changes on disk in one place while you edit another, both are kept. When you both changed the same place, you see the two versions side by side and choose; nothing is overwritten before that, and the choice can be undone.
+- **Nothing typed gets lost**: undo and redo reach back 50 edits. `Esc` drops an edit but offers to bring it back. An edit still open when the T3 Code panel closes is saved, and text that could not be saved is there again when you open the file.
 - **Sandboxed preview**: page scripts run on a separate, cookie-less origin. They can load assets from the workspace and opened folders. Only open pages you trust to run locally.
 - Outline of the page's headings, tabs, `⌘P` quick open, light/dark, English and Chinese UI.
 
@@ -141,13 +144,18 @@ echo "http://127.0.0.1:4527/?t=$(cat ~/.righthtml/token-4527)"
 | Hover | Outline the element | Page's own hover |
 | Click | Select the element; text-editable elements open immediately with the caret where you clicked (links don't navigate) | Page's own click |
 | Double-click / `Enter` on selection | Edit interactive text controls (`<button>`, `<summary>`, `<label>`) or re-prompt consent on scripted pages | — |
-| `Enter` / `Shift+Enter` / `Esc` while editing | Save / new line / cancel | — |
+| `Enter` / `Shift+Enter` / `Esc` while editing | Save / line break (`<br>`) / drop the edit (**Restore** brings it back) | — |
+| Drag over text | Select it for formatting or quoting; the format bar appears | Select text |
+| `⌘B` `⌘I` `⌘U` `⌘⇧X` `⌘K` | Bold, italic, underline, strikethrough, link; with only a caret, for what is typed next | — |
+| Click the element's label · `⌥F10` | Open its properties · move the keyboard to the bar or the label | — |
+| `⌘Z` / `⇧⌘Z` (`Ctrl+Y`) | Undo / redo, inside an edit and for finished edits | — |
+| `⌫` · `⌘D` · `⌥↑` `⌥↓` on a selected element | Delete · duplicate (without its `id`s) · move it past its neighbor. To delete a container of several blocks, use its properties | — |
 | `⌘L` | Quote the selected element or text | Quote selected text |
 | `⌘S` · `⌘P` | Save now · quick open or create | same |
 
 Elements with nested blocks (a `<div>` of paragraphs, a table, an SVG) can't be edited as text — select a child, quote them with `⌘L`, or use source mode. Content drawn by the page's scripts has no source of its own: it can be quoted, not edited.
 
-Page scripts and visual edits: a page that runs no scripts of its own is shown with them blocked and edited right away. A page with scripts runs them, and its first click on a text element (or double-click / `Enter`) asks: **Allow for this file** (until the editor reloads), **Block scripts & edit** (reload without its scripts; **Run scripts** switches back), or **Cancel** (after Cancel, single clicks select quietly until you double-click or press `Enter`). Selecting, quoting, interact mode and source mode work either way. Until you allow it, `⌘S` inside such a page does not save (its scripts could press it too): click outside the page and press `⌘S`.
+Page scripts and visual edits: a page that runs no scripts of its own is shown with them blocked and edited right away. A page with scripts runs them, and its first click on a text element (or double-click / `Enter`) asks: **Allow editing** (this file only, until the editor reloads), **Edit without scripts** (reload with them blocked; **Run scripts** switches back), or **Not now** (after that, single clicks select quietly until you double-click or press `Enter`). Selecting, quoting, interact mode and source mode work either way. Until you allow it, `⌘S` inside such a page does not save (its scripts could press it too): click outside the page and press `⌘S`.
 
 ## Configuration
 
@@ -165,8 +173,8 @@ Runtime files live in `~/.righthtml/`.
 
 - **`html-core/`**: parses the file with [parse5](https://github.com/inikulin/parse5) keeping source offsets. The preview copy gets a `data-rh-loc` attribute per element, so a click names the exact bytes to change; edits are spliced into the original text, never re-serialized.
 - **`server/`**: the bridge on `127.0.0.1:4527` (hash-checked reads and writes, file watching, quote queue, SSE) plus a second, read-only **preview origin** that serves the instrumented page and its assets.
-- **`preview-runtime/`**: injected into the page: outlines, selection, in-place editing, locate flashes. Talks to the editor by `postMessage` only.
-- **`web/`**: the editor shell (tabs, quote popover, CodeMirror source mode, conflict handling).
+- **`preview-runtime/`**: injected into the page: outlines, selection, in-place editing, formatting and properties, locate flashes. Talks to the editor by `postMessage` only.
+- **`web/`**: the editor shell (tabs, quote popover, CodeMirror source mode, merging and conflicts).
 - **`mod/`**, **`adapters/mcp/`**, and **`t3code/`**: the Claude Code mod, the MCP server for other harnesses, and the native T3 Code Extensions plugin ([t3code/README.md](t3code/README.md)).
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md), [SECURITY.md](SECURITY.md), [docs/http-api.md](docs/http-api.md).

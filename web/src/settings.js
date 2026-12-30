@@ -1,12 +1,12 @@
-// The settings menu behind the gear button: light/dark, color scheme, text
-// size, page width and interface language. Everything but language repaints at
-// once and leaves the menu open, so choices can be compared (code blocks and
-// Mermaid diagrams redraw on the 'mir-theme' event). A language change reloads
-// the page, after saving.
+// The settings menu behind the gear button: light/dark, color scheme, the source view's
+// font size, interface language, and the keyboard shortcuts. Everything but language
+// repaints at once and leaves the menu open, so choices can be compared. A language
+// change reloads the page, after saving.
 import { $, h, toast } from './dom.js'
 import { iconSettings } from './icons.js'
 import { t } from './i18n.js'
 import { applyReadingPrefs, applyTheme, prefs, savePrefs } from './prefs.js'
+import { shortcuts } from './shortcuts.js'
 import { app } from './state.js'
 
 export function createSettings(ctx) {
@@ -15,8 +15,9 @@ export function createSettings(ctx) {
 
   async function reloadSaved() {
     if (app.pendingDisk) return toast(t('toast.resolveFirst'), 'err')
-    if (app.dirty) await ctx.files.save({ quiet: true })
-    if (app.dirty || app.pendingDisk) return toast(t('toast.resolveFirst'), 'err')
+    await ctx.editor.finish()
+    if (ctx.editor.hasLocalEdits()) await ctx.files.save({ quiet: true })
+    if (ctx.editor.hasLocalEdits() || app.pendingDisk) return toast(t('toast.resolveFirst'), 'err')
     location.reload()
   }
 
@@ -32,7 +33,6 @@ export function createSettings(ctx) {
     applyTheme()
   }
 
-  // Size and width reflow the page; keep the top visible block where it was.
   function setReading(key, value) {
     if (prefs[key] === value) return
     savePrefs({ [key]: value })
@@ -54,7 +54,7 @@ export function createSettings(ctx) {
       h('span', { class: 'set-label', id: `set-${label}` }, t(`settings.${label}`)),
       h(
         'div',
-        { class: 'seg', role: 'radiogroup', 'aria-labelledby': `set-${label}` },
+        { class: 'seg', role: 'radiogroup', 'aria-labelledby': `set-${label}`, onkeydown: arrows },
         options.map(([v, text]) =>
           h(
             'button',
@@ -62,6 +62,7 @@ export function createSettings(ctx) {
               class: v === value ? 'on' : '',
               role: 'radio',
               'aria-checked': String(v === value),
+              tabindex: v === value ? '0' : '-1',
               onclick: (e) => {
                 if (closes) close()
                 else mark(e.currentTarget)
@@ -79,7 +80,18 @@ export function createSettings(ctx) {
     for (const b of button.parentElement.children) {
       b.classList.toggle('on', b === button)
       b.setAttribute('aria-checked', String(b === button))
+      b.tabIndex = b === button ? 0 : -1
     }
+  }
+  // Radio buttons: one stop for Tab, the arrows move to the next choice.
+  function arrows(e) {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const all = [...e.currentTarget.children]
+    const next = all[(all.indexOf(document.activeElement) + step + all.length) % all.length]
+    for (const b of all) b.tabIndex = b === next ? 0 : -1
+    next.focus()
   }
 
   function open() {
@@ -104,17 +116,18 @@ export function createSettings(ctx) {
         ['medium', t('settings.medium')],
         ['large', t('settings.large')],
       ], (size) => setReading('size', size)),
-      segment('width', prefs.width, [
-        ['standard', t('settings.standard')],
-        ['wide', t('settings.wide')],
-        ['full', t('settings.full')],
-      ], (width) => setReading('width', width)),
       // Language names are shown in their own language, so either can be found.
       segment('language', prefs.lang, [
         ['system', t('settings.system')],
         ['zh', '中文'],
         ['en', 'English'],
       ], setLang, true),
+      h(
+        'details',
+        { class: 'set-keys' },
+        h('summary', {}, t('settings.shortcuts')),
+        h('dl', {}, shortcuts(t).flatMap(({ keys, text }) => [h('dt', {}, text), h('dd', {}, keys)])),
+      ),
     )
     document.body.append(pop)
     const r = button.getBoundingClientRect()

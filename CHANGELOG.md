@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.0.0 — 2026-12-30
+
+Editing a page now covers what people do to one: change words, format them, restyle, duplicate, move and delete elements, undo and redo, next to an agent that works on the same file. The design was settled in two rounds of independent reviews.
+
+**Editing**
+
+- **Text formatting.** Drag over text (no click first) and a bar offers Bold, Italic, Underline, Strikethrough, Inline code and Link, next to AI edit; `⌘B` `⌘I` `⌘U` `⌘⇧X` `⌘K` do the same, and with only a caret they apply to what is typed next. The author's own tags, classes and entity spellings stay byte for byte: a format wraps them, and only what must be split is split.
+- **Element properties.** The label on the selected element (`Text p.lead ▾`) is a button now. Its panel turns a text block into a paragraph, heading 1–4 or quote, switches a list between bulleted and numbered, sets alignment, text color, background and font size, edits a link's address or an image's source, alt text and size, and edits `class`, `id` and `title`. The path at the top reaches the link inside a paragraph or the section around it. Styles go into the element's `style` attribute, one declaration at a time, and the panel says when the page's CSS overrides one.
+- **Duplicate, move, delete.** For any element, from the same panel or by key: `⌘D`, `⌥↑` `⌥↓`, `⌫`. A copy leaves the `id`s behind. Backspace never deletes an element right after typing, nor a container of several blocks.
+- **Undo and redo** for finished edits (`⌘Z`, `⇧⌘Z` or `Ctrl+Y`), 50 steps, from the page and from the editor around it. Each message says what changed ("Deleted Text “Numbers are…”").
+- `Esc` drops an edit and offers to restore it.
+- Fixed `Shift+Enter`: the line break was written as a line feed, which the page collapses to a space once the edit is over. It is a `<br>` now. `⌥Enter` does the same, as in RightMD. Pasted lines keep their breaks too.
+- Fixed opening a paragraph whose source is indented: it no longer grows while it is edited.
+- Fixed entity spellings (`&mdash;`, `&hellip;`) being lost after a line break added in the middle of a text.
+- `<pre>` blocks that start on a new line can be edited, and keep that line break and every spelling in them.
+- A click on words that cannot be edited in place says why, instead of nothing.
+- After each edit the new source is parsed and compared with what was meant: a change the browser would read differently (a link inside a link, a row the parser moves out of its table) is refused, not written, and **Restore** brings back what was typed (or copies it, where its place has changed).
+- A file marked read-only is no longer written over; the editor says it could not save.
+
+**Working next to an agent**
+
+- **Both sides are kept** when the file changes on disk in one place while you edit another. An edit being typed is left alone until it is finished. The merge can be looked at and undone.
+- **Conflicts** show the two versions side by side, with what each choice drops. Writing over the disk checks the version you saw: if the file changed again, the comparison is refreshed instead. Your choice can be undone, and your version copied.
+- **Nothing typed gets lost.** An edit still open when the T3 Code panel closes or moves is saved, down to the last key, and so is a half-typed property; what could not be saved is there when the file is opened again. The web editor asks before its tab closes with unsaved text.
+
+**Interface**
+
+- **Narrow panels.** The T3 Code panel is laid out by its own width, from 360 px: the file name stays readable, the outline is a drawer, buttons wrap as a group.
+- The save state (Unsaved, Saving, Saved) stands beside the file name; a save that failed says why and offers Retry.
+- **AI edit**: choose the chat from a menu instead of cycling through them; the keys are on the buttons; `⌘Enter` works from anywhere in the box.
+- Interact mode has its own bar with the way back, and hides the selection. Source view shows the cursor's line and column, and the outline jumps inside it. The outline marks the heading you are reading.
+- The file picker groups recent and project files, marks the open one, and offers to create `about.html` for `about`. The start page explains what to do.
+- Settings list every shortcut. "Page width", which did nothing, is gone; "Text size" is called what it is, the source view's font size.
+- Dialogs in the T3 Code panel keep the keyboard focus inside and give it back. Plainer words throughout, in both languages.
+
 ## 0.2.1 — 2026-12-09
 
 - Clicking a RightHTML citation chip (plain click or `⌥`-click) in the main chat or a side chat now jumps to and flashes the quoted element or text span with a 3-pulse blinking locate highlight.

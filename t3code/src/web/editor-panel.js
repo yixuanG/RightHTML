@@ -3,7 +3,7 @@
 // extension's on-demand ephemeral loopback listener), CodeMirror 6 (mounted inside
 // a ShadowRoot so zero <style> tags leak into T3's <head>), and native T3 composer chips.
 import { EditorView, basicSetup } from 'codemirror'
-import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
+import { Annotation, Compartment, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
 import { Decoration } from '@codemirror/view'
 import { html as htmlLang } from '@codemirror/lang-html'
 import { oneDark } from '@codemirror/theme-one-dark'
@@ -23,7 +23,13 @@ import {
   textEditable,
   textOf,
 } from '../../../html-core/index.mjs'
-import { lineDiff } from '../../../web/src/diff.js'
+import { blockInfo, nameOf, planBlockEdit, planElementEdit, rememberHint, uiMessage, wordsOf } from '../../../web/src/block-edits.js'
+import { diffView, lineChanges, lineDiff } from '../../../web/src/diff.js'
+import { fuzzy, pickRows } from '../../../web/src/filelist.js'
+import { fileName } from '../../../web/src/filename.js'
+import { headingAt, headings } from '../../../web/src/headings.js'
+import { createEditHistory } from '../../../web/src/history.js'
+import { mergeEdits } from '../../../web/src/merge.js'
 import {
   iconClose,
   iconCode,
@@ -68,13 +74,13 @@ function el(tag, attrs = {}, ...kids) {
   return node
 }
 
-function iconPreview() {
+// T3 Code's own view of the file: a window with its side panel.
+function iconPanel() {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   s.setAttribute('viewBox', '0 0 24 24')
   s.setAttribute('width', '15')
   s.setAttribute('height', '15')
-  s.innerHTML =
-    '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.8"/>'
+  s.innerHTML = '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M14 5v14"/></g>'
   return s
 }
 
@@ -108,21 +114,10 @@ export function computeChangedLineRange(oldText, newText) {
   return clampedFirst === clampedLast ? String(clampedFirst) : `${clampedFirst}-${clampedLast}`
 }
 
-export function fuzzyScore(q, s) {
-  q = q.toLowerCase()
-  s = s.toLowerCase()
-  let i = 0
-  let score = 0
-  let last = -1
-  for (const c of q) {
-    const j = s.indexOf(c, i)
-    if (j < 0) return -1
-    score += j === last + 1 ? 3 : 1
-    last = j
-    i = j + 1
-  }
-  return score - s.length * 0.01
-}
+export const fuzzyScore = fuzzy
+
+// A change of the source view's text that comes from the panel, not from typing there.
+const fromOutside = Annotation.define()
 
 function sourceOffset(doc, offset, starts) {
   const line = doc.lineAt(offset)
@@ -188,7 +183,7 @@ export function createEditorPanel({
     loading: false,
     inflight: null,
     saveAgain: false,
-    forceAfter: false,
+    overwriteAfter: null,
     opening: null,
     recent: [],
     outlineOpen: false,
@@ -222,11 +217,18 @@ export function createEditorPanel({
   const allowed = new Set()
   const blocked = new Set()
   const declined = new Set()
-  let undos = []
+  const history = createEditHistory()
   let undoToast = null
   let undoTimer = 0
   let refusedAt = 0
   let hintedAt = 0
+
+  let draft = null // { loc, items }, or { loc, changes } from a field of the properties panel: what is typed in the page so far
+  let pageNote = null // { text, action: [label, run] }: why the page cannot be edited now
+  // Text that could not be saved when its file was left (a conflict, a full disk), by
+  // path. It is there again when the file is opened.
+  const kept = new Map() // path -> { root, text, savedText, baseHash }
+  let review = null // the open conflict view
 
   let quoteUi = null
   let modalClose = null
@@ -239,7 +241,7 @@ export function createEditorPanel({
   const cmTheme = new Compartment()
   const cmReadOnly = new Compartment()
 
-  let noticeBanner = null // { kids, kind }
+  let noticeBanner = null // { text, actions, kind }
   let messageBanner = false
 
   // ---- DOM Shell (completely scoped inside overlayRoot) ----
@@ -250,9 +252,9 @@ export function createEditorPanel({
   })
 
   const fnameEl = el('span', { class: 'rht-fname' }, t('file.open'))
-  const dirtyDot = el('span', { class: 'rht-dirty', title: t('unsaved'), hidden: true })
+  const saveText = el('span', { class: 'rht-save-text' })
+  const saveEl = el('span', { class: 'rht-save', role: 'status', 'data-state': '' }, el('i', { 'aria-hidden': 'true' }), saveText)
   const selInfoEl = el('span', { class: 'rht-selinfo', hidden: true })
-  const statusEl = el('span', { class: 'rht-status', role: 'status' })
 
   const btnFiles = el(
     'button',
@@ -264,7 +266,6 @@ export function createEditorPanel({
     },
     iconFiles(),
     fnameEl,
-    dirtyDot,
   )
   const btnQuote = el(
     'button',
@@ -286,6 +287,7 @@ export function createEditorPanel({
       type: 'button',
       class: 'rht-btn ghost icon rht-btn-mode',
       title: t('mode.toInteract'),
+      'aria-label': t('mode.interacting'),
       'aria-pressed': 'false',
       onpointerdown: (e) => e.preventDefault(),
       onmousedown: (e) => e.preventDefault(),
@@ -299,6 +301,7 @@ export function createEditorPanel({
       type: 'button',
       class: 'rht-btn ghost icon',
       title: t('outline'),
+      'aria-label': t('outline'),
       'aria-pressed': 'false',
       onclick: () => toggleOutline(),
     },
@@ -310,6 +313,7 @@ export function createEditorPanel({
       type: 'button',
       class: 'rht-btn ghost icon',
       title: t('source.view'),
+      'aria-label': t('source.view'),
       'aria-pressed': 'false',
       onclick: () => void toggleSource(),
     },
@@ -320,10 +324,11 @@ export function createEditorPanel({
     {
       type: 'button',
       class: 'rht-btn ghost rht-btn-preview',
-      title: t('t3.previewMode'),
+      title: t('t3.previewModeHint'),
+      'aria-label': t('t3.previewModeHint'),
       onclick: () => void handleSwitchToT3Preview(),
     },
-    iconPreview(),
+    iconPanel(),
     el('span', {}, t('t3.previewMode')),
   )
   const btnSettings = el(
@@ -342,9 +347,9 @@ export function createEditorPanel({
     'header',
     { class: 'rht-bar' },
     btnFiles,
+    saveEl,
     el('div', { class: 'rht-spacer' }),
     selInfoEl,
-    statusEl,
     btnQuote,
     btnMode,
     btnOutline,
@@ -352,14 +357,23 @@ export function createEditorPanel({
     btnPreview,
     btnSettings,
   )
+  const modeText = el('span', {}, t('mode.interacting'))
+  const modeBack = el('span', {}, t('mode.back'))
+  const modeBar = el(
+    'div',
+    { class: 'rht-modebar', hidden: true },
+    modeText,
+    el('button', { type: 'button', class: 'rht-btn ghost', onclick: () => setMode('edit') }, modeBack, el('kbd', {}, `${MOD}E`)),
+  )
   const bannerEl = el('div', { class: 'rht-banner', hidden: true })
+  const shadeEl = el('div', { class: 'rht-shade', hidden: true, onclick: () => dismissOutline() })
   const outlineEl = el('nav', { class: 'rht-outline', 'aria-label': t('outline.aria'), hidden: true })
   const editorHost = el('div', { class: 'rht-editor' })
   const sourceHost = el('div', { class: 'rht-source', hidden: true })
   const stageEl = el('main', { class: 'rht-stage' }, editorHost, sourceHost)
-  const bodyEl = el('div', { class: 'rht-body' }, outlineEl, stageEl)
+  const bodyEl = el('div', { class: 'rht-body' }, outlineEl, shadeEl, stageEl)
   const toastHost = el('div', { class: 'rht-toasts', role: 'status' })
-  const shellEl = el('div', { class: 'rht-shell' }, headerBar, bannerEl, bodyEl, toastHost)
+  const shellEl = el('div', { class: 'rht-shell' }, headerBar, modeBar, bannerEl, bodyEl, toastHost)
   overlayRoot.append(shellEl)
 
   // ---- Theme & Preferences ----
@@ -388,15 +402,17 @@ export function createEditorPanel({
 
   function refreshLabels() {
     btnFiles.title = state.rel ? `${state.rel} · ${t('file.open')} (${MOD}P)` : `${t('file.open')} (${MOD}P)`
-    dirtyDot.title = t('unsaved')
+    setSave(saveEl.dataset.state)
+    modeText.textContent = t('mode.interacting')
+    modeBack.textContent = t('mode.back')
     btnQuote.title = `${t('ai.edit')} (${MOD}L)`
     btnQuote.setAttribute('aria-label', t('ai.edit'))
     const qSpan = btnQuote.querySelector('span')
     if (qSpan) qSpan.textContent = t('ai.edit')
     btnMode.title = state.mode === 'interact' ? t('mode.toEdit') : t('mode.toInteract')
     btnOutline.title = t('outline')
-    btnSource.title = t('source.view')
-    btnPreview.title = t('t3.previewMode')
+    btnSource.title = state.sourceOpen ? t('source.back') : t('source.view')
+    btnPreview.title = t('t3.previewModeHint')
     const pSpan = btnPreview.querySelector('span')
     if (pSpan) pSpan.textContent = t('t3.previewMode')
     btnSettings.title = t('settings')
@@ -404,6 +420,7 @@ export function createEditorPanel({
     if (state.selected) showSelection(state.selected, state.selectedInfo)
     if (state.outlineOpen) renderOutline()
     showNotice()
+    if (frameReady) sendUi()
   }
 
   if (typeof MutationObserver !== 'undefined') {
@@ -413,36 +430,51 @@ export function createEditorPanel({
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
   }
 
-  // ---- Status, Banner, Toast ----
-  function setStatus(text, kind = '') {
-    statusEl.textContent = text
-    statusEl.className = kind ? `rht-status ${kind}` : 'rht-status'
+  // ---- Save state, Banner, Toast ----
+  // '' | 'unsaved' | 'saving' | 'saved' (goes by itself) | 'failed' (the bar below says why)
+  let saveTimer = 0
+  function setSave(kind) {
+    clearTimeout(saveTimer)
+    const key = { unsaved: 'unsaved', saving: 'status.saving', saved: 'status.saved' }[kind]
+    saveEl.dataset.state = kind
+    saveText.textContent = key ? t(key) : ''
+    saveEl.title = kind === 'failed' ? t('unsaved') : saveText.textContent
+    if (kind === 'saved') saveTimer = setTimeout(() => setSave(''), 1500)
   }
 
   function setDirty(on) {
     state.dirty = !!on
-    dirtyDot.hidden = !on
+    const now = saveEl.dataset.state
+    if (on ? now !== 'failed' && now !== 'saving' : now === 'unsaved' || now === 'failed') setSave(on ? 'unsaved' : '')
   }
 
-  function renderBanner(kids, kind = '') {
+  const button = (label, onclick, kind = 'secondary', attrs = {}) => el('button', { type: 'button', class: `rht-btn ${kind}`, onclick, ...attrs }, label)
+
+  // `actions`: buttons, kept together when the bar wraps
+  function renderBanner({ text, actions = [], kind = '' }) {
+    passFocus(bannerEl)
     bannerEl.className = kind ? `rht-banner ${kind}` : 'rht-banner'
-    bannerEl.replaceChildren(...kids)
+    bannerEl.replaceChildren(el('span', {}, text), el('div', { class: 'rht-banner-acts' }, actions))
     bannerEl.hidden = false
   }
 
-  function showBanner(kids, kind = '') {
+  function showBanner(text, actions = [], kind = '') {
     messageBanner = true
-    renderBanner(kids, kind)
+    renderBanner({ text, actions, kind })
   }
 
   function hideBanner() {
     messageBanner = false
-    if (noticeBanner) renderBanner(noticeBanner.kids, noticeBanner.kind)
-    else bannerEl.hidden = true
+    review?.close()
+    if (noticeBanner) renderBanner(noticeBanner)
+    else {
+      passFocus(bannerEl)
+      bannerEl.hidden = true
+    }
   }
 
-  function setNoticeBanner(kids, kind = '') {
-    noticeBanner = kids ? { kids, kind } : null
+  function setNoticeBanner(text, actions = [], kind = '') {
+    noticeBanner = text ? { text, actions, kind } : null
     if (!messageBanner) hideBanner()
   }
 
@@ -509,8 +541,8 @@ export function createEditorPanel({
     if (state.pageAway) return
     state.pageAway = true
     frameReady = false
-    activeEdit = null
-    state.pageDraft = false
+    takeDraft()
+    editEnded()
     cancelConsent()
     if (frame) {
       try {
@@ -534,7 +566,6 @@ export function createEditorPanel({
       ),
     )
     editorHost.replaceChildren(card)
-    setStatus(t('preview.away'), 'warn')
   }
 
   function loadFrame(url) {
@@ -549,6 +580,7 @@ export function createEditorPanel({
     state.noScripts = !state.scripted || blocked.has(state.path)
     loadId = newLoadId()
     consent = null
+    pageNote = null
 
     const f = el('iframe', {
       class: 'rht-frame',
@@ -569,56 +601,54 @@ export function createEditorPanel({
         leave()
       }, 800)
     })
+    const focused = frame !== null && document.activeElement === frame
     editorHost.replaceChildren(f)
     frame = f
+    if (focused) f.focus({ preventScroll: true }) // ⌘Z and the like go on working
+    showNotice()
+  }
+
+  function note(text, action = null) {
+    pageNote = text ? { text, action } : null
     showNotice()
   }
 
   function showNotice() {
     const name = state.name || ''
-    const btn = (act, label, onclick, primary = false) =>
-      el(
-        'button',
-        {
-          type: 'button',
-          class: `rht-btn ${primary ? 'primary' : 'secondary'}`,
-          'data-act': act,
-          onclick,
-        },
-        label,
-      )
+    const btn = (act, label, onclick, kind) => button(label, onclick, kind, { 'data-act': act })
     if (consent && consent.frame === frame && frame) {
       setNoticeBanner(
+        t('edit.consent', { name }),
         [
-          el('span', {}, t('edit.consent', { name })),
-          el('div', { class: 'rht-spacer' }),
-          btn('cancel', t('edit.cancel'), () => cancelConsent({ fromUser: true })),
-          btn('block', t('edit.blockScripts'), blockScripts),
-          btn('allow', t('edit.allowFile'), allowScripts, true),
+          btn('cancel', t('edit.cancel'), () => cancelConsent({ fromUser: true }), 'ghost'),
+          btn('block', t('edit.blockScripts'), blockScripts, 'secondary'),
+          btn('allow', t('edit.allowFile'), allowScripts, 'primary'),
         ],
         'warn',
       )
+    } else if (pageNote) {
+      const { text, action } = pageNote
+      setNoticeBanner(text, action ? [btn('note', action[0], action[1], 'primary')] : [], 'warn')
     } else if (frame && state.noScripts && state.scripted) {
-      setNoticeBanner([
-        el('span', {}, t('preview.noScripts', { name })),
-        el('div', { class: 'rht-spacer' }),
-        btn('run-scripts', t('preview.runScripts'), runScripts),
-      ])
+      setNoticeBanner(t('preview.noScripts', { name }), [btn('run-scripts', t('preview.runScripts'), runScripts, 'secondary')])
     } else {
       setNoticeBanner(null)
     }
   }
 
-  function askConsent(loc) {
-    if (document.activeElement !== frame) return
-    consent = { loc, frame, path: state.path }
+  // `run`: what to do once allowed, when it is not a text edit; `refuse`: when not.
+  function askConsent(loc, { run = null, refuse = null } = {}) {
+    if (document.activeElement !== frame) return refuse?.()
+    consent?.refuse?.()
+    consent = { loc, frame, path: state.path, run, refuse }
     showNotice()
   }
 
   function cancelConsent({ fromUser = false } = {}) {
     if (!consent) return
-    const p = consent.path
+    const { path: p, refuse } = consent
     consent = null
+    refuse?.()
     if (fromUser && p) declined.add(p)
     showNotice()
     if (fromUser && state.selected) showSelection(state.selected, state.selectedInfo)
@@ -635,16 +665,17 @@ export function createEditorPanel({
 
   function allowScripts() {
     const c = consent
-    cancelConsent()
-    if (!c || c.frame !== frame || c.path !== state.path) return
-    if (activeEdit !== null || !canReadPreview() || state.mode !== 'edit' || state.sourceOpen || state.readOnly || state.pendingDisk) {
-      return
-    }
-    if (!describeLoc(c.loc)?.editable) return
+    consent = null
+    showNotice()
+    if (!c) return
+    const open = c.frame === frame && c.path === state.path && activeEdit === null && canReadPreview()
+    const free = state.mode === 'edit' && !state.sourceOpen && !state.readOnly && !state.pendingDisk
+    if (!open || !free || (!c.run && !describeLoc(c.loc)?.editable)) return c.refuse?.()
     declined.delete(c.path)
     allowed.add(c.path)
     frame.focus()
-    beginEdit(c.loc)
+    if (c.run) c.run()
+    else beginEdit(c.loc)
   }
 
   function blockScripts() {
@@ -681,15 +712,16 @@ export function createEditorPanel({
     state.pageStale = !inStep
     if (inStep) {
       realigns = 0
+      note(null)
       return true
     }
     if (++realigns > 3) {
-      setStatus(t('preview.stale'), 'warn')
+      note(t('preview.stale'), [t('preview.reload'), () => ((realigns = 0), void openFile(state.root, state.path, { refresh: true, keepScroll: true }))])
       return false
     }
     if (state.saving || hasLocalEdits()) {
       if (unlocked()) void save({ quiet: true })
-      else if (!state.saving) setStatus(t('preview.saveToShow'), 'warn')
+      else if (!state.saving) note(t('preview.saveToShow'), [t('preview.save'), () => void save()])
     } else {
       void openFile(state.root, state.path, { refresh: true, keepScroll: true })
     }
@@ -700,69 +732,119 @@ export function createEditorPanel({
     if (state.pageStale && !state.pageAway && !hasLocalEdits() && state.previewUrl) refreshPreview()
   }
 
-  // ---- Visual Undo Toast Stack ----
-  const UNDO_KEEP = 10
-  const UNDO_MS = 8000
+  // ---- Undo and redo of finished edits (see web/src/editor.js) ----
+  const TOAST_MS = 8000
+
+  // A control that has the focus is about to go: the keys go on in the page.
+  function passFocus(from) {
+    const at = document.activeElement
+    if (at && from?.contains(at)) frame?.focus({ preventScroll: true })
+  }
 
   function hideUndo() {
     clearTimeout(undoTimer)
+    passFocus(undoToast)
     undoToast?.remove()
     undoToast = null
   }
 
-  function showUndo() {
+  // A message with something to do about it: [label, what it does] for each action.
+  function offer(text, ...actions) {
     hideUndo()
-    const top = undos.at(-1)
-    if (!top) return
-    undoToast = el(
-      'div',
-      { class: 'rht-toast undo' },
-      el('span', {}, t('undo.edited', { tag: top.tag })),
-      el('span', { class: 'rht-toast-sep', 'aria-hidden': 'true' }, '·'),
-      el(
-        'button',
-        {
-          type: 'button',
-          onpointerdown: (e) => e.preventDefault(),
-          onmousedown: (e) => e.preventDefault(),
-          onclick: () => undo(),
-        },
-        t('undo.action'),
-      ),
-    )
+    undoToast = el('div', { class: 'rht-toast undo' }, el('span', {}, text))
+    for (const [label, run] of actions) {
+      undoToast.append(
+        el('button', { type: 'button', onpointerdown: (e) => e.preventDefault(), onmousedown: (e) => e.preventDefault(), onclick: () => (hideUndo(), run()) }, label),
+      )
+    }
     toastHost.append(undoToast)
-    undoTimer = setTimeout(hideUndo, UNDO_MS)
+    undoTimer = setTimeout(hideUndo, TOAST_MS)
+  }
+
+  // Typed text that did not go in: back into its element as an open edit, or, where that is
+  // not as it was any more, to the clipboard.
+  function putBack(items, index = indexFor().index) {
+    const words = wordsOf(items, index)
+    const run = async () => {
+      frame?.focus()
+      if ((await ask('restore-edit', {}, 700)) || !words) return
+      if (await copyText(words)) return toast(t('undo.restoreCopied'), 'ok')
+      offer(t('undo.dropped'), putBack(items, index)) // no clipboard: it can be tried again
+      clearTimeout(undoTimer)
+    }
+    return [t('undo.restore'), run]
+  }
+
+  const undoAction = () => [t('undo.action'), () => undo()]
+
+  function remember(kind, before, after, more = {}) {
+    if (before === after) return
+    history.push({ kind, before, after, ...more })
+    const key = { remove: 'undo.removed', copy: 'undo.copied', up: 'undo.moved', down: 'undo.moved', took: 'undo.took', kept: 'undo.kept' }[kind] ?? 'undo.edited'
+    offer(t(key, { name: more.name ?? '' }), undoAction())
   }
 
   function clearUndo() {
-    undos = []
+    history.clear()
     hideUndo()
   }
 
-  function undo() {
-    const top = undos.at(-1)
-    if (!top) return hideUndo()
+  function undo(redo = false) {
     if (!endUntypedEdit()) return toast(t('undo.finishEdit'))
-    if (state.text !== top.after) {
-      clearUndo()
+    const edit = history.step(redo, state.text)
+    if (!edit) return hideUndo()
+    if (edit === 'changed') {
+      hideUndo()
       return toast(t('undo.changed'), 'err')
     }
-    undos.pop()
-    const after = state.text
-    state.text = top.before
-    const { index } = indexFor(top.before)
-    const e = index.byLoc.get(top.loc)
-    if (e && frame && frameReady && !state.pageAway && !state.pageStale) {
-      const delta = top.before.length - after.length
-      const html = instrumentRange(top.before, e.innerStart, e.innerEnd, index, { root: state.previewRoot })
-      send('reloc', { from: e.innerEnd - delta, delta, inner: { loc: top.loc, html } })
+    const from = state.text
+    state.text = redo ? edit.after : edit.before
+    const live = frame && frameReady && !state.pageAway && !state.pageStale
+    const follow = redo ? edit.patch : edit.revert
+    const { index } = indexFor()
+    const e = edit.kind === 'text' ? index.byLoc.get(edit.loc) : null
+    if (follow && live) {
+      send(follow.type ?? 'patch', follow)
+    } else if (e && live) {
+      const delta = state.text.length - from.length
+      const html = instrumentRange(state.text, e.innerStart, e.innerEnd, index, { root: state.previewRoot })
+      send('reloc', { from: e.innerEnd - delta, delta, inner: { loc: edit.loc, html } })
     } else {
-      state.pageStale = true
+      state.pageStale = true // reloaded once the text is saved (onSaved)
     }
-    if (state.sourceOpen) loadSource(state.text)
+    if (state.sourceOpen) updateSource()
     scheduleDirtyCheck()
     void save({ quiet: true })
-    showUndo()
+    if (redo) offer(t('undo.redone'), undoAction())
+    else offer(t('undo.undone'), [t('undo.redo'), () => undo(true)])
+  }
+
+  // ---- Ending what is being typed ----
+  // The page is asked to end the edit before a save, a switch or a conflict view; if it
+  // does not answer, or is gone already, the last draft it sent is taken instead.
+  async function finish() {
+    if (!state.pageDraft) return void endUntypedEdit()
+    if (canReadPreview() && overlayRoot.isConnected) await ask('finish', {}, 700)
+    takeDraft()
+  }
+
+  function takeDraft() {
+    const d = draft
+    draft = null
+    if (!d) return
+    if (d.changes ? activeEdit !== null : d.loc !== activeEdit) return
+    activeEdit = null
+    state.pageDraft = false
+    if (d.changes) writeElement(d)
+    else commitVisualEdit(d.loc, d.items)
+    settleDisk()
+  }
+
+  // The edit is over (written, dropped or refused).
+  function editEnded() {
+    activeEdit = null
+    state.pageDraft = false
+    draft = null
   }
 
   function refuseForged() {
@@ -801,7 +883,8 @@ export function createEditorPanel({
     return { loc: m.loc, info }
   }
 
-  function commitVisualEdit(loc, items) {
+  // `live`: the page is there and waits for the answer (not so for a draft taken later).
+  function commitVisualEdit(loc, items, { live = false } = {}) {
     if (state.readOnly) return toast(t('file.readOnly'), 'err')
     const before = state.text
     const { index } = indexFor(before)
@@ -814,13 +897,16 @@ export function createEditorPanel({
     try {
       after = applyEdit(before, { type: 'content', loc, tag: e.tag, items }, index)
     } catch (err) {
-      toast(err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err), 'err')
-      return refreshPreview()
+      const said = err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err)
+      if (!live) return toast(said, 'err'), refreshPreview()
+      // what was typed can be had back, to change it or to copy it
+      restoreElement(loc)
+      send('edit-unwritten', { loc })
+      offer(said, putBack(items, index))
+      return clearTimeout(undoTimer) // it stays until it is taken, or something else is said
     }
     if (after === before) return
-    undos.push({ before, after, loc, tag: e.tag })
-    if (undos.length > UNDO_KEEP) undos.shift()
-    showUndo()
+    remember('text', before, after, { loc, name: nameOf(t, e.tag, e.node) })
     const delta = after.length - before.length
     state.text = after
     const next = indexFor(after)
@@ -830,26 +916,60 @@ export function createEditorPanel({
     scheduleDirtyCheck()
   }
 
+  // An element's own tag, attributes or style, or the whole element removed, copied or
+  // moved (see web/src/editor.js, editElement).
+  function editElement(m) {
+    const reply = (data = {}) => send('block-reply', { id: m.id, ok: false, info: elementInfo(m.loc), ...data })
+    if (m.trusted !== true) return refuseForged(), reply()
+    if (state.readOnly) return toast(t('file.readOnly'), 'err'), reply()
+    if (!canReadPreview() || state.mode !== 'edit' || state.sourceOpen) return toast(t('preview.stale'), 'err'), reply()
+    if (!unlocked()) return askConsent(m.loc, { run: () => editElement(m), refuse: reply })
+    reply({ ok: writeElement(m) })
+  }
+  // Returns whether it was possible (a change of nothing is).
+  function writeElement(m) {
+    const before = state.text
+    const { index } = indexFor(before)
+    const node = index.byLoc.get(m.loc)?.node
+    let done
+    try {
+      done = (m.action ? planElementEdit : planBlockEdit)(before, index, m, { root: state.previewRoot })
+    } catch (err) {
+      toast(err instanceof EditError ? t('edit.refused', { msg: err.message }) : String(err), 'err')
+      return false
+    }
+    if (done) {
+      const { patch, revert } = done
+      state.text = done.after
+      remember(m.action ?? 'block', before, done.after, { loc: m.loc, name: nameOf(t, done.tag, node), patch, revert })
+      send(patch.type ?? 'patch', patch)
+      scheduleDirtyCheck()
+      settleDisk()
+    }
+    return true
+  }
+  const elementInfo = (loc) => blockInfo(indexFor().index, loc, { locked: !unlocked(), readOnly: !!state.readOnly })
+
+  function sendUi() {
+    const css = getComputedStyle(overlayRoot)
+    send('ui', uiMessage(t, (name) => css.getPropertyValue(`--rht-${name}`)))
+  }
+
   function saveFromPage() {
     if (unlocked()) return void save()
-    if (!hasLocalEdits() && !state.saving) return setStatus(t('status.saved'), 'ok')
+    if (!hasLocalEdits() && !state.saving) return setSave('saved')
     if (Date.now() - hintedAt < 3000) return
     hintedAt = Date.now()
     toast(t('save.outsidePage'))
   }
 
+  // What is selected and where: "p.note · line 47".
   function showSelection(selEl, info) {
-    if (!selEl) {
-      selInfoEl.hidden = true
-      return
-    }
-    selInfoEl.hidden = false
-    const hint = info?.editable
-      ? ` · ${t(!unlocked() && declined.has(state.path) ? 'sel.editHintLocked' : 'sel.editHint')}`
-      : ''
-    selInfoEl.textContent = info
-      ? `${selEl.label} · ${t('sel.lines', { lines: info.lines })}${hint}`
-      : `${selEl.label} · ${t('sel.generated')}`
+    if (state.sourceOpen) return
+    selInfoEl.hidden = !selEl || state.mode !== 'edit'
+    if (!selEl) return
+    const locked = info?.editable && !unlocked() && declined.has(state.path) ? ` · ${t('sel.editHintLocked')}` : ''
+    selInfoEl.textContent = `${selEl.label} · ${info ? t('sel.lines', { lines: info.lines }) + locked : t('sel.generated')}`
   }
 
   function onMessage(ev) {
@@ -885,6 +1005,7 @@ export function createEditorPanel({
         frameReady = true
         const inStep = checkRevision(m.rev)
         send('mode', { mode: state.mode })
+        sendUi()
         if (inStep) {
           for (const { msg, path, text } of queue.splice(0)) {
             if (path === state.path && text === state.text) frame?.contentWindow?.postMessage(msg, '*')
@@ -898,6 +1019,7 @@ export function createEditorPanel({
       }
       case 'scroll':
         lastY = m.y || 0
+        markHeading(m.heading ?? null)
         break
       case 'select': {
         if (!canReadPreview()) break
@@ -913,35 +1035,70 @@ export function createEditorPanel({
           refuseForged()
           break
         }
-        const fromClick = m.via === 'click'
+        // a click, or text dragged over: no word about what cannot be edited
+        const quiet = m.via !== 'explicit' && m.via !== 'format'
+        const refuse = (reason) => m.via !== 'click' && send('edit-refused', { loc: m.loc, reason })
         if (state.pageStale) {
-          if (!fromClick) toast(t('preview.stale'), 'err')
+          if (!quiet) toast(t('preview.stale'), 'err')
+          refuse('stale')
           break
         }
         const resolved = resolveEditCandidate(m)
         if (resolved.staleTag) break
         const { loc, info } = resolved
         if (state.readOnly) {
-          if (!fromClick) toast(t('file.readOnly'), 'err')
+          if (!quiet) toast(t('file.readOnly'), 'err')
+          refuse('readOnly')
         } else if (!info?.editable) {
-          if (!fromClick) toast(t('edit.notText'))
+          if (!quiet || m.words === true) toast(t('edit.notText'))
+          refuse('notText')
         } else if (!unlocked()) {
-          if (!fromClick || !declined.has(state.path)) askConsent(loc)
+          if (!quiet || (m.via === 'click' && !declined.has(state.path))) askConsent(loc)
+          refuse('locked')
         } else {
           beginEdit(loc)
         }
         break
       }
+      case 'block-info':
+        if (bound) send('block-reply', { id: m.id, ok: true, info: canReadPreview() ? elementInfo(m.loc) : null })
+        break
+      case 'block-edit':
+      case 'element-edit':
+        if (bound) editElement(m)
+        else refuseForged()
+        break
+      case 'hint-seen':
+        rememberHint()
+        break
       case 'edit-denied':
-        toast(t(m.reason === 'ambiguous' ? 'edit.ambiguous' : 'edit.generated'))
+        toast(t(['ambiguous', 'container', 'fixed'].includes(m.reason) ? `edit.${m.reason}` : 'edit.generated'), '', 4200)
         break
       case 'edit-dirty':
-        if (bound && activeEdit !== null && m.loc === activeEdit) state.pageDraft = true
+        if (bound && activeEdit !== null && m.loc === activeEdit) {
+          state.pageDraft = true
+          setDirty(true)
+        }
+        break
+      case 'edit-draft':
+        if (bound && unlocked() && m.trusted === true && activeEdit !== null && m.loc === activeEdit) draft = { loc: m.loc, items: m.items }
+        break
+      case 'field-dirty':
+        // typing in a field of the properties panel, not written yet
+        if (bound && activeEdit === null) {
+          state.pageDraft = m.on === true
+          const d = m.on && m.draft?.trusted === true && unlocked() && !state.readOnly ? m.draft : null
+          draft = d && Number.isInteger(d.loc) && d.changes ? { loc: d.loc, changes: d.changes } : null
+          if (state.pageDraft) setDirty(true)
+          else scheduleDirtyCheck(), settleDisk()
+        }
         break
       case 'edit-cancel':
         if (bound && activeEdit !== null && m.loc === activeEdit) {
-          activeEdit = null
-          state.pageDraft = false
+          editEnded()
+          if (m.dropped) offer(t('undo.dropped'), putBack(m.items))
+          scheduleDirtyCheck()
+          settleDisk()
         }
         break
       case 'edit-commit': {
@@ -952,8 +1109,7 @@ export function createEditorPanel({
         if (!bound || !unlocked()) {
           refuseForged()
           if (open) {
-            activeEdit = null
-            state.pageDraft = false
+            editEnded()
             if (canReadPreview()) restoreElement(m.loc)
           }
           settle()
@@ -964,8 +1120,7 @@ export function createEditorPanel({
           settle()
           break
         }
-        activeEdit = null
-        state.pageDraft = false
+        editEnded()
         if (!canReadPreview()) {
           settle()
           break
@@ -976,10 +1131,16 @@ export function createEditorPanel({
           settle()
           break
         }
-        commitVisualEdit(m.loc, m.items)
+        commitVisualEdit(m.loc, m.items, { live: true })
         settle()
+        scheduleDirtyCheck()
+        settleDisk()
         break
       }
+      case 'finished':
+        waiting.get(m.id)?.(m.ok !== false)
+        waiting.delete(m.id)
+        break
       case 'quote':
         if (m.id && waiting.has(m.id)) {
           waiting.get(m.id)(canReadPreview() ? m.quote : null)
@@ -995,11 +1156,12 @@ export function createEditorPanel({
         }
         break
       case 'key':
-        // Strict allowlist of keys forwarded from the iframe; never forward mod+z or mod+shift+s
-        if (!bound || !frameReady || !pressedInPage()) break
+        // Strict allowlist of keys forwarded from the iframe; none goes on to T3 Code itself
+        if (!bound || m.trusted !== true || !frameReady || !pressedInPage()) break
         if (m.key === 's') saveFromPage()
         else if (m.key === 'p') void openPicker()
         else if (m.key === 'e' && !state.pageAway) setMode(state.mode === 'edit' ? 'interact' : 'edit')
+        else if (m.key === 'z' && unlocked() && !state.sourceOpen) undo(m.shift)
         break
     }
   }
@@ -1015,15 +1177,23 @@ export function createEditorPanel({
     }
     state.mode = mode === 'interact' ? 'interact' : 'edit'
     send('mode', { mode: state.mode })
-    btnMode.classList.toggle('on', state.mode === 'interact')
-    btnMode.setAttribute('aria-pressed', String(state.mode === 'interact'))
-    btnMode.title = state.mode === 'interact' ? t('mode.toEdit') : t('mode.toInteract')
-    setStatus(state.mode === 'interact' ? t('mode.interacting') : '', state.mode === 'interact' ? 'warn' : '')
+    showMode()
+  }
+
+  // Interact mode has its own line under the header: why clicks do not edit, and the way
+  // back. The button steps back in source view.
+  function showMode() {
+    const interact = state.mode === 'interact'
+    btnMode.classList.toggle('on', interact)
+    btnMode.setAttribute('aria-pressed', String(interact))
+    btnMode.title = interact ? t('mode.toEdit') : t('mode.toInteract')
+    btnMode.hidden = state.sourceOpen
+    modeBar.hidden = !interact || state.sourceOpen
+    showSelection(state.selected, state.selectedInfo)
   }
 
   async function refreshPreview({ keepScroll = true, reacquire = false } = {}) {
-    activeEdit = null
-    state.pageDraft = false
+    editEnded()
     previewNeedsRefresh = false
     if (!state.path || state.disposed) return
     const seq = ++previewRefreshSeq
@@ -1043,7 +1213,7 @@ export function createEditorPanel({
           frame = null
         }
         frameReady = false
-        editorHost.replaceChildren(el('div', { class: 'rht-page-card' }, el('p', {}, t('preview.unavailable'))))
+        editorHost.replaceChildren(unavailableCard())
         showNotice()
         return
       }
@@ -1055,6 +1225,9 @@ export function createEditorPanel({
     restoreY = keepScroll ? lastY : 0
     loadFrame(state.previewUrl)
   }
+
+  const unavailableCard = () =>
+    el('div', { class: 'rht-page-card' }, el('p', {}, t('preview.unavailable')), button(t('preview.openSource'), () => void toggleSource(true), 'primary'))
 
   function onHostReattached() {
     if (!state.path || !state.previewUrl) return
@@ -1072,7 +1245,10 @@ export function createEditorPanel({
       previewNeedsRefresh = true
       return
     }
-    void refreshPreview({ keepScroll: true })
+    // The page went away with whatever was being typed in it: that is written first.
+    takeDraft()
+    if (hasLocalEdits() && !state.pendingDisk) reloadSaved()
+    else void refreshPreview({ keepScroll: true })
   }
 
   // ---- CodeMirror 6 Source View (mounted in ShadowRoot -> zero <head> <style> leak) ----
@@ -1091,13 +1267,24 @@ export function createEditorPanel({
         cmTheme.of(isDark() ? oneDark : []),
         cmReadOnly.of(EditorState.readOnly.of(!!state.readOnly)),
         EditorView.updateListener.of((u) => {
-          if (!u.docChanged) return
+          if (u.docChanged || u.selectionSet) queueMicrotask(showCursor)
+          if (!u.docChanged || u.transactions.some((tr) => tr.annotation(fromOutside))) return
           state.text = applySourceChanges(state.text ?? '', u)
           cmEdited = true
           scheduleDirtyCheck()
         }),
       ],
     })
+  }
+
+  // Where the cursor is, in the header and the outline.
+  function showCursor() {
+    if (!cmView || !state.sourceOpen) return
+    const { head } = cmView.state.selection.main
+    const line = cmView.state.doc.lineAt(head)
+    selInfoEl.hidden = false
+    selInfoEl.textContent = t('source.at', { line: line.number, col: head - line.from + 1 })
+    if (state.outlineOpen) markHeading(headingAt(outlineItems, sourceOffset(cmView.state.doc, head, indexFor().starts)))
   }
 
   function ensureSource() {
@@ -1144,6 +1331,14 @@ export function createEditorPanel({
     } else if (cmView.state.readOnly !== !!state.readOnly) {
       cmView.dispatch({ effects: cmReadOnly.reconfigure(EditorState.readOnly.of(!!state.readOnly)) })
     }
+  }
+
+  // The same file with other content: only the lines that differ change, so the cursor,
+  // the place and the undo history stay.
+  function updateSource() {
+    if (!cmView || cmLoadedPath !== state.path) return loadSource(state.text ?? '')
+    const changes = lineChanges(cmView.state.doc.toString(), cmView.state.toText(state.text ?? '').toString())
+    if (changes.length) cmView.dispatch({ changes, annotations: [fromOutside.of(true), Transaction.addToHistory.of(false)] })
   }
 
   function sourceSelection() {
@@ -1241,6 +1436,9 @@ export function createEditorPanel({
   async function toggleSource(show = !state.sourceOpen) {
     if (show === state.sourceOpen || cmLeaving) return
     if (show) {
+      const ended = finish()
+      if (state.pageDraft) await ended
+      if (state.sourceOpen) return
       cancelConsent()
       closeQuotePopover()
       state.sourceOpen = true
@@ -1284,49 +1482,85 @@ export function createEditorPanel({
     }
     btnSource.classList.toggle('on', state.sourceOpen)
     btnSource.setAttribute('aria-pressed', String(state.sourceOpen))
+    btnSource.title = state.sourceOpen ? t('source.back') : t('source.view')
+    showMode()
+    showCursor()
   }
 
-  // ---- Outline ----
+  // ---- Outline: a rail in a wide panel, a drawer over the page in a narrow one ----
+  let outlineItems = []
+  let readingAt = null // the location of the heading being read
+  const narrow = () => (shellEl.clientWidth || 0) <= 700
+
+  function markHeading(loc) {
+    readingAt = loc
+    for (const b of outlineEl.querySelectorAll('.rht-ol-item')) {
+      if (Number(b.dataset.loc) === loc) b.setAttribute('aria-current', 'location')
+      else b.removeAttribute('aria-current')
+    }
+  }
+
+  async function goToHeading(loc) {
+    markHeading(loc)
+    if (state.sourceOpen) {
+      const ln = lineOf(indexFor().starts, loc)
+      revealSourceLines(ln, ln)
+      return dismissOutline(() => cmView?.focus())
+    }
+    send('select-loc', { loc, scroll: true })
+    dismissOutline(() => frame?.focus())
+  }
+
   function renderOutline() {
     if (!state.outlineOpen || state.text == null) return
-    const { index } = indexFor()
-    const items = index.list
-      .filter((e) => /^h[1-6]$/.test(e.tag))
-      .map((e) => ({ level: Number(e.tag[1]), text: textOf(e.node).replace(/\s+/g, ' ').trim(), loc: e.loc }))
-      .filter((i) => i.text)
-    const min = items.length ? Math.min(...items.map((i) => i.level)) : 1
+    outlineItems = headings(indexFor().index)
     outlineEl.replaceChildren(
-      el('div', { class: 'rht-ol-head' }, t('outline')),
-      ...(items.length
-        ? items.map((it) =>
-            el(
-              'button',
-              {
-                type: 'button',
-                class: 'rht-ol-item',
-                style: `padding-left: ${10 + (it.level - min) * 12}px`,
-                title: it.text,
-                onclick: async () => {
-                  const p = state.path
-                  if (state.sourceOpen) await toggleSource(false)
-                  if (state.sourceOpen || state.path !== p) return
-                  send('select-loc', { loc: it.loc, scroll: true })
-                },
-              },
-              it.text,
-            ),
+      el(
+        'div',
+        { class: 'rht-ol-head' },
+        el('span', {}, t('outline')),
+        el('button', { type: 'button', class: 'rht-btn ghost icon rht-ol-close', title: `${t('close')} (Esc)`, 'aria-label': t('close'), onclick: () => dismissOutline() }, iconClose()),
+      ),
+      ...(outlineItems.length
+        ? outlineItems.map((it) =>
+            el('button', { type: 'button', class: 'rht-ol-item', style: `padding-left: ${10 + it.depth * 12}px`, title: it.text, 'data-loc': it.loc, onclick: () => void goToHeading(it.loc) }, it.text),
           )
         : [el('div', { class: 'rht-ol-none' }, t('outline.none'))]),
     )
+    markHeading(readingAt)
   }
 
   function toggleOutline(show = !state.outlineOpen) {
     state.outlineOpen = !!show
     outlineEl.hidden = !state.outlineOpen
+    shadeEl.hidden = !state.outlineOpen
     btnOutline.classList.toggle('on', state.outlineOpen)
     btnOutline.setAttribute('aria-pressed', String(state.outlineOpen))
-    if (state.outlineOpen) renderOutline()
+    if (!state.outlineOpen) return
+    renderOutline()
+    if (canReadPreview()) send('where')
+    if (narrow()) (outlineEl.querySelector('[aria-current]') ?? outlineEl.querySelector('.rht-ol-item'))?.focus()
   }
+
+  // Put the drawer away (a rail stays) and go back to where the person was.
+  function dismissOutline(focus = () => btnOutline.focus()) {
+    if (!state.outlineOpen || !narrow()) return
+    toggleOutline(false)
+    focus()
+  }
+
+  outlineEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      return dismissOutline()
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const all = [...outlineEl.querySelectorAll('.rht-ol-item')]
+    const at = all.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1)
+    all[Math.max(0, Math.min(all.length - 1, at))]?.focus()
+  })
 
   // ---- Locate ----
   function parseLines(lines) {
@@ -1475,17 +1709,14 @@ export function createEditorPanel({
       'aria-label': t('quote.inputAria'),
       placeholder: t('quote.placeholder'),
     })
-    const errorEl = el('div', { class: 'rht-qp-error', role: 'status', hidden: true })
-    const addBtn = el(
-      'button',
-      { type: 'button', class: 'rht-btn primary', title: `${t('quote.add')} (↵)`, onclick: () => void submit('insert') },
-      t('quote.add'),
-    )
+    const errorEl = el('div', { class: 'rht-qp-error', id: 'rht-qp-error', role: 'alert', hidden: true })
+    const addBtn = el('button', { type: 'button', class: 'rht-btn primary', onclick: () => void submit('insert') }, t('quote.add'), el('kbd', {}, '↵'))
     const sendBtn = el(
       'button',
-      { type: 'button', class: 'rht-btn ghost', title: `${t('quote.send')} (${MOD}↵)`, onclick: () => void submit('send') },
+      { type: 'button', class: 'rht-btn ghost weak', onclick: () => void submit('send') },
       iconSend(),
       t('quote.send'),
+      el('kbd', {}, `${MOD}↵`),
     )
     let targets = getAvailableTargets?.() || []
     let selectedTarget = getQuoteTarget?.() || targets[0] || null
@@ -1500,55 +1731,71 @@ export function createEditorPanel({
       return t('t3.targetUnavailableClosed')
     }
 
+    // Where it goes: a menu of the main chat and the side chats, shown once there is a choice.
     let targetBtn = null
+    let targetMenu = null
     let syncTargetBtn = () => {}
-    if (selectedTarget?.isSideChat || targets.length > 1) {
-      const formatTarget = (tgt) => {
-        if (!tgt?.isSideChat) return { text: `↳ ${t('t3.targetMainChat')}`, full: t('t3.targetMainChat') }
-        if (tgt.canStage === false) {
-          const reasonLabel =
-            tgt.unavailableReason === 'deleted'
-              ? t('t3.targetDeleted')
-              : tgt.unavailableReason === 'read-only'
-                ? t('t3.targetReadOnly')
-                : t('t3.targetClosed')
-          return { text: `⚠ ${reasonLabel}`, full: reasonLabel }
-        }
-        const raw = (tgt.title || '').trim()
-        const clipped = raw.length > 18 ? `${raw.slice(0, 18)}…` : raw
-        const full = raw ? `${t('t3.targetSideChat')} · ${raw}` : t('t3.targetSideChat')
-        return { text: `↳ ${clipped ? `${t('t3.targetSideChat')} · ${clipped}` : t('t3.targetSideChat')}`, full }
+    const sameTarget = (a, b) => !!a && !!b && a.threadKey === b.threadKey
+    const targetName = (tgt) => {
+      if (!tgt?.isSideChat) return t('t3.targetMainChat')
+      if (tgt.canStage === false) return t({ deleted: 't3.targetDeleted', 'read-only': 't3.targetReadOnly' }[tgt.unavailableReason] ?? 't3.targetClosed')
+      const title = (tgt.title || '').trim()
+      return title ? `${t('t3.targetSideChat')} · ${title}` : t('t3.targetSideChat')
+    }
+    function closeTargets(refocus = true) {
+      if (!targetMenu) return
+      targetMenu.remove()
+      targetMenu = null
+      targetBtn.setAttribute('aria-expanded', 'false')
+      if (refocus) input.focus({ preventScroll: true })
+    }
+    function openTargets() {
+      if (targetMenu) return closeTargets()
+      if (addBtn.disabled) return
+      targets = getAvailableTargets?.() || []
+      if (!targets.length) return
+      const choose = (tgt) => {
+        selectedTarget = tgt
+        setQuoteTarget?.(tgt.ref)
+        clearError()
+        closeTargets()
+        syncTargetBtn()
+        place()
       }
-      targetBtn = el('button', {
-        type: 'button',
-        class: 'rht-qp-target',
-        onclick: () => {
-          if (addBtn.disabled) return
-          targets = getAvailableTargets?.() || []
-          if (!targets.length) return
-          if (selectedTarget?.canStage === false) {
-            selectedTarget = targets[0]
-          } else if (targets.length >= 2) {
-            const curIdx = targets.findIndex((x) => x.threadKey && x.threadKey === selectedTarget?.threadKey)
-            selectedTarget = targets[(curIdx + 1) % targets.length]
-          } else {
-            return
-          }
-          setQuoteTarget?.(selectedTarget.ref)
-          errorEl.hidden = true
-          syncTargetBtn()
-          if (box.isConnected) place()
-        },
+      targetMenu = el(
+        'div',
+        { class: 'rht-menu', role: 'menu', 'aria-label': t('t3.targetPick') },
+        targets.map((tgt) =>
+          el('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(sameTarget(tgt, selectedTarget)), title: targetName(tgt), onclick: () => choose(tgt) }, el('i', { 'aria-hidden': 'true' }), el('span', {}, targetName(tgt))),
+        ),
+      )
+      targetMenu.addEventListener('keydown', (e) => {
+        const all = [...targetMenu.children]
+        const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+        if (step) {
+          e.preventDefault()
+          all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus()
+        } else if (e.key === 'Escape' || e.key === 'Tab') {
+          e.preventDefault()
+          e.stopPropagation()
+          closeTargets()
+        }
       })
+      targetBtn.after(targetMenu)
+      targetBtn.setAttribute('aria-expanded', 'true')
+      ;(targetMenu.querySelector('[aria-checked=true]') ?? targetMenu.firstElementChild).focus()
+    }
+    if (selectedTarget?.isSideChat || targets.length > 1) {
+      targetBtn = el('button', { type: 'button', class: 'rht-qp-target', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: openTargets })
       syncTargetBtn = () => {
-        const { text: labelText, full } = formatTarget(selectedTarget)
         const unavailable = selectedTarget?.canStage === false
-        targetBtn.textContent = labelText
+        const name = targetName(selectedTarget)
+        targetBtn.replaceChildren(el('span', {}, `${unavailable ? '⚠' : '↳'} ${name}`), el('span', { 'aria-hidden': 'true' }, '▾'))
         targetBtn.classList.toggle('side', !!selectedTarget?.isSideChat && !unavailable)
         targetBtn.classList.toggle('warn', unavailable)
-        const canCycle = unavailable ? targets.length > 0 : targets.length > 1
-        targetBtn.disabled = !canCycle
-        targetBtn.title = canCycle ? `${full} · ${t('t3.targetSwitchHint')}` : full
+        targetBtn.disabled = !(unavailable ? targets.length > 0 : targets.length > 1)
+        targetBtn.title = name
+        targetBtn.setAttribute('aria-label', `${t('t3.targetPick')}: ${name}`)
       }
       syncTargetBtn()
     }
@@ -1565,7 +1812,7 @@ export function createEditorPanel({
       el(
         'div',
         { class: 'rht-qp-head' },
-        el('div', { class: 'rht-qp-head-left' }, el('strong', {}, t('ai.edit')), targetBtn),
+        el('div', { class: 'rht-qp-head-left' }, el('strong', {}, t('ai.edit')), targetBtn && el('div', { class: 'rht-qp-to' }, targetBtn)),
         el(
           'button',
           {
@@ -1589,7 +1836,6 @@ export function createEditorPanel({
       el(
         'div',
         { class: 'rht-qp-footer' },
-        el('span', { class: 'rht-qp-hint' }, t('quote.newline')),
         el('div', { class: 'rht-qp-actions' }, sendBtn, addBtn),
       ),
     )
@@ -1612,7 +1858,8 @@ export function createEditorPanel({
     input.addEventListener('input', () => {
       input.style.height = 'auto'
       input.style.height = `${Math.min(132, input.scrollHeight)}px`
-      errorEl.hidden = true
+      clearError()
+      sendBtn.classList.toggle('weak', !input.value.trim())
       place()
     })
     box.addEventListener('keydown', (e) => {
@@ -1623,10 +1870,12 @@ export function createEditorPanel({
         closeQuotePopover(true)
         return
       }
-      if (e.target !== input || e.key !== 'Enter' || e.shiftKey) return
+      // ⌘Enter sends from anywhere in the box; plain Enter elsewhere presses that control
+      const direct = e.metaKey || e.ctrlKey
+      if (e.key !== 'Enter' || e.shiftKey || (e.target !== input && !direct)) return
       e.preventDefault()
       e.stopPropagation()
-      void submit(e.metaKey || e.ctrlKey ? 'send' : 'insert')
+      void submit(direct ? 'send' : 'insert')
     })
     window.addEventListener(
       'pointerdown',
@@ -1646,7 +1895,12 @@ export function createEditorPanel({
       }
       errorEl.textContent = msg
       errorEl.hidden = false
+      input.setAttribute('aria-describedby', 'rht-qp-error')
       place()
+    }
+    function clearError() {
+      errorEl.hidden = true
+      input.removeAttribute('aria-describedby')
     }
 
     if (selectedTarget?.canStage === false) {
@@ -1685,7 +1939,7 @@ export function createEditorPanel({
       addBtn.disabled = sendBtn.disabled = true
       if (targetBtn) targetBtn.disabled = true
       box.setAttribute('aria-busy', 'true')
-      errorEl.hidden = true
+      clearError()
       try {
         if (state.path === forPath && hasLocalEdits()) {
           if (!mayWrite) return showError(t('quote.saveFirst'))
@@ -1751,82 +2005,141 @@ export function createEditorPanel({
     modalClose = null
   }
 
-  function openModal(title, bodyNode) {
+  function openModal(title, bodyNode, { onclose = null, label = t('close') } = {}) {
     closeModal()
-    const onEsc = (e) => {
+    const trigger = overlayRoot.contains(document.activeElement) ? document.activeElement : null
+    const onKey = (e) => {
+      if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
         closeModal()
+      } else if (e.key === 'Tab') {
+        // the focus goes round inside the dialog
+        const all = [...dialog.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), input, [tabindex="0"]')]
+        const at = all.indexOf(document.activeElement)
+        if (at === (e.shiftKey ? 0 : all.length - 1) || at < 0) {
+          e.preventDefault()
+          all.at(e.shiftKey ? -1 : 0)?.focus()
+        }
       }
     }
     const close = () => {
+      if (!backdrop.isConnected && modalClose !== close) return
       if (modalClose === close) modalClose = null
       backdrop.remove()
-      window.removeEventListener('keydown', onEsc, true)
+      window.removeEventListener('keydown', onKey, true)
+      const back = trigger?.isConnected && trigger.getClientRects().length ? trigger : trigger && frame
+      back?.focus({ preventScroll: true })
+      onclose?.()
     }
-    const backdrop = el(
+    const dialog = el(
       'div',
-      {
-        class: 'rht-modal-backdrop',
-        'data-keybinding-capture': 'true',
-        onclick: (e) => e.target === backdrop && close(),
-      },
+      { class: 'rht-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       el(
         'div',
-        { class: 'rht-modal' },
-        el(
-          'div',
-          { class: 'rht-modal-head' },
-          el('b', {}, title),
-          el('button', { type: 'button', class: 'rht-btn ghost icon', onclick: close }, iconClose()),
-        ),
-        bodyNode,
+        { class: 'rht-modal-head' },
+        el('b', {}, title),
+        el('button', { type: 'button', class: 'rht-btn ghost icon', title: `${label} (Esc)`, 'aria-label': label, onclick: close }, iconClose()),
       ),
+      bodyNode,
     )
+    const backdrop = el('div', { class: 'rht-modal-backdrop', 'data-keybinding-capture': 'true', onclick: (e) => e.target === backdrop && close() }, dialog)
     modalClose = close
     shellEl.append(backdrop)
-    window.addEventListener('keydown', onEsc, true)
+    window.addEventListener('keydown', onKey, true)
     return close
   }
 
-  function showConflictBanner(msg) {
-    showBanner(
-      [
-        el('span', {}, msg),
-        el('div', { class: 'rht-spacer' }),
-        el('button', { type: 'button', class: 'rht-btn secondary', onclick: () => showDiffModal() }, t('banner.diff')),
-        el(
-          'button',
-          { type: 'button', class: 'rht-btn secondary', onclick: () => void openFile(state.root, state.path, { keepScroll: true }) },
-          t('banner.takeDisk'),
-        ),
-        el('button', { type: 'button', class: 'rht-btn primary', onclick: () => void save({ force: true }) }, t('banner.keepMine')),
-      ],
-      'warn',
-    )
+  // ---- Conflicts: the bar only leads to the two versions side by side ----
+  function showConflictBanner(text) {
+    showBanner(text, [button(t('banner.diff'), () => void openReview(), 'primary')], 'warn')
+    review?.refresh(true)
   }
 
-  function showDiffModal() {
-    const mine = state.text ?? ''
-    const disk = state.pendingDisk?.content ?? ''
-    const rows = lineDiff(disk, mine)
-    const context = 2
-    const keep = rows.map(
-      (r, i) => r.t !== ' ' || rows.slice(Math.max(0, i - context), i + context + 1).some((x) => x.t !== ' '),
+  const diffRows = (rows) =>
+    el(
+      'pre',
+      { class: 'rht-diff', tabindex: '0' },
+      rows.map((r) => el('div', { class: { '+': 'add', '-': 'del', gap: 'gap' }[r.t] ?? '' }, r.t === 'gap' ? '⋯' : `${r.t} ${r.s}`)),
     )
-    const pre = el('pre', { class: 'rht-diff' })
-    let gap = false
-    rows.forEach((r, i) => {
-      if (!keep[i]) {
-        if (!gap) pre.append(el('div', { class: 'gap' }, '⋯'))
-        gap = true
-        return
-      }
-      gap = false
-      pre.append(el('div', { class: r.t === '+' ? 'add' : r.t === '-' ? 'del' : '' }, `${r.t} ${r.s}`))
-    })
-    openModal(t('banner.diffTitle'), pre)
+  const count = (key, n) => t(n === 1 ? `${key}One` : key, { n })
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async function openReview() {
+    if (review) return
+    await finish() // what is being typed is one of the two versions
+    if (!state.pendingDisk) return
+    const body = el('div', { class: 'rht-review' })
+    let seen = null
+    function refresh(again = false) {
+      if (!state.pendingDisk) return close()
+      seen = state.pendingDisk
+      const { rows, hunks } = diffView(seen.content, state.text)
+      const mine = diffView(state.savedText, state.text).hunks
+      const theirs = diffView(state.savedText, seen.content).hunks
+      const choice = (label, note, onclick) => el('button', { type: 'button', class: 'rht-btn secondary rht-choice', onclick }, el('b', {}, label), el('span', {}, note))
+      body.replaceChildren(
+        ...[
+          again ? el('div', { class: 'rht-review-note', role: 'status' }, t('diff.again')) : null,
+          el(
+            'div',
+            { class: 'rht-review-legend' },
+            el('span', { class: 'del' }, t('diff.disk')),
+            el('span', { class: 'add' }, t('diff.mine')),
+            el('span', {}, count('diff.legend', hunks)),
+            button(t('diff.copyMine'), async () => toast(...((await copyText(state.text)) ? [t('diff.copied'), 'ok'] : [t('quote.failed', { msg: '' }), 'err'])), 'ghost'),
+          ),
+          diffRows(rows),
+          el(
+            'div',
+            { class: 'rht-review-acts' },
+            choice(t('diff.takeDisk'), count('diff.takeDiskNote', mine), takeDisk),
+            choice(t('diff.keepMine'), count('diff.keepMineNote', theirs), keepMine),
+          ),
+        ].filter(Boolean),
+      )
+    }
+    const shut = openModal(t('diff.title'), body, { onclose: () => (review = null) })
+    const close = () => shut()
+    async function takeDisk() {
+      const mine = state.text
+      close()
+      if (await openFile(state.root, state.path, { keepScroll: true, discard: true })) remember('took', mine, state.text)
+    }
+    async function keepMine() {
+      const theirs = seen.content
+      await save({ overwrite: seen })
+      if (!state.pendingDisk && state.text === state.savedText) remember('kept', theirs, state.text)
+    }
+    review = { refresh, close }
+    refresh()
+    body.querySelector('pre').focus()
+  }
+
+  // After both sides were kept: this side's edits as they now stand in the disk version.
+  function showMerge(disk, merged) {
+    const body = el('div', { class: 'rht-review' })
+    const close = openModal(t('diff.mergedTitle'), body)
+    body.append(
+      el('div', { class: 'rht-review-legend' }, el('span', {}, t('diff.mergedNote'))),
+      diffRows(diffView(disk, merged).rows),
+      el(
+        'div',
+        { class: 'rht-review-acts end' },
+        button(t('diff.mergedDrop'), () => (close(), state.text === merged && undo())),
+        button(t('diff.mergedKeep'), () => close(), 'primary'),
+      ),
+    )
+    body.querySelector('pre').focus()
   }
 
   async function openPicker(rootOverride, opts = {}) {
@@ -1836,15 +2149,20 @@ export function createEditorPanel({
       class: 'rht-pick-input',
       placeholder: t('picker.placeholder'),
       'aria-label': t('picker.aria'),
+      role: 'combobox',
+      'aria-expanded': 'true',
+      'aria-controls': 'rht-pick-list',
+      'aria-autocomplete': 'list',
+      autocomplete: 'off',
       spellcheck: 'false',
     })
-    const errEl = el('div', { class: 'rht-pick-error', hidden: true })
-    const listEl = el('div', { class: 'rht-pick-list' }, el('div', { class: 'rht-pick-none' }, t('picker.loading')))
-    const picker = el('div', { class: 'rht-picker' }, input, errEl, listEl)
+    const errEl = el('div', { class: 'rht-pick-error', role: 'alert', hidden: true })
+    const listEl = el('div', { class: 'rht-pick-list', id: 'rht-pick-list', role: 'listbox', 'aria-label': t('file.open') }, el('div', { class: 'rht-pick-none' }, t('picker.loading')))
+    const picker = el('div', { class: 'rht-picker' }, input, errEl, listEl, el('div', { class: 'rht-pick-keys', 'aria-hidden': 'true' }, t('picker.keys')))
     const close = openModal(t('file.open'), picker)
     input.focus()
 
-    let files = []
+    let files = null
     let sel = 0
 
     async function pick(rel, create = false) {
@@ -1857,91 +2175,82 @@ export function createEditorPanel({
         close()
         onSwitchFile?.(targetRel, { ...opts, rootDir })
       } catch (err) {
-        errEl.textContent = err?.message || String(err)
+        errEl.textContent = t('picker.createFailed', { msg: err?.message || String(err) })
         errEl.hidden = false
       }
     }
 
     function render() {
-      const rawQ = input.value.trim()
-      const matched = rawQ
-        ? files
-            .map((f) => [fuzzyScore(rawQ, f.rel), f])
-            .filter(([score]) => score >= 0)
-            .sort((a, b) => b[0] - a[0])
-            .map(([, f]) => f)
-        : files
-      const shown = matched.slice(0, 60)
-      const creatable = /\.html?$/i.test(rawQ) && !files.some((f) => f.rel === rawQ)
-      const nodes = shown.map((f, i) => {
-        const dir = f.rel.slice(0, f.rel.lastIndexOf('/') + 1)
-        return el(
-          'button',
-          {
-            type: 'button',
-            class: `rht-pick-item${i === sel ? ' sel' : ''}`,
-            onclick: () => void pick(f.rel),
-          },
-          el('span', { class: 'rht-pick-name' }, f.name),
-          dir ? el('span', { class: 'rht-pick-rel' }, dir) : null,
+      if (!files) return
+      const rows = pickRows(files, input.value)
+      sel = Math.max(0, Math.min(sel, rows.length - 1))
+      const nodes = []
+      let group = null
+      rows.forEach(({ file, create, group: g }, i) => {
+        if (g && g !== group) nodes.push(el('div', { class: 'rht-pick-group', role: 'presentation' }, t(`picker.${(group = g)}`)))
+        const attrs = { type: 'button', id: `rht-pick-${i}`, role: 'option', tabindex: '-1', 'aria-selected': String(i === sel) }
+        const dir = file?.rel.slice(0, file.rel.lastIndexOf('/') + 1)
+        nodes.push(
+          file
+            ? el(
+                'button',
+                { class: 'rht-pick-item', title: file.rel, onclick: () => void pick(file.rel), ...attrs },
+                el('span', { class: 'rht-pick-name' }, file.name),
+                dir ? el('span', { class: 'rht-pick-rel' }, dir) : null,
+                file.path === state.path ? el('span', { class: 'rht-pick-now' }, t('picker.current')) : null,
+              )
+            : el(
+                'button',
+                { class: 'rht-pick-item create', title: `${rootDir}/${create}`, onclick: () => void pick(create, true), ...attrs },
+                el('span', { class: 'rht-pick-name' }, t('picker.create', { name: create })),
+                el('span', { class: 'rht-pick-rel' }, t('picker.in', { dir: rootDir.split('/').pop() || rootDir })),
+              ),
         )
       })
-      if (creatable) {
-        nodes.push(
-          el(
-            'button',
-            {
-              type: 'button',
-              class: `rht-pick-item create${sel === shown.length ? ' sel' : ''}`,
-              onclick: () => void pick(rawQ, true),
-            },
-            t('picker.create', { name: rawQ }),
-          ),
-        )
-      } else if (!shown.length) {
-        nodes.push(el('div', { class: 'rht-pick-none' }, rawQ ? t('picker.noMatch') : t('picker.typeToCreate')))
-      }
+      if (!rows.length) nodes.push(el('div', { class: 'rht-pick-none' }, input.value.trim() ? t('picker.noMatch') : t('picker.typeToCreate')))
       listEl.replaceChildren(...nodes)
+      input.setAttribute('aria-activedescendant', rows.length ? `rht-pick-${sel}` : '')
+      listEl.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
     }
 
     input.addEventListener('input', () => {
       sel = 0
+      errEl.hidden = true
       render()
     })
     input.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return
-      const opts = listEl.querySelectorAll('.rht-pick-item')
-      if (!opts.length) return
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
-        sel = Math.max(0, Math.min(sel + (e.key === 'ArrowDown' ? 1 : -1), opts.length - 1))
+        sel += e.key === 'ArrowDown' ? 1 : -1
         render()
       } else if (e.key === 'Enter') {
         e.preventDefault()
-        opts[sel]?.click()
+        listEl.querySelector('[aria-selected=true]')?.click()
       }
     })
 
-    try {
-      const res = await transport.listFiles(rootDir)
-      const seen = new Set()
-      const merged = []
-      for (const r of state.recent) {
-        if (r.path.startsWith(`${rootDir}/`)) {
-          seen.add(r.path)
-          merged.push(r)
+    async function load() {
+      try {
+        const res = await transport.listFiles(rootDir)
+        const seen = new Set()
+        const merged = []
+        for (const r of state.recent) {
+          if (r.path.startsWith(`${rootDir}/`)) {
+            seen.add(r.path)
+            merged.push({ ...r, recent: true })
+          }
         }
+        for (const f of res.files || []) {
+          if (!seen.has(f.path)) merged.push(f)
+        }
+        files = merged
+        if (input.isConnected) render()
+      } catch (err) {
+        listEl.replaceChildren(el('div', { class: 'rht-pick-none', role: 'alert' }, t('picker.readError', { msg: err?.message || String(err) }), ' ', button(t('picker.retry'), () => void load())))
       }
-      for (const f of res.files || []) {
-        if (!seen.has(f.path)) merged.push(f)
-      }
-      files = merged
-      if (input.isConnected) render()
-    } catch (err) {
-      errEl.textContent = err?.message || String(err)
-      errEl.hidden = false
-      listEl.replaceChildren()
     }
+    await load()
   }
 
   // ---- File Open & Save ----
@@ -1963,9 +2272,37 @@ export function createEditorPanel({
     }, 120)
   }
 
+  // The file changed on disk while it has edits here. What is being typed is let finish
+  // first (the page stays as it is meanwhile); then both are kept, or the person decides.
+  function reconcile(disk, message) {
+    state.pendingDisk = { ...disk, message }
+    clearTimeout(state.saveTimer)
+    settleDisk()
+  }
+
+  function settleDisk() {
+    const disk = state.pendingDisk
+    if (!disk || disk.hash == null || state.pageDraft || state.loading) return
+    if (state.text === state.savedText) return void openFile(state.root, state.path, { refresh: true, keepScroll: true, discard: true })
+    const merged = mergeEdits(state.savedText, state.text, disk.content)
+    if (merged == null) return showConflictBanner(disk.message)
+    state.pendingDisk = null
+    state.savedText = disk.content
+    state.baseHash = disk.hash
+    state.text = merged
+    hideBanner()
+    clearUndo()
+    state.pageStale = true
+    if (state.sourceOpen) updateSource()
+    history.push({ kind: 'merge', before: disk.content, after: merged })
+    offer(t('undo.merged'), [t('undo.view'), () => showMerge(disk.content, merged)], undoAction())
+    scheduleDirtyCheck()
+    void save({ quiet: true })
+  }
+
   async function save(opts = {}) {
     if (state.inflight) {
-      if (opts.force) state.forceAfter = true
+      if (opts.overwrite) state.overwriteAfter = opts.overwrite
       state.saveAgain = true
       return state.inflight
     }
@@ -1973,68 +2310,85 @@ export function createEditorPanel({
       state.inflight = null
     })
     await state.inflight
-    if (state.saveAgain || state.forceAfter) {
-      const force = !!state.forceAfter
-      state.saveAgain = state.forceAfter = false
-      if (!state.pendingDisk || force) return save({ quiet: true, force })
+    if (state.saveAgain || state.overwriteAfter) {
+      const overwrite = state.overwriteAfter
+      state.saveAgain = false
+      state.overwriteAfter = null
+      if (!state.pendingDisk || overwrite) return save({ quiet: true, overwrite })
     }
   }
 
-  async function doSave({ quiet = false, force = false } = {}) {
+  // `overwrite`: the version on disk the person chose to write over. If the file has
+  // changed again since, this is a conflict like any other.
+  async function doSave({ quiet = false, overwrite = null } = {}) {
     if (!state.path || state.text == null || state.loading || state.readOnly) return
     clearTimeout(state.saveTimer)
     const content = state.text
-    if (content === state.savedText && !force) {
-      setDirty(false)
-      if (!quiet) setStatus(t('status.saved'), 'ok')
+    if (content === state.savedText && !overwrite) {
+      setDirty(state.pageDraft)
+      if (!quiet) setSave('saved')
       return
     }
+    if (state.pendingDisk && !overwrite) return // the conflict bar is up: that comes first
     const forPath = state.path
     const conflictAtStart = state.pendingDisk
     state.saving = true
-    setStatus(t('status.saving'))
+    setSave('saving')
+    const failed = (msg) => {
+      setSave('failed')
+      showBanner(t('save.failed', { msg }), [button(t('save.retry'), () => void save(), 'primary')], 'warn')
+    }
     try {
-      const r = await transport.writeFile(state.root, forPath, content, { baseHash: state.baseHash, force })
+      const r = await transport.writeFile(state.root, forPath, content, { baseHash: overwrite ? (overwrite.hash ?? 'missing') : state.baseHash })
       if (state.path !== forPath) return
-      if (!r.ok) {
-        if (r.conflict) {
-          let diskContent = r.diskContent ?? ''
-          if (r.oversized && !r.missing) {
-            const full = await transport.readFile(state.root, forPath).catch(() => null)
-            if (full?.content != null) diskContent = full.content
-          }
-          state.pendingDisk = { content: diskContent, hash: r.diskHash }
-          showConflictBanner(r.missing ? t('save.blockedMissing') : t('save.blockedChanged'))
-          setStatus(t('status.conflict'), 'err')
-        } else {
-          setStatus(t('status.saveFailed'), 'err')
-          toast(t('toast.saveFailed', { msg: r.error || 'write failed' }), 'err')
+      if (r.ok) {
+        state.baseHash = r.hash
+        state.savedText = content
+        if (!state.pendingDisk || state.pendingDisk === conflictAtStart) {
+          state.pendingDisk = null
+          hideBanner()
         }
-        return
+        setSave('saved')
+        setDirty(state.text !== state.savedText || state.pageDraft)
+        onSaved()
+        settleDisk() // the disk changed again while this save was on its way
+      } else if (r.conflict && r.missing) {
+        setSave('failed')
+        fileRemoved(t('save.blockedMissing'))
+      } else if (r.conflict) {
+        let diskContent = r.diskContent ?? ''
+        if (r.oversized) {
+          const full = await transport.readFile(state.root, forPath).catch(() => null)
+          if (state.path !== forPath) return
+          if (full?.content != null) diskContent = full.content
+        }
+        setSave('failed')
+        state.saving = false
+        reconcile({ content: diskContent, hash: r.diskHash }, t('save.blockedChanged'))
+      } else {
+        failed(r.error || 'write failed')
       }
-      state.baseHash = r.hash
-      state.savedText = content
-      if (!state.pendingDisk || state.pendingDisk === conflictAtStart) {
-        state.pendingDisk = null
-        hideBanner()
-      }
-      setDirty(state.text !== state.savedText)
-      setStatus(t('status.saved'), 'ok')
-      setTimeout(() => statusEl.textContent === t('status.saved') && setStatus(''), 1500)
-      onSaved()
     } catch (err) {
-      if (state.path !== forPath) return
-      setStatus(t('status.saveFailed'), 'err')
-      toast(t('toast.saveFailed', { msg: err?.message || String(err) }), 'err')
+      if (state.path === forPath) failed(err?.message || String(err))
     } finally {
       state.saving = false
     }
   }
 
+  // The file is gone: writing it again is the person's call.
+  function fileRemoved(text = t('file.removed')) {
+    clearTimeout(state.saveTimer)
+    state.pendingDisk = { content: '', hash: null }
+    showBanner(text, [button(t('file.resave'), () => void save({ overwrite: { hash: null } }), 'primary')], 'warn')
+  }
+
+  // Everything typed is on disk afterwards, or this says it is not.
   async function flushSave() {
+    await finish()
     if (state.path && hasLocalEdits() && !state.pendingDisk && !state.readOnly) {
       await save({ quiet: true }).catch(() => {})
     }
+    return !hasLocalEdits()
   }
 
   function openFile(rootDir, absPath, opts = {}) {
@@ -2061,20 +2415,20 @@ export function createEditorPanel({
     if (state.opening !== req || state.disposed) return false
 
     const sameFile = state.path === file.path && state.text != null
-    if (options.refresh && sameFile && hasLocalEdits()) {
-      state.pendingDisk = { content: file.content, hash: file.hash }
-      clearTimeout(state.saveTimer)
-      showConflictBanner(t('conflict.unsaved'))
+    if (options.refresh && !options.discard && sameFile && hasLocalEdits()) {
+      if (file.hash !== state.baseHash) reconcile({ content: file.content, hash: file.hash }, t('conflict.unsaved'))
       return false
     }
-    if (state.path && !sameFile && (state.saving || hasLocalEdits())) {
-      await save({ quiet: true })
+    if (!sameFile && state.path) {
+      await flushSave()
       if (state.opening !== req || state.disposed) return false
-      if (hasLocalEdits()) {
-        toast(t('toast.resolveFirst'), 'err')
-        return false
-      }
+      const left = state.name
+      if (keepUnsaved()) toast(t('save.kept', { name: left }), '', 5200)
     }
+    // edits of this file that never reached the disk: from before, or from another file's turn
+    if (sameFile && !options.discard) keepUnsaved()
+    const mine = options.discard ? null : kept.get(file.path)
+    kept.delete(file.path)
 
     const prevInfo = await transport.acquirePreview(rootDir, file.path).catch(() => null)
     if (state.opening !== req || state.disposed) return false
@@ -2095,14 +2449,13 @@ export function createEditorPanel({
       state.readOnly = file.readOnly || null
       state.selected = null
       state.selectedInfo = null
-      state.pageDraft = false
       state.pageStale = false
       state.previewUrl = prevInfo?.previewUrl || null
       state.previewRoot = prevInfo?.previewRoot || ''
       previewExpired = false
       previewNeedsRefresh = false
       previewRefreshSeq += 1
-      activeEdit = null
+      editEnded()
       if (!sameFile) {
         clearUndo()
         realigns = 0
@@ -2117,7 +2470,7 @@ export function createEditorPanel({
       } else {
         dropPort()
         frame = null
-        editorHost.replaceChildren(el('div', { class: 'rht-page-card' }, el('p', {}, t('preview.unavailable'))))
+        editorHost.replaceChildren(unavailableCard())
         showNotice()
       }
       loadSource(file.content)
@@ -2128,17 +2481,43 @@ export function createEditorPanel({
 
     setDirty(false)
     hideBanner()
-    if (file.readOnly) showBanner([el('span', {}, t('file.notUtf8'))], 'warn')
-    fnameEl.textContent = file.name
+    if (file.readOnly) showBanner(t('file.notUtf8'), [], 'warn')
+    fnameEl.replaceChildren(...fileName(el, file.name))
     selInfoEl.hidden = true
     refreshLabels()
-    setStatus('')
     touchRecent(file)
+    readingAt = null
+    if (mine && mine.text !== file.content && !file.readOnly) bringBack(mine, file)
     if (state.outlineOpen) renderOutline()
     return true
   }
 
+  // Leaving a file with text that is not on disk: put it aside. Returns whether it did.
+  function keepUnsaved() {
+    if (!state.path || state.readOnly || state.text == null || state.text === state.savedText) return false
+    kept.set(state.path, { text: state.text, savedText: state.savedText, baseHash: state.baseHash })
+    return true
+  }
+
+  // ... and it is there again. If the file moved on meanwhile, that is a conflict like
+  // any other: both are kept where it is safe, else the person decides.
+  function bringBack(mine, file) {
+    state.text = mine.text
+    state.savedText = mine.savedText
+    state.baseHash = mine.baseHash
+    state.pageStale = true
+    if (state.sourceOpen) loadSource(mine.text)
+    toast(t('save.restored'))
+    setDirty(true)
+    if (file.hash !== mine.baseHash) reconcile({ content: file.content, hash: file.hash }, t('conflict.unsaved'))
+    else void save({ quiet: true })
+  }
+
+  // The panel goes away, possibly in the middle of an edit: take what was typed so far
+  // and save it. What cannot be saved is kept for the next time.
   function clearWatch() {
+    takeDraft()
+    if (hasLocalEdits() && !state.pendingDisk) void save({ quiet: true })
     transport.setWatchedPaths([])
     transport.releasePreview()
     dropPort()
@@ -2150,8 +2529,7 @@ export function createEditorPanel({
       frame = null
     }
     frameReady = false
-    activeEdit = null
-    state.pageDraft = false
+    editEnded()
     previewExpired = false
     previewNeedsRefresh = false
     previewRefreshSeq += 1
@@ -2160,7 +2538,7 @@ export function createEditorPanel({
   }
 
   async function handleSwitchToT3Preview() {
-    await flushSave()
+    if (!(await flushSave())) return toast(t('toast.resolveFirst'), 'err')
     onToggleT3Preview?.()
   }
 
@@ -2190,16 +2568,7 @@ export function createEditorPanel({
     }
     if (ev.path !== state.path) return
     if (ev.type === 'file-removed') {
-      clearTimeout(state.saveTimer)
-      state.pendingDisk = { content: '', hash: null }
-      showBanner(
-        [
-          el('span', {}, t('file.removed')),
-          el('div', { class: 'rht-spacer' }),
-          el('button', { type: 'button', class: 'rht-btn primary', onclick: () => void save({ force: true }) }, t('file.resave')),
-        ],
-        'warn',
-      )
+      fileRemoved()
       return
     }
     if (ev.type === 'file-changed') {
@@ -2217,9 +2586,7 @@ export function createEditorPanel({
           if (nextHash === state.baseHash) return
         }
         if (hasLocalEdits()) {
-          state.pendingDisk = { content: nextContent, hash: nextHash }
-          clearTimeout(state.saveTimer)
-          showConflictBanner(t('conflict.external'))
+          reconcile({ content: nextContent, hash: nextHash }, t('conflict.external'))
           return
         }
         const prevText = state.text ?? ''
@@ -2231,7 +2598,7 @@ export function createEditorPanel({
         state.readOnly = nextReadOnly
         setDirty(false)
         hideBanner()
-        if (state.readOnly) showBanner([el('span', {}, t('file.notUtf8'))], 'warn')
+        if (state.readOnly) showBanner(t('file.notUtf8'), [], 'warn')
         loadSource(nextContent)
         if (state.outlineOpen) renderOutline()
         void refreshPreview({ keepScroll: true })
@@ -2258,7 +2625,13 @@ export function createEditorPanel({
       const mod = isMac ? e.metaKey : e.ctrlKey
       if (!mod || e.altKey) return
       const k = e.key.toLowerCase()
-      if (k === 'l') {
+      const redo = k === 'y' && !isMac
+      // undo and redo of page edits, unless what has the focus keeps its own history
+      if ((k === 'z' || redo) && !state.sourceOpen && !modalClose && !e.target.closest?.('input, textarea')) {
+        e.preventDefault()
+        e.stopPropagation()
+        undo(redo || e.shiftKey)
+      } else if (k === 'l') {
         e.preventDefault()
         e.stopPropagation()
         void openQuotePopover()

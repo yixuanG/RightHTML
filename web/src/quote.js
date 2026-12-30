@@ -93,19 +93,21 @@ export function createQuote(ctx) {
     const lifecycle = new AbortController()
     const { signal } = lifecycle
     const input = h('textarea', { rows: 2, 'aria-label': t('quote.inputAria'), placeholder: t('quote.placeholder') })
-    const error = h('div', { class: 'qp-error', role: 'status', hidden: true })
+    const error = h('div', { class: 'qp-error', id: 'qp-error', role: 'alert', hidden: true })
     // Shown when no chat is listening for quotes (any harness without the composer
     // bridge): the reference is copied instead, for the person to paste.
     // In a T3 Code thread's preview, Send posts the quote to that thread as a message and
     // the other button copies the reference: T3 has no way to fill its prompt box.
     const thread = t3Thread()
     const fallback = h('div', { class: 'qp-fallback', hidden: true }, t(thread ? 'quote.threadHint' : 'quote.copyFallbackHint'))
-    const addBtn = h('button', { class: 'primary', title: `${t('quote.add')} (↵)`, onclick: () => submit('insert') }, t('quote.add'))
+    const label = h('span', {}, t('quote.add'))
+    const addBtn = h('button', { class: 'primary', onclick: () => submit('insert') }, label, h('kbd', {}, '↵'))
     const sendBtn = h(
       'button',
-      { class: 'ghost', title: `${t('quote.send')} (${MOD}↵)`, onclick: () => submit('send') },
+      { class: 'ghost weak', onclick: () => submit('send') },
       iconSend(),
       t('quote.send'),
+      h('kbd', {}, MOD === '⌘' ? '⌘↵' : 'Ctrl+↵'),
     )
     const box = h(
       'div',
@@ -132,7 +134,6 @@ export function createQuote(ctx) {
       h(
         'div',
         { class: 'qp-footer' },
-        h('span', { class: 'qp-hint' }, t('quote.newline')),
         h('div', { class: 'qp-actions' }, sendBtn, addBtn),
       ),
     )
@@ -153,7 +154,8 @@ export function createQuote(ctx) {
     input.addEventListener('input', () => {
       input.style.height = 'auto'
       input.style.height = `${Math.min(132, input.scrollHeight)}px`
-      error.hidden = true
+      clearError()
+      sendBtn.classList.toggle('weak', !input.value.trim())
       place()
     })
     box.addEventListener('keydown', (e) => {
@@ -162,9 +164,10 @@ export function createQuote(ctx) {
         e.preventDefault()
         close(true)
       }
-      if (e.target !== input || e.key !== 'Enter' || e.shiftKey) return
+      const send = e.metaKey || e.ctrlKey
+      if (e.key !== 'Enter' || e.shiftKey || (e.target !== input && !send)) return
       e.preventDefault()
-      void submit(e.metaKey || e.ctrlKey ? 'send' : 'insert')
+      void submit(send && !sendBtn.hidden ? 'send' : 'insert')
     })
     addEventListener('pointerdown', (e) => { if (!box.contains(e.target)) close() }, { capture: true, signal })
     addEventListener('resize', place, { signal })
@@ -177,17 +180,21 @@ export function createQuote(ctx) {
       composer = on
       fallback.hidden = on
       sendBtn.hidden = !on && !thread
-      addBtn.textContent = t(on ? 'quote.add' : 'quote.copy')
-      addBtn.title = `${addBtn.textContent} (↵)`
+      label.textContent = t(on ? 'quote.add' : 'quote.copy')
       if (box.isConnected) place()
     }
     const hasComposer = () =>
       usesComposer() ? api.get('/api/state').then((s) => s.composer !== false, () => true) : Promise.resolve(false)
     void hasComposer().then((on) => { if (!signal.aborted) setComposer(on) })
 
+    function clearError() {
+      error.hidden = true
+      input.removeAttribute('aria-describedby')
+    }
     function showError(message) {
       error.textContent = message
       error.hidden = false
+      input.setAttribute('aria-describedby', 'qp-error')
       if (box.isConnected) place()
     }
 
@@ -201,7 +208,7 @@ export function createQuote(ctx) {
       }
       addBtn.disabled = sendBtn.disabled = true
       box.setAttribute('aria-busy', 'true')
-      error.hidden = true
+      clearError()
       try {
         if (app.path === source && ctx.editor.hasLocalEdits()) {
           if (!mayWrite) return showError(t('quote.saveFirst'))
@@ -254,5 +261,5 @@ export function createQuote(ctx) {
     if (refocus) ctx.editor.focusPage()
   }
 
-  return { open, openWith, close }
+  return { open, openWith, close, copyText }
 }

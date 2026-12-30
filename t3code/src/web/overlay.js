@@ -543,8 +543,7 @@ export function createOverlayManager({
     }
     if (editorPanel.el.parentElement) editorPanel.el.remove()
     if (activeKey) {
-      void editorPanel.flushSave()
-      editorPanel.clearWatch()
+      editorPanel.clearWatch() // (saves what is not on disk yet)
       activeKey = ''
     }
   }
@@ -838,7 +837,7 @@ export function createOverlayManager({
   }
 
   async function closeActiveSurface() {
-    await editorPanel.flushSave()
+    if (!(await editorPanel.flushSave())) return editorPanel.toast(t('toast.resolveFirst'), 'err')
     const thread = getThread()
     const store = getT3()?.rightPanelStore
     const surface = getActiveSurface(thread)
