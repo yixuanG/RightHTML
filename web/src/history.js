@@ -25,7 +25,9 @@ export function createEditHistory(keep = 50, room = 40_000_000) {
       const entry = from.at(-1)
       if (!entry) return null
       if (text !== (redo ? entry.before : entry.after)) {
-        this.clear()
+        // That side is lost; what was just taken back can still be done again.
+        if (redo) undone = []
+        else done = []
         return 'changed'
       }
       from.pop()

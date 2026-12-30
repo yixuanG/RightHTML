@@ -2523,11 +2523,12 @@ function createFormatUi(rt) {
       for (const { from, to: end, delta } of map) if (at >= from && (end == null || at < end)) return at + delta
       return at
     }
-    const near = insert && withLoc(insert.after ?? insert.before ?? insert.into)[0]
     const moved = [...owners].map(([at, owner]) => [move(at), owner])
     owners.clear()
     for (const [at, owner] of moved) owners.set(at, owner)
     for (const x of document.querySelectorAll(\`[\${LOC}]\`)) x.setAttribute(LOC, String(move(locOf(x))))
+    // (its neighbor is named as the new text has it)
+    const near = insert && withLoc(insert.after ?? insert.before ?? insert.into)[0]
     if (near) {
       const tpl = document.createElement('template')
       tpl.innerHTML = insert.html

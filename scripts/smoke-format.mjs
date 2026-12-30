@@ -504,6 +504,28 @@ try {
   await key('Backspace')
   await sleep(600)
   check((await disk()) === now, 'a key does not delete a container of several blocks')
+  // the first child of a box goes back to the front of that box
+  await click(await spotOf('#t1', 'Card'))
+  await editable('#t1')
+  await key('Escape')
+  await editable('#t1', false)
+  await key('Backspace')
+  await step('<h3 id="t1">Card one</h3>', '', 'Backspace deletes the first child of a card')
+  await key('z', MOD)
+  now = now.replace('<div class="card" id="c1">', '<div class="card" id="c1"><h3 id="t1">Card one</h3>')
+  await saved(now, 'and ⌘Z brings it back')
+  check(await evalPage(`document.querySelector('#c1').firstElementChild.id === 't1' && document.querySelector('#c1').children.length === 2`), 'as the first child in the page too')
+  // a page loaded again after an outside change keeps the focus, and so the keys
+  await fs.writeFile(file, (now = now.replace('>two</li>', '>two, by the AI</li>')))
+  await waitFor(() => evalPage(`document.querySelector('#l2').textContent === 'two, by the AI'`), 'the outside change in the page')
+  check(await evalTop(`document.activeElement === document.querySelector('${TOP.frame}')`), 'keys still reach the page after an outside change')
+  // the panel glides to what changed: click only once that is over
+  let top = null
+  await waitFor(async () => {
+    const last = top
+    await sleep(200)
+    return (top = await evalPage('scrollY')) === last
+  }, 'the page at rest')
 
   // ---------- the disk changes while something is typed ----------
   await click(await spotOf('#p5', 'Last'))

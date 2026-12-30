@@ -160,8 +160,10 @@ export function createEditor(ctx) {
         leave()
       }, 600)
     })
+    const focused = frame !== null && document.activeElement === frame
     $('#editor').replaceChildren(f)
     frame = f
+    if (focused) f.focus({ preventScroll: true }) // ⌘Z and the like go on working
     showNotice()
   }
 

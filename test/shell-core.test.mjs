@@ -23,6 +23,14 @@ test('undo and redo walk the same edits', () => {
   assert.equal(h.canRedo(), false, 'a new edit drops what was undone')
   assert.equal(h.step(false, 'changed on disk'), 'changed')
   assert.equal(h.canUndo(), false)
+  // an undo that no longer fits the text leaves the edits already taken back
+  const over = createEditHistory()
+  over.push({ before: 'a', after: 'b' })
+  over.push({ before: 'c', after: 'd' }) // 'b' became 'c' on disk
+  assert.equal(over.step(false, 'd').before, 'c')
+  assert.equal(over.step(false, 'c'), 'changed')
+  assert.equal(over.canUndo(), false)
+  assert.equal(over.step(true, 'c').after, 'd')
   const small = createEditHistory(50, 10)
   for (const [before, after] of [['', '1234'], ['1234', '12345678'], ['12345678', 'x']]) small.push({ before, after })
   assert.equal(small.step(false, 'x').before, '12345678')

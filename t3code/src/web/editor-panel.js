@@ -597,8 +597,10 @@ export function createEditorPanel({
         leave()
       }, 800)
     })
+    const focused = frame !== null && document.activeElement === frame
     editorHost.replaceChildren(f)
     frame = f
+    if (focused) f.focus({ preventScroll: true }) // ⌘Z and the like go on working
     showNotice()
   }
 
